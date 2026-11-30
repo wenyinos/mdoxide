@@ -452,69 +452,102 @@ fn move_cursor_down(buffer: &TextBuffer, cursor: &mut Cursor) {
 /// * `buffer` - The text buffer
 /// * `cursor` - The cursor to move
 /// * `view` - The view state containing wrap information
+/// Visual row index containing `column`, given per-row start offsets.
+fn visual_row_of(starts: &[usize], column: usize) -> usize {
+    starts
+        .partition_point(|&start| start <= column)
+        .saturating_sub(1)
+}
+
+/// Moves cursor up by one visual row, respecting word wrap.
+///
+/// Uses the renderer-reported row break points so a short wrap row no longer
+/// drifts the caret; falls back to the character-per-row estimate when the
+/// renderer has not reported breaks yet (first frame, uniform-height mode).
 pub fn move_cursor_up_visual(buffer: &TextBuffer, cursor: &mut Cursor, view: &ViewState) {
     if !view.is_wrap_enabled() {
-        // Fall back to logical line movement
         move_cursor_up(buffer, cursor);
+        return;
+    }
+
+    if let Some(starts) = view.get_row_starts(cursor.line) {
+        let row = visual_row_of(starts, cursor.column).min(starts.len() - 1);
+        let offset = cursor.column.saturating_sub(starts[row]);
+        if row > 0 {
+            let target_start = starts[row - 1];
+            let target_len = starts[row].saturating_sub(target_start);
+            cursor.column = target_start + offset.min(target_len);
+            return;
+        }
+        if cursor.line > 0 {
+            cursor.line -= 1;
+            let prev_len = InputHandler::line_length(buffer, cursor.line);
+            let target_start = view
+                .get_row_starts(cursor.line)
+                .and_then(|s| s.last().copied())
+                .unwrap_or(0);
+            cursor.column = (target_start + offset).min(prev_len);
+        }
         return;
     }
 
     let visual_rows = view.get_visual_rows(cursor.line);
     if visual_rows <= 1 {
-        // Only one visual row in this line, move to previous logical line
         move_cursor_up(buffer, cursor);
-    } else {
-        // Estimate which visual row we're on based on column position
-        // This is a simplified approach - for more accuracy, we'd need the actual galley
-        let line_len = InputHandler::line_length(buffer, cursor.line);
-        if line_len == 0 {
-            move_cursor_up(buffer, cursor);
-            return;
-        }
+        return;
+    }
 
-        // Estimate characters per visual row
-        let chars_per_row = (line_len + visual_rows - 1) / visual_rows;
-        let current_visual_row = cursor.column / chars_per_row.max(1);
+    let line_len = InputHandler::line_length(buffer, cursor.line);
+    if line_len == 0 {
+        move_cursor_up(buffer, cursor);
+        return;
+    }
 
-        if current_visual_row > 0 {
-            // Move up within the same logical line
-            let new_col =
-                (current_visual_row - 1) * chars_per_row + (cursor.column % chars_per_row.max(1));
-            cursor.column = new_col.min(line_len);
+    let chars_per_row = (line_len + visual_rows - 1) / visual_rows;
+    let current_visual_row = cursor.column / chars_per_row.max(1);
+
+    if current_visual_row > 0 {
+        let new_col =
+            (current_visual_row - 1) * chars_per_row + (cursor.column % chars_per_row.max(1));
+        cursor.column = new_col.min(line_len);
+    } else if cursor.line > 0 {
+        cursor.line -= 1;
+        let prev_line_len = InputHandler::line_length(buffer, cursor.line);
+        let prev_visual_rows = view.get_visual_rows(cursor.line);
+        if prev_visual_rows > 1 {
+            let chars_per_row = (prev_line_len + prev_visual_rows - 1) / prev_visual_rows;
+            let last_row_start = (prev_visual_rows - 1) * chars_per_row;
+            cursor.column = (last_row_start + (cursor.column % chars_per_row.max(1)))
+                .min(prev_line_len);
         } else {
-            // At top visual row, move to previous logical line
-            if cursor.line > 0 {
-                cursor.line -= 1;
-                let prev_line_len = InputHandler::line_length(buffer, cursor.line);
-                let prev_visual_rows = view.get_visual_rows(cursor.line);
-
-                if prev_visual_rows > 1 {
-                    // Move to the last visual row of previous line
-                    let chars_per_row = (prev_line_len + prev_visual_rows - 1) / prev_visual_rows;
-                    let last_row_start = (prev_visual_rows - 1) * chars_per_row;
-                    cursor.column = (last_row_start + (cursor.column % chars_per_row.max(1)))
-                        .min(prev_line_len);
-                } else {
-                    cursor.column = cursor.column.min(prev_line_len);
-                }
-            }
+            cursor.column = cursor.column.min(prev_line_len);
         }
     }
 }
 
 /// Moves cursor down by one visual row, respecting word wrap.
-///
-/// When word wrap is enabled, up/down should move by visual row rather than
-/// logical line.
-///
-/// # Arguments
-/// * `buffer` - The text buffer
-/// * `cursor` - The cursor to move
-/// * `view` - The view state containing wrap information
 pub fn move_cursor_down_visual(buffer: &TextBuffer, cursor: &mut Cursor, view: &ViewState) {
     if !view.is_wrap_enabled() {
-        // Fall back to logical line movement
         move_cursor_down(buffer, cursor);
+        return;
+    }
+
+    if let Some(starts) = view.get_row_starts(cursor.line) {
+        let row = visual_row_of(starts, cursor.column).min(starts.len() - 1);
+        let offset = cursor.column.saturating_sub(starts[row]);
+        let line_len = InputHandler::line_length(buffer, cursor.line);
+        if row + 1 < starts.len() {
+            let target_start = starts[row + 1];
+            let target_len = line_len.saturating_sub(target_start);
+            cursor.column = target_start + offset.min(target_len);
+            return;
+        }
+        let last_line = buffer.line_count().saturating_sub(1);
+        if cursor.line < last_line {
+            cursor.line += 1;
+            let next_len = InputHandler::line_length(buffer, cursor.line);
+            cursor.column = offset.min(next_len);
+        }
         return;
     }
 
@@ -522,27 +555,23 @@ pub fn move_cursor_down_visual(buffer: &TextBuffer, cursor: &mut Cursor, view: &
     let line_len = InputHandler::line_length(buffer, cursor.line);
 
     if visual_rows <= 1 || line_len == 0 {
-        // Only one visual row in this line, move to next logical line
         move_cursor_down(buffer, cursor);
-    } else {
-        // Estimate which visual row we're on
-        let chars_per_row = (line_len + visual_rows - 1) / visual_rows;
-        let current_visual_row = cursor.column / chars_per_row.max(1);
+        return;
+    }
 
-        if current_visual_row < visual_rows - 1 {
-            // Move down within the same logical line
-            let new_col =
-                (current_visual_row + 1) * chars_per_row + (cursor.column % chars_per_row.max(1));
-            cursor.column = new_col.min(line_len);
-        } else {
-            // At bottom visual row, move to next logical line
-            let last_line = buffer.line_count().saturating_sub(1);
-            if cursor.line < last_line {
-                cursor.line += 1;
-                let next_line_len = InputHandler::line_length(buffer, cursor.line);
-                // Try to maintain column position within the first row
-                cursor.column = (cursor.column % chars_per_row.max(1)).min(next_line_len);
-            }
+    let chars_per_row = (line_len + visual_rows - 1) / visual_rows;
+    let current_visual_row = cursor.column / chars_per_row.max(1);
+
+    if current_visual_row < visual_rows - 1 {
+        let new_col =
+            (current_visual_row + 1) * chars_per_row + (cursor.column % chars_per_row.max(1));
+        cursor.column = new_col.min(line_len);
+    } else {
+        let last_line = buffer.line_count().saturating_sub(1);
+        if cursor.line < last_line {
+            cursor.line += 1;
+            let next_line_len = InputHandler::line_length(buffer, cursor.line);
+            cursor.column = (cursor.column % chars_per_row.max(1)).min(next_line_len);
         }
     }
 }
@@ -649,6 +678,57 @@ mod tests {
 
     fn create_test_buffer(content: &str) -> TextBuffer {
         TextBuffer::from_string(content)
+    }
+
+    #[test]
+    fn test_visual_row_of_uses_break_points() {
+        let starts = [0, 10, 25];
+        assert_eq!(visual_row_of(&starts, 0), 0);
+        assert_eq!(visual_row_of(&starts, 9), 0);
+        assert_eq!(visual_row_of(&starts, 10), 1);
+        assert_eq!(visual_row_of(&starts, 24), 1);
+        assert_eq!(visual_row_of(&starts, 25), 2);
+        assert_eq!(visual_row_of(&starts, 100), 2);
+    }
+
+    #[test]
+    fn test_move_visual_down_keeps_in_row_offset() {
+        let buffer = create_test_buffer("abcdefghij\nxy");
+        let mut cursor = Cursor::new(0, 2);
+        let mut view = ViewState::new();
+        view.update_viewport(200.0);
+        view.enable_wrap(400.0);
+        view.set_line_wrap_info_with_rows(0, 3, 60.0, vec![0, 4, 8]);
+
+        // Row 0 offset 2 -> row 1 offset 2.
+        move_cursor_down_visual(&buffer, &mut cursor, &view);
+        assert_eq!((cursor.line, cursor.column), (0, 6));
+
+        // Row 1 offset 2 -> row 2 offset 2.
+        move_cursor_down_visual(&buffer, &mut cursor, &view);
+        assert_eq!((cursor.line, cursor.column), (0, 10));
+
+        // Last row -> next logical line, keeping the offset.
+        move_cursor_down_visual(&buffer, &mut cursor, &view);
+        assert_eq!((cursor.line, cursor.column), (1, 2));
+    }
+
+    #[test]
+    fn test_move_visual_up_keeps_in_row_offset() {
+        let buffer = create_test_buffer("xy\nabcdefghij");
+        let mut cursor = Cursor::new(1, 6);
+        let mut view = ViewState::new();
+        view.update_viewport(200.0);
+        view.enable_wrap(400.0);
+        view.set_line_wrap_info_with_rows(1, 3, 60.0, vec![0, 4, 8]);
+
+        // Row 1 offset 2 -> row 0 offset 2.
+        move_cursor_up_visual(&buffer, &mut cursor, &view);
+        assert_eq!((cursor.line, cursor.column), (1, 2));
+
+        // Top row -> previous logical line's last row, keeping the offset.
+        move_cursor_up_visual(&buffer, &mut cursor, &view);
+        assert_eq!((cursor.line, cursor.column), (0, 2));
     }
 
     #[test]

@@ -10,7 +10,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Status
 
-**v0.8.5 released.** Ports twelve features from MarkText `0.24.0-dev` with behavior-level rewrites: footnote rendering with first-reference numbering, heading section folding (with fold/unfold all), a slash quick-insert menu (headings, lists, quote, code, table, math, Mermaid, rule), emoji shortcode completion, the 6×8 table picker, image drag-to-resize writing `<img width>`, GitHub-style heading anchors, unlink, Copy as HTML, image hover tools and keyboard shortcuts in the settings search. Earlier releases cover the Ferrite v0.3.1 port (HTML details/aligned blocks, Mermaid popup/gitGraph, block navigation, independent fonts, settings search, native title bar), UI zoom persistence, and a warning-free build. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
+**v0.8.6 released.** A maintenance release that ports two editor fixes from the upstream Ferrite 0.3.2 branch: Up/Down through wrapped lines now follows the renderer's real row break points (short wrap rows no longer drift the caret), and wrapped table cells reserve ink overflow so CJK and italic glyphs are not covered by the next row. Earlier releases ported twelve MarkText `0.24.0-dev` features (footnotes, heading folding, slash quick-insert, emoji completion, table picker, image resize, heading anchors, unlink, Copy as HTML, image hover tools, shortcut search), the Ferrite v0.3.1 feature set, UI zoom persistence, and a warning-free build. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
 
 ## What works today
 

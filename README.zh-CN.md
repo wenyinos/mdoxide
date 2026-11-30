@@ -10,7 +10,7 @@ MDOxide 是对 [MarkText](https://github.com/marktext/marktext) 编辑体验的 
 
 ## 当前状态
 
-**v0.8.5 已发布。** 从 MarkText `0.24.0-dev` 移植 12 项特性（行为级重写）：脚注渲染（首次引用顺序编号）、标题章节折叠（含折叠全部/展开全部）、Slash 快速插入菜单（标题/列表/引用/代码/表格/公式/Mermaid/分隔线）、Emoji 短代码补全、6×8 表格棋盘、图片拖拽缩放（写回 `<img width>`）、GitHub 风格标题锚点、取消链接、复制为 HTML、图片悬停工具，以及设置搜索纳入键盘快捷键。此前版本覆盖 Ferrite v0.3.1 可移植项、UI 缩放持久化与告警清零。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
+**v0.8.6 已发布。** 本版移植上游 Ferrite 0.3.2 实验分支的两项编辑器修复：换行行的上/下移动改用渲染器报告的真实行断点（短换行行不再漂移光标列）；换行表格单元格的行高计入字形墨迹溢出（中文/斜体不再被下一行覆盖）。此前版本移植了 MarkText `0.24.0-dev` 的 12 项特性（脚注、标题折叠、slash 快速插入、emoji 补全、表格棋盘、图片缩放、标题锚点、取消链接、复制为 HTML、图片工具、快捷键搜索）、Ferrite v0.3.1 特性集、UI 缩放持久化与告警清零。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
 
 ## 已具备的能力
 

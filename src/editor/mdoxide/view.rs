@@ -32,6 +32,11 @@ pub struct WrapInfo {
     pub visual_rows: usize,
     /// Total height of this line in pixels (visual_rows * row_height, or actual galley height).
     pub height: f32,
+    /// Character index where each visual row starts (`row_starts[0] == 0`).
+    ///
+    /// Empty when the renderer did not report break points (uniform-height
+    /// mode or a single row); callers fall back to estimates in that case.
+    pub row_starts: Vec<usize>,
 }
 
 impl Default for WrapInfo {
@@ -39,6 +44,7 @@ impl Default for WrapInfo {
         Self {
             visual_rows: 1,
             height: DEFAULT_LINE_HEIGHT,
+            row_starts: Vec::new(),
         }
     }
 }
@@ -817,6 +823,17 @@ impl ViewState {
     /// For files > LARGE_FILE_THRESHOLD, this method is a no-op to avoid
     /// O(N) memory allocation. Large files use uniform heights instead.
     pub fn set_line_wrap_info(&mut self, line: usize, visual_rows: usize, height: f32) {
+        self.set_line_wrap_info_with_rows(line, visual_rows, height, Vec::new());
+    }
+
+    /// Like [`Self::set_line_wrap_info`], but records where each visual row starts.
+    pub fn set_line_wrap_info_with_rows(
+        &mut self,
+        line: usize,
+        visual_rows: usize,
+        height: f32,
+        row_starts: Vec<usize>,
+    ) {
         // Skip if uniform heights mode is active (currently always false)
         if self.use_uniform_heights {
             return;
@@ -832,6 +849,7 @@ impl ViewState {
         let new_info = WrapInfo {
             visual_rows: visual_rows.max(1),
             height: height.max(1.0),
+            row_starts,
         };
 
         // Ensure wrap_info vector is large enough
@@ -844,6 +862,14 @@ impl ViewState {
             self.wrap_info[line] = new_info;
             self.dirty_from_line = self.dirty_from_line.min(line);
         }
+    }
+
+    /// Break points (character indices) of each visual row for `line`, if known.
+    pub fn get_row_starts(&self, line: usize) -> Option<&[usize]> {
+        self.wrap_info
+            .get(line)
+            .map(|info| info.row_starts.as_slice())
+            .filter(|starts| starts.len() > 1)
     }
 
     /// Rebuilds the cumulative height and visual-row caches after wrap info changes.
@@ -2129,5 +2155,18 @@ mod tests {
 
         view.configure_for_file_size(LARGE_FILE_THRESHOLD - 1);
         assert!(!view.uses_uniform_heights());
+    }
+
+    #[test]
+    fn test_row_starts_accessor_roundtrip() {
+        let mut view = ViewState::new();
+        view.enable_wrap(400.0);
+        view.set_line_wrap_info_with_rows(0, 3, 60.0, vec![0, 5, 12]);
+        assert_eq!(view.get_row_starts(0), Some(&[0usize, 5, 12][..]));
+
+        // No break points reported -> accessor reports None.
+        view.set_line_wrap_info(1, 2, 40.0);
+        assert_eq!(view.get_row_starts(1), None);
+        assert_eq!(view.get_row_starts(2), None);
     }
 }

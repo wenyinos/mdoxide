@@ -2221,6 +2221,17 @@ pub struct EditableTable<'a> {
     editor_font: Option<EditorFont>,
 }
 
+/// Height to reserve for a painted cell galley, including ink below the
+/// logical box (CJK glyphs and italics can overflow `galley.rect`).
+fn table_cell_galley_height(galley: &egui::Galley) -> f32 {
+    let logical = galley.size().y.max(0.0);
+    let mesh = galley.mesh_bounds;
+    if !mesh.min.y.is_finite() || !mesh.max.y.is_finite() || mesh.max.y < mesh.min.y {
+        return logical;
+    }
+    logical + (mesh.max.y - galley.rect.max.y).max(0.0)
+}
+
 impl<'a> EditableTable<'a> {
     /// Create a new editable table widget.
     pub fn new(data: &'a mut TableData) -> Self {
@@ -2524,7 +2535,7 @@ impl<'a> EditableTable<'a> {
                                 ri == 0,
                             );
                             let galley = ui.fonts_mut(|f| f.layout_job(job));
-                            max_h = max_h.max(galley.size().y);
+                            max_h = max_h.max(table_cell_galley_height(&galley));
                         }
                     }
                 }
@@ -6629,5 +6640,23 @@ mod tests {
         // <br> occupies one displayed character.
         assert_eq!(map_displayed_to_raw(1, "a<br>b"), 1);
         assert_eq!(map_displayed_to_raw(2, "a<br>b"), 5);
+    }
+
+    #[test]
+    fn test_table_cell_galley_height_covers_logical_box() {
+        let ctx = egui::Context::default();
+        let mut galley = None;
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            galley = Some(ui.fonts_mut(|fonts| {
+                fonts.layout_no_wrap(
+                    "测试 Test".to_owned(),
+                    egui::FontId::proportional(14.0),
+                    egui::Color32::WHITE,
+                )
+            }));
+        });
+        let galley = galley.expect("galley");
+        let height = table_cell_galley_height(&galley);
+        assert!(height >= galley.size().y);
     }
 }

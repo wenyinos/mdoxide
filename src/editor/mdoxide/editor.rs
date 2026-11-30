@@ -1892,10 +1892,28 @@ impl MDOxideEditor {
                         )
                     };
 
-                    // Update wrap info for this line
+                    // Update wrap info for this line, recording where each visual
+                    // row starts so Up/Down can keep the in-row column exactly.
                     let visual_rows = galley.rows.len();
                     let height = galley.size().y;
-                    self.view.set_line_wrap_info(line_idx, visual_rows, height);
+                    let row_starts: Vec<usize> = if visual_rows > 1 {
+                        galley
+                            .rows
+                            .iter()
+                            .map(|row| {
+                                let y = row.pos.y + row.row.height() * 0.5;
+                                galley.cursor_from_pos(egui::vec2(0.0, y)).index
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    self.view.set_line_wrap_info_with_rows(
+                        line_idx,
+                        visual_rows,
+                        height,
+                        row_starts,
+                    );
 
                     // Draw the wrapped galley
                     painter.galley(egui::Pos2::new(text_start_x, y), galley, text_color);

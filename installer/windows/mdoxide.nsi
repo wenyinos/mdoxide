@@ -1,5 +1,5 @@
 !ifndef VERSION
-!define VERSION "0.8.5"
+!define VERSION "0.8.6"
 !endif
 !ifndef ARCH
 !define ARCH "x64"
