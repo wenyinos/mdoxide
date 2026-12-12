@@ -10,7 +10,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Status
 
-**v0.8.6 released.** A maintenance release that ports two editor fixes from the upstream Ferrite 0.3.2 branch: Up/Down through wrapped lines now follows the renderer's real row break points (short wrap rows no longer drift the caret), and wrapped table cells reserve ink overflow so CJK and italic glyphs are not covered by the next row. Earlier releases ported twelve MarkText `0.24.0-dev` features (footnotes, heading folding, slash quick-insert, emoji completion, table picker, image resize, heading anchors, unlink, Copy as HTML, image hover tools, shortcut search), the Ferrite v0.3.1 feature set, UI zoom persistence, and a warning-free build. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
+**v0.8.7 released.** Update checks now compare four-part versions (`major.minor.patch.hotfix`), so a hotfix release such as `v0.8.6.1` is correctly reported as newer than `0.8.6`; empty, non-numeric and extra version parts are rejected. Earlier releases ported the upstream Ferrite 0.3.2 editor fixes (wrapped-line caret column, table ink overflow), twelve MarkText `0.24.0-dev` features, the Ferrite v0.3.1 feature set, UI zoom persistence, and a warning-free build. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
 
 ## What works today
 
