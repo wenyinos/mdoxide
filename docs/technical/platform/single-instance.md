@@ -42,26 +42,28 @@ Secondary instance                 Primary instance
 
 ## Protocol
 
-1. **Lock file**: `{config_dir}/instance.lock` contains the TCP port of the running instance as plain text
+1. **Lock file (exclusive ownership)**: `{config_dir}/instance.lock` is held with an exclusive OS file lock (`File::try_lock`) for the lifetime of the primary instance. While locked, the file contains the TCP port of the running instance as plain text.
    - Windows: `%APPDATA%\mdoxide\instance.lock`
    - Linux: `~/.config/mdoxide/instance.lock`
    - macOS: `~/Library/Application Support/mdoxide/instance.lock`
+   - Only the lock owner may write, clear, or clean up port/pid metadata.
 
 2. **PID file**: `{config_dir}/instance.pid` stores the primary process ID
    - Used on Windows so the Explorer-launched secondary process can call `AllowSetForegroundWindow(primary_pid)` before exiting
 
 3. **Startup flow** (runs early, before config/logging/icon loading):
    ```text
-   Parse CLI args → Read lock file → port exists?
-     YES → connect to port (500ms timeout)
-       SUCCESS → (Windows: allow foreground for primary PID) → send paths, shutdown(Write), exit
-       FAIL → stale lock, delete, become primary
-     NO → become primary
+   Parse CLI args → Open lock file → try_lock(exclusive, non-blocking)?
+     YES → become primary (bind listener, publish port/pid under the lock)
+     NO  → wait briefly for published port (up to ~2.5s)
+             port available → connect (500ms timeout) → forward paths, exit
+             still unavailable → exit without becoming a second primary
    ```
 
 4. **Primary instance**:
+   - Holds the exclusive lock on `instance.lock`
    - Binds `TcpListener` on `127.0.0.1:0` (OS picks port)
-   - Writes port to lock file
+   - Writes port to the locked file (truncate + write + fsync)
    - Writes `std::process::id()` to `instance.pid`
    - Spawns background thread (`single-instance-accept`) that blocks on `accept()`
    - Accepted connections are read with 100ms timeout (localhost data arrives in <1ms)
@@ -71,6 +73,7 @@ Secondary instance                 Primary instance
      - `ViewportCommand::RequestUserAttention(Informational)`
 
 5. **Secondary instance** (exits in <100ms):
+   - Does not hold the lock and never writes or deletes metadata
    - Connects to `127.0.0.1:{port}` with 500ms timeout
    - On Windows, reads `instance.pid` and calls `AllowSetForegroundWindow(primary_pid)` before exit
    - Sends file paths as UTF-8 lines (one per line)
@@ -78,7 +81,7 @@ Secondary instance                 Primary instance
    - Calls `stream.shutdown(Write)` to send FIN immediately
    - Exits cleanly via `return Ok(())`
 
-6. **Cleanup**: Lock file and pid file removed on `Drop` of `SingleInstanceListener`
+6. **Cleanup**: On `Drop` of the primary's `SingleInstanceListener`, the port is cleared (and `instance.pid` removed only if its PID matches this process) while the lock is still held; the lock file itself stays in place so the inode/advisory lock is stable across launches. Non-owners never touch the metadata.
 
 ## Performance Design
 
@@ -99,8 +102,9 @@ Previously, the protocol used per-frame polling of a non-blocking listener on th
 
 | Scenario | Behavior |
 |----------|----------|
-| Stale lock (crashed instance) | TCP connect fails → lock deleted → new primary |
+| Stale lock (crashed instance) | OS releases the lock on process exit → next launch acquires it and overwrites the port |
 | Stale pid file | Ignored if unreadable; focus falls back to viewport commands only |
+| Concurrent startup | Only one process acquires the exclusive lock; others wait briefly for the port and forward paths or exit |
 | No paths (bare launch) | `__FOCUS__` signal sent → existing window focused |
 | Config dir unavailable | Warning logged, app runs without single-instance |
 | Listener bind failure | App runs normally, just no IPC |

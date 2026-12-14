@@ -57,6 +57,11 @@ pub struct FindState {
     pub bound_tab_id: Option<usize>,
     /// `content_version` these matches were computed against.
     pub bound_content_version: u64,
+    /// Query/options snapshot these matches were computed with.
+    bound_search_term: String,
+    bound_case_sensitive: bool,
+    bound_whole_word: bool,
+    bound_use_regex: bool,
     /// Whether replace mode is active (vs. find-only)
     pub is_replace_mode: bool,
     /// Cached regex (to avoid recompilation)
@@ -110,12 +115,22 @@ impl FindState {
         let count = self.find_matches(text);
         self.bound_tab_id = Some(tab_id);
         self.bound_content_version = content_version;
+        self.bound_search_term = self.search_term.clone();
+        self.bound_case_sensitive = self.case_sensitive;
+        self.bound_whole_word = self.whole_word;
+        self.bound_use_regex = self.use_regex;
         count
     }
 
-    /// Whether the cached matches belong to `tab_id` at `content_version`.
+    /// Whether the cached matches belong to `tab_id` at `content_version`
+    /// and were computed with the current query options.
     pub fn matches_bound_to(&self, tab_id: usize, content_version: u64) -> bool {
-        self.bound_tab_id == Some(tab_id) && self.bound_content_version == content_version
+        self.bound_tab_id == Some(tab_id)
+            && self.bound_content_version == content_version
+            && self.bound_search_term == self.search_term
+            && self.bound_case_sensitive == self.case_sensitive
+            && self.bound_whole_word == self.whole_word
+            && self.bound_use_regex == self.use_regex
     }
 
     /// Find literal (non-regex) matches.
@@ -306,6 +321,7 @@ impl FindState {
         self.current_match = 0;
         self.bound_tab_id = None;
         self.bound_content_version = 0;
+        self.bound_search_term.clear();
     }
 
     /// Check if there are any matches.
@@ -1128,6 +1144,13 @@ mod tests {
         assert!(state.matches_bound_to(7, 3));
         assert!(!state.matches_bound_to(7, 4));
         assert!(!state.matches_bound_to(8, 3));
+        state.search_term = "bar".to_string();
+        assert!(!state.matches_bound_to(7, 3), "query change must invalidate");
+        state.search_term = "foo".to_string();
+        state.case_sensitive = true;
+        assert!(!state.matches_bound_to(7, 3), "option change must invalidate");
+        state.case_sensitive = false;
+        assert!(state.matches_bound_to(7, 3));
         state.clear();
         assert!(state.matches.is_empty());
         assert!(!state.matches_bound_to(7, 3));

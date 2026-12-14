@@ -159,9 +159,9 @@ jobs:
               exit 1
             fi
           done
-          for f in dist/MDOxide-"$VERSION"-*-setup.exe; do
-            if [ ! -f "$f" ]; then
-              echo "Missing Windows installer for version $VERSION" >&2
+          for arch in x64 arm64; do
+            if [ ! -f "dist/MDOxide-$VERSION-$arch-setup.exe" ]; then
+              echo "Missing Windows installer: MDOxide-$VERSION-$arch-setup.exe" >&2
               exit 1
             fi
           done

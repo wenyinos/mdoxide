@@ -79,10 +79,10 @@ Files:
 - Save recovery content for tabs with unsaved changes
 
 #### On Clean Shutdown
-1. Capture session state
-2. Mark as clean shutdown
-3. Save to session.json
-4. Clear crash recovery data
+1. Synchronously save recovery content for every modified tab (must succeed)
+2. Capture session state, mark as clean shutdown
+3. Save to session.json (must succeed)
+4. Only if both recovery bodies and session.json succeeded, clear the crash recovery snapshot; otherwise keep it so the next launch can still recover
 5. Remove lock file
 
 ## Data Flow
