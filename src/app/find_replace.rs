@@ -21,9 +21,16 @@ impl MDOxideApp {
         if !self.state.ui.find_state.search_term.is_empty() {
             // Clone content to avoid borrow conflict with find_state
             // This is only called when opening find panel, not on every keystroke
-            let content = self.state.active_tab().map(|t| t.content.clone());
-            if let Some(content) = content {
-                let count = self.state.ui.find_state.find_matches(&content);
+            let active = self
+                .state
+                .active_tab()
+                .map(|t| (t.id, t.content_version(), t.content.clone()));
+            if let Some((tab_id, version, content)) = active {
+                let count = self
+                    .state
+                    .ui
+                    .find_state
+                    .find_matches_for(tab_id, version, &content);
                 if count > 0 {
                     self.state.ui.scroll_to_match = true;
                 }
@@ -42,6 +49,10 @@ impl MDOxideApp {
         if !self.state.ui.show_find_replace && self.state.ui.find_state.matches.is_empty() {
             return;
         }
+        if self.find_matches_stale() {
+            self.state.ui.find_state.clear();
+            return;
+        }
 
         if let Some(idx) = self.state.ui.find_state.next_match() {
             self.state.ui.scroll_to_match = true;
@@ -58,10 +69,28 @@ impl MDOxideApp {
         if !self.state.ui.show_find_replace && self.state.ui.find_state.matches.is_empty() {
             return;
         }
+        if self.find_matches_stale() {
+            self.state.ui.find_state.clear();
+            return;
+        }
 
         if let Some(idx) = self.state.ui.find_state.prev_match() {
             self.state.ui.scroll_to_match = true;
             debug!("Find prev: moved to match {}", idx + 1);
+        }
+    }
+
+    /// Whether cached matches no longer belong to the active tab/revision.
+    fn find_matches_stale(&self) -> bool {
+        match self.state.active_tab() {
+            Some(tab) => {
+                !self
+                    .state
+                    .ui
+                    .find_state
+                    .matches_bound_to(tab.id, tab.content_version())
+            }
+            None => true,
         }
     }
 
@@ -123,101 +152,113 @@ impl MDOxideApp {
         }
     }
 
+    /// Refresh matches for the active tab when they are missing or stale.
+    /// Returns `(tab_id, content, match_count)` for the editable active tab.
+    fn ensure_active_find_matches(&mut self) -> Option<(usize, String, usize)> {
+        let (tab_id, version, content, can_save) = self.state.active_tab().map(|t| {
+            (t.id, t.content_version(), t.content.clone(), t.can_save())
+        })?;
+        if !can_save {
+            return None;
+        }
+        let stale = !self
+            .state
+            .ui
+            .find_state
+            .matches_bound_to(tab_id, version);
+        if stale {
+            let count = self
+                .state
+                .ui
+                .find_state
+                .find_matches_for(tab_id, version, &content);
+            return Some((tab_id, content, count));
+        }
+        let count = self.state.ui.find_state.match_count();
+        Some((tab_id, content, count))
+    }
+
     /// Handle replace current match action.
     ///
-    /// This uses the MDOxideEditor's rope-based replace for better performance
-    /// with large files.
-    pub(crate) fn handle_replace_current(&mut self, ctx: &egui::Context) {
-        use crate::editor::get_mdoxide_editor_mut;
-
-        let replacement = self.state.ui.find_state.replace_term.clone();
-
-        // Get the active tab ID for MDOxideEditor lookup
-        let tab_id = self.state.active_tab().map(|t| t.id);
-
-        if let Some(tab_id) = tab_id {
-            // Use MDOxideEditor's replace (efficient for large files)
-            let replaced = get_mdoxide_editor_mut(ctx, tab_id, |editor| {
-                editor.replace_current_match(&replacement)
-            });
-
-            if replaced.unwrap_or(false) {
-                // The editor content changed - sync back to Tab and re-search
-                // to update match positions and count
-                let new_content =
-                    get_mdoxide_editor_mut(ctx, tab_id, |editor| editor.buffer().to_string())
-                        .unwrap_or_default();
-
-                // Update Tab content
-                if let Some(tab) = self.state.active_tab_mut() {
-                    tab.content = new_content.clone();
-                    tab.notify_external_content_change();
-                }
-
-                // Re-search to update match positions
-                self.state.ui.find_state.find_matches(&new_content);
-
-                let time = self.get_app_time();
-                self.state
-                    .show_toast(t!("notification.replaced").to_string(), time, 1.5);
-                debug!("Replaced current match");
-            }
+    /// Operates on the Tab's current text (the single source of truth) and
+    /// records the change through the normal undo transaction. This keeps
+    /// replacements correct across Raw/Rendered edits and supports undo/redo.
+    pub(crate) fn handle_replace_current(&mut self, _ctx: &egui::Context) {
+        let Some((tab_id, content, count)) = self.ensure_active_find_matches() else {
+            return;
+        };
+        if count == 0 {
+            return;
         }
+
+        let Some(new_content) = self.state.ui.find_state.replace_current(&content) else {
+            return;
+        };
+        if new_content == content {
+            return;
+        }
+
+        let Some(tab) = self.state.tab_by_id_mut(tab_id) else {
+            return;
+        };
+        tab.break_undo_group();
+        tab.set_content(new_content);
+        let new_version = tab.content_version();
+        let new_text = tab.content.clone();
+
+        let _ = self
+            .state
+            .ui
+            .find_state
+            .find_matches_for(tab_id, new_version, &new_text);
+
+        let time = self.get_app_time();
+        self.state
+            .show_toast(t!("notification.replaced").to_string(), time, 1.5);
+        debug!("Replaced current match");
     }
 
     /// Handle replace all matches action.
     ///
-    /// This uses the MDOxideEditor's efficient batch replace for
-    /// O(matches * log N) performance.
-    pub(crate) fn handle_replace_all(&mut self, ctx: &egui::Context) {
-        use crate::editor::get_mdoxide_editor_mut;
-
-        let replacement = self.state.ui.find_state.replace_term.clone();
-        let match_count = self.state.ui.find_state.match_count();
-
-        if match_count == 0 {
+    /// Applies all replacements to the Tab's current text as one undo group.
+    pub(crate) fn handle_replace_all(&mut self, _ctx: &egui::Context) {
+        let Some((tab_id, content, count)) = self.ensure_active_find_matches() else {
+            return;
+        };
+        if count == 0 {
             return;
         }
 
-        // Get the active tab ID for MDOxideEditor lookup
-        let tab_id = self.state.active_tab().map(|t| t.id);
-
-        if let Some(tab_id) = tab_id {
-            // Use MDOxideEditor's batch replace (efficient for large files)
-            let replaced_count = get_mdoxide_editor_mut(ctx, tab_id, |editor| {
-                editor.replace_all_matches(&replacement)
-            });
-
-            if let Some(count) = replaced_count {
-                if count > 0 {
-                    // The editor content changed - sync back to Tab
-                    let new_content =
-                        get_mdoxide_editor_mut(ctx, tab_id, |editor| editor.buffer().to_string())
-                            .unwrap_or_default();
-
-                    // Update Tab content
-                    if let Some(tab) = self.state.active_tab_mut() {
-                        tab.content = new_content.clone();
-                        tab.notify_external_content_change();
-                    }
-
-                    // Re-search (will find 0 matches since all were replaced)
-                    self.state.ui.find_state.find_matches(&new_content);
-
-                    let time = self.get_app_time();
-                    self.state.show_toast(
-                        t!(
-                            "notification.replaced_count",
-                            count = count,
-                            suffix = if count == 1 { "" } else { "s" }
-                        )
-                        .to_string(),
-                        time,
-                        2.0,
-                    );
-                    debug!("Replaced all {} matches", count);
-                }
-            }
+        let new_content = self.state.ui.find_state.replace_all(&content);
+        if new_content == content {
+            return;
         }
+
+        let Some(tab) = self.state.tab_by_id_mut(tab_id) else {
+            return;
+        };
+        tab.break_undo_group();
+        tab.set_content(new_content);
+        let new_version = tab.content_version();
+        let new_text = tab.content.clone();
+
+        let _ = self
+            .state
+            .ui
+            .find_state
+            .find_matches_for(tab_id, new_version, &new_text);
+
+        let time = self.get_app_time();
+        self.state.show_toast(
+            t!(
+                "notification.replaced_count",
+                count = count,
+                suffix = if count == 1 { "" } else { "s" }
+            )
+            .to_string(),
+            time,
+            2.0,
+        );
+        debug!("Replaced all {} matches", count);
     }
 }

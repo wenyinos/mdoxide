@@ -798,6 +798,31 @@ impl MDOxideApp {
                     self.state.settings.mdoxide_accent_rgb(),
                 );
 
+                // Recompute search matches if their bound tab/revision no longer
+                // matches the active document.
+                if self.state.ui.show_find_replace
+                    && !self.state.ui.find_state.matches.is_empty()
+                {
+                    let stale = self.state.active_tab().and_then(|tab| {
+                        if !self
+                            .state
+                            .ui
+                            .find_state
+                            .matches_bound_to(tab.id, tab.content_version())
+                        {
+                            Some((tab.id, tab.content_version(), tab.content.clone()))
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some((tab_id, version, content)) = stale {
+                        self.state
+                            .ui
+                            .find_state
+                            .find_matches_for(tab_id, version, &content);
+                    }
+                }
+
                 // Prepare search highlights if find panel is open
                 let mut find_scroll_line: Option<usize> = None;
                 let search_highlights = if
@@ -818,7 +843,11 @@ impl MDOxideApp {
                                 .matches
                                 .get(self.state.ui.find_state.current_match)
                             {
-                                let start = (*start).min(tab.content.len());
+                                // Clamp and back up to a UTF-8 boundary before slicing.
+                                let start = crate::string_utils::floor_char_boundary(
+                                    &tab.content,
+                                    (*start).min(tab.content.len()),
+                                );
                                 find_scroll_line =
                                     Some(tab.content[..start].matches('\n').count() + 1);
                             }
@@ -1335,8 +1364,15 @@ impl MDOxideApp {
                                 && self.state.ui.show_find_replace
                                 && !self.state.ui.find_state.search_term.is_empty()
                             {
-                                if let Some(content) = self.state.active_tab().map(|t| t.content.clone()) {
-                                    self.state.ui.find_state.find_matches(&content);
+                                let active = self
+                                    .state
+                                    .active_tab()
+                                    .map(|t| (t.id, t.content_version(), t.content.clone()));
+                                if let Some((tab_id, version, content)) = active {
+                                    self.state
+                                        .ui
+                                        .find_state
+                                        .find_matches_for(tab_id, version, &content);
                                 }
                             }
 
@@ -2391,8 +2427,15 @@ impl MDOxideApp {
                                     && self.state.ui.show_find_replace
                                     && !self.state.ui.find_state.search_term.is_empty()
                                 {
-                                    if let Some(content) = self.state.active_tab().map(|t| t.content.clone()) {
-                                        self.state.ui.find_state.find_matches(&content);
+                                    let active = self
+                                        .state
+                                        .active_tab()
+                                        .map(|t| (t.id, t.content_version(), t.content.clone()));
+                                    if let Some((tab_id, version, content)) = active {
+                                        self.state
+                                            .ui
+                                            .find_state
+                                            .find_matches_for(tab_id, version, &content);
                                     }
                                 }
 
@@ -2680,8 +2723,15 @@ impl MDOxideApp {
                                     && self.state.ui.show_find_replace
                                     && !self.state.ui.find_state.search_term.is_empty()
                                 {
-                                    if let Some(content) = self.state.active_tab().map(|t| t.content.clone()) {
-                                        self.state.ui.find_state.find_matches(&content);
+                                    let active = self
+                                        .state
+                                        .active_tab()
+                                        .map(|t| (t.id, t.content_version(), t.content.clone()));
+                                    if let Some((tab_id, version, content)) = active {
+                                        self.state
+                                            .ui
+                                            .find_state
+                                            .find_matches_for(tab_id, version, &content);
                                     }
                                 }
                             }

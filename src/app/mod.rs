@@ -2647,6 +2647,13 @@ impl eframe::App for MDOxideApp {
         // Poll file watcher for workspace changes
         self.handle_file_watcher_events();
 
+        // Drain PTY output even while the terminal panel is hidden or in Zen
+        // mode. The PTY queue is bounded, so hiding the panel must not stop
+        // consumption (otherwise output would accumulate without limit).
+        if self.terminal_panel_state.manager.poll_all() {
+            ctx.request_repaint();
+        }
+
         // Background workspace file index (quick switcher / search-in-files)
         self.sync_workspace_file_index();
         if self.workspace_file_index.poll() {
@@ -2799,20 +2806,30 @@ impl eframe::App for MDOxideApp {
         self.productivity_panel.save_all();
 
         // Persist unsaved tab bodies; `session.json` only stores metadata.
-        self.state.save_recovery_content();
+        let recovery_ok = self.state.save_recovery_content();
 
         // Capture and save session state for next startup
         let mut session_state = self.state.capture_session_state();
         session_state.mark_clean_shutdown();
         self.inject_csv_delimiters(&mut session_state);
 
-        if save_session_state(&session_state) {
+        let session_ok = save_session_state(&session_state);
+        if session_ok {
             info!("Session state saved for next startup");
         } else {
             warn!("Failed to save session state");
         }
-        // Drop crash snapshot only; keep `recovery/` so pathless tabs reload next launch.
-        clear_crash_recovery_snapshot_file();
+        // Drop crash snapshot only when both the metadata and every recovery
+        // body were committed; otherwise keep it so the next launch can still
+        // recover pathless/unsaved tabs.
+        if recovery_ok && session_ok {
+            clear_crash_recovery_snapshot_file();
+        } else {
+            warn!(
+                "Keeping crash recovery snapshot (recovery_ok={}, session_ok={})",
+                recovery_ok, session_ok
+            );
+        }
 
         // Remove lock file to indicate clean shutdown
         remove_lock_file();

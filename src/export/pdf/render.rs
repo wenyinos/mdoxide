@@ -659,41 +659,69 @@ impl<'a> Renderer<'a> {
     // ─── Block: Code block ──────────────────────────────────────────────────
 
     fn render_code_block(&mut self, source: &str, _info: &str) {
-        let lines: Vec<&str> = source.lines().collect();
-        let line_count = lines.len().max(1) as f32;
+        let lines: Vec<&str> = if source.is_empty() {
+            vec![""]
+        } else {
+            source.lines().collect()
+        };
         let line_height = CODE_FONT_SIZE * LINE_HEIGHT_FACTOR;
-        let block_height = line_count * line_height + CODE_BLOCK_PADDING * 2.0;
-
-        let y_top = self.reserve(block_height);
-
         let bg = self.theme.code_block_bg;
         let border = self.theme.muted;
         let text_color = self.theme.body;
         let left = self.margin_l;
         let right = self.page_w - self.margin_r;
 
-        if let Some(rect) = Rect::from_xywh(left, y_top, right - left, block_height) {
-            self.push_op(DrawOp::FilledRect { rect, color: bg });
-            self.push_op(DrawOp::RectOutline {
-                rect,
-                width: 0.5,
-                color: border,
-            });
-        }
+        let mut line_idx = 0usize;
+        while line_idx < lines.len() {
+            let available = self.content_bottom() - self.cursor_y;
+            let usable = available - CODE_BLOCK_PADDING * 2.0;
+            let mut lines_on_page = if usable >= line_height {
+                (usable / line_height).floor() as usize
+            } else {
+                0
+            };
+            if lines_on_page == 0 {
+                if self.page_has_content {
+                    self.page_break();
+                    continue;
+                }
+                // An empty page must still make progress (e.g. tiny page size).
+                lines_on_page = 1;
+            }
+            let take = lines_on_page.min(lines.len() - line_idx).max(1);
+            let block_height = take as f32 * line_height + CODE_BLOCK_PADDING * 2.0;
+            let y_top = self.cursor_y;
 
-        let mut y = y_top + CODE_BLOCK_PADDING + CODE_FONT_SIZE * 0.85;
-        for line in lines {
-            self.push_op(DrawOp::Text {
-                x: left + CODE_BLOCK_PADDING,
-                y,
-                size: CODE_FONT_SIZE,
-                style: FontStyle::Regular,
-                mono: true,
-                text: line.to_string(),
-                color: text_color,
-                strike: false,
-            });
-            y += line_height;
+            if let Some(rect) = Rect::from_xywh(left, y_top, right - left, block_height) {
+                self.push_op(DrawOp::FilledRect { rect, color: bg });
+                self.push_op(DrawOp::RectOutline {
+                    rect,
+                    width: 0.5,
+                    color: border,
+                });
+            }
+
+            let mut y = y_top + CODE_BLOCK_PADDING + CODE_FONT_SIZE * 0.85;
+            for line in &lines[line_idx..line_idx + take] {
+                self.push_op(DrawOp::Text {
+                    x: left + CODE_BLOCK_PADDING,
+                    y,
+                    size: CODE_FONT_SIZE,
+                    style: FontStyle::Regular,
+                    mono: true,
+                    text: (*line).to_string(),
+                    color: text_color,
+                    strike: false,
+                });
+                y += line_height;
+            }
+            self.cursor_y = y_top + block_height;
+            self.page_has_content = true;
+            line_idx += take;
+
+            if line_idx < lines.len() {
+                self.page_break();
+            }
         }
 
         self.cursor_y += PARAGRAPH_GAP;
@@ -1588,6 +1616,56 @@ mod tests {
             with_math.len(),
             plain.len()
         );
+    }
+
+    #[test]
+    fn long_code_block_paginates_within_content_bounds() {
+        let opts = PdfExportOptions::default();
+        let theme = PdfTheme::print_default();
+        let mut renderer = Renderer::new(
+            &opts,
+            &theme,
+            load_bundled_fonts().expect("bundled fonts"),
+        );
+        let long = (0..120)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        renderer.render_code_block(&long, "");
+        assert!(
+            renderer.pages.len() > 1,
+            "long code block should span multiple pages"
+        );
+        let bottom = renderer.content_bottom();
+        let mut saw_last_line = false;
+        for page in &renderer.pages {
+            assert!(
+                page.ops
+                    .iter()
+                    .any(|op| matches!(op, DrawOp::FilledRect { .. })),
+                "each code page must have a background rectangle"
+            );
+            for op in &page.ops {
+                if let DrawOp::Text { y, text, .. } = op {
+                    assert!(
+                        *y <= bottom + 0.01,
+                        "text at y={y} is below content bottom {bottom}"
+                    );
+                    if text == "line 119" {
+                        saw_last_line = true;
+                    }
+                }
+            }
+        }
+        assert!(saw_last_line, "last code line must be emitted inside the page bounds");
+
+        let mut short = Renderer::new(
+            &opts,
+            &theme,
+            load_bundled_fonts().expect("bundled fonts"),
+        );
+        short.render_code_block("a\nb", "");
+        assert_eq!(short.pages.len(), 1, "short block must not add a page");
     }
 
     #[test]

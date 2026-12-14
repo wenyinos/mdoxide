@@ -214,7 +214,21 @@ impl SyntaxHighlighterAdapter for MDOxideHtmlHighlighter<'_> {
 
 static MERMAID_FENCE: OnceLock<Regex> = OnceLock::new();
 
-fn extract_mermaid_fences(markdown: &str) -> (String, Vec<String>) {
+/// Prefix for trusted-component placeholder tokens. The prefix is chosen so it
+/// does not occur in the source document, making token injection unambiguous.
+fn trusted_token_prefix(markdown: &str) -> String {
+    let mut prefix = "MDOXIDETRUSTEDTOKEN".to_string();
+    while markdown.contains(&prefix) {
+        prefix.push('Z');
+    }
+    prefix
+}
+
+fn trusted_token(prefix: &str, kind: &str, idx: usize) -> String {
+    format!("{prefix}{kind}{idx}END")
+}
+
+fn extract_mermaid_fences(markdown: &str, prefix: &str) -> (String, Vec<String>) {
     let re = MERMAID_FENCE.get_or_init(|| {
         Regex::new(r"(?s)```mermaid[ \t]*\r?\n(.*?)```").expect("mermaid fence regex")
     });
@@ -226,7 +240,8 @@ fn extract_mermaid_fences(markdown: &str) -> (String, Vec<String>) {
         out.push_str(&markdown[last..whole.start()]);
         let idx = blocks.len();
         blocks.push(cap.get(1).unwrap().as_str().to_string());
-        out.push_str(&format!("\n\n<!--MDOXIDE-MERMAID-BLOCK:{idx}-->\n\n"));
+        let token = trusted_token(prefix, "MERMAID", idx);
+        out.push_str(&format!("\n\n{token}\n\n"));
         last = whole.end();
     }
     out.push_str(&markdown[last..]);
@@ -263,11 +278,16 @@ fn render_math_for_html(latex: &str, display: bool) -> Option<String> {
     }
 }
 
-/// Replace `$...$` and `$$...$$` spans with rendered images.
+/// Replace `$...$` and `$$...$$` spans with trusted placeholder tokens,
+/// recording the rendered image HTML in `trusted` for later injection.
 ///
 /// Fenced code blocks and inline code are copied verbatim. If RaTeX cannot
 /// parse a span, the original TeX is kept so the export never fails.
-fn replace_math_with_images(markdown: &str) -> String {
+fn replace_math_with_images(
+    markdown: &str,
+    prefix: &str,
+    trusted: &mut Vec<(String, String)>,
+) -> String {
     let chars: Vec<char> = markdown.chars().collect();
     let mut out = String::with_capacity(markdown.len());
     let mut i = 0;
@@ -333,7 +353,11 @@ fn replace_math_with_images(markdown: &str) -> String {
             if let Some(end) = find_char_seq(&chars, i + 2, &['$', '$']) {
                 let latex: String = chars[i + 2..end].iter().collect();
                 match render_math_for_html(&latex, true) {
-                    Some(html) => out.push_str(&html),
+                    Some(html) => {
+                        let token = trusted_token(prefix, "MATH", trusted.len());
+                        trusted.push((token.clone(), html));
+                        out.push_str(&token);
+                    }
                     None => out.extend(&chars[i..end + 2]),
                 }
                 i = end + 2;
@@ -359,7 +383,11 @@ fn replace_math_with_images(markdown: &str) -> String {
                 let latex: String = chars[i + 1..end].iter().collect();
                 if !latex.trim().is_empty() {
                     match render_math_for_html(&latex, false) {
-                        Some(html) => out.push_str(&html),
+                        Some(html) => {
+                            let token = trusted_token(prefix, "MATH", trusted.len());
+                            trusted.push((token.clone(), html));
+                            out.push_str(&token);
+                        }
                         None => out.extend(&chars[i..=end]),
                     }
                     i = end + 1;
@@ -392,26 +420,35 @@ fn find_char_seq(chars: &[char], from: usize, seq: &[char]) -> Option<usize> {
     None
 }
 
-fn inject_mermaid_exports(
-    html: &str,
-    blocks: &[String],
-    diagram_w: f32,    flowchart_colors: &FlowchartColors,
+fn mermaid_export_html(
+    src: &str,
+    diagram_w: f32,
+    flowchart_colors: &FlowchartColors,
     theme_name: &str,
     dark: bool,
 ) -> String {
+    if detect_mermaid_diagram_type(src) == MermaidDiagramType::Flowchart {
+        try_flowchart_svg_snippet(src, flowchart_colors, diagram_w)
+            .map(|svg| {
+                format!(r#"<figure class="mdoxide-mermaid mdoxide-mermaid-svg">{svg}</figure>"#)
+            })
+            .unwrap_or_else(|| mermaid_fallback_figure(src, theme_name, dark))
+    } else {
+        mermaid_fallback_figure(src, theme_name, dark)
+    }
+}
+
+/// Replace trusted-component tokens in rendered HTML with their real markup.
+/// Block-level tokens that Comrak wrapped in `<p>...</p>` replace the wrapper.
+fn inject_trusted_components(html: &str, replacements: &[(String, String)]) -> String {
     let mut out = html.to_string();
-    for (i, src) in blocks.iter().enumerate() {
-        let needle = format!("<!--MDOXIDE-MERMAID-BLOCK:{i}-->");
-        let body = if detect_mermaid_diagram_type(src) == MermaidDiagramType::Flowchart {
-            try_flowchart_svg_snippet(src, flowchart_colors, diagram_w)
-                .map(|svg| {
-                    format!(r#"<figure class="mdoxide-mermaid mdoxide-mermaid-svg">{svg}</figure>"#)
-                })
-                .unwrap_or_else(|| mermaid_fallback_figure(src, theme_name, dark))
+    for (token, fragment) in replacements {
+        let block = format!("<p>{token}</p>");
+        if out.contains(&block) {
+            out = out.replace(&block, fragment);
         } else {
-            mermaid_fallback_figure(src, theme_name, dark)
-        };
-        out = out.replace(&needle, &body);
+            out = out.replace(token, fragment);
+        }
     }
     out
 }
@@ -519,6 +556,36 @@ fn base64_std_encode(data: &[u8]) -> String {
 
 use crate::export::options::ImageHandling;
 
+/// Decode `%XX` escapes emitted by Comrak's `escape_href` without turning
+/// `+` into a space (file paths are not form-encoded).
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(hi), Some(lo)) = (hi, lo) {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Convert a (possibly percent-encoded) local URL/path into a filesystem
+/// path string, dropping query/fragment components first.
+fn local_path_from_url(src: &str) -> String {
+    let path = src.split('#').next().unwrap_or(src);
+    let path = path.split('?').next().unwrap_or(path);
+    percent_decode(path)
+}
+
 fn postprocess_images(
     html: &str,
     base_dir: Option<&Path>,
@@ -535,14 +602,17 @@ fn postprocess_images(
         let pfx = cap.get(1).unwrap().as_str();
         let src = cap.get(2).unwrap().as_str();
         let suf = cap.get(3).unwrap().as_str();
+        let is_remote = src.starts_with("http://")
+            || src.starts_with("https://")
+            || src.starts_with("data:");
+        let local = local_path_from_url(src);
         let new_src = if embed {
-            if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:")
-            {
+            if is_remote {
                 src.to_string()
             } else {
                 let path = match base_dir {
-                    Some(b) => b.join(src),
-                    None => PathBuf::from(src),
+                    Some(b) => b.join(&local),
+                    None => PathBuf::from(&local),
                 };
                 match std::fs::read(&path) {
                     Ok(bytes) => {
@@ -550,19 +620,22 @@ fn postprocess_images(
                         let b64 = base64_std_encode(&bytes);
                         format!("data:{mime};base64,{b64}")
                     }
-                    Err(_) => src.to_string(),
+                    Err(_) => {
+                        log::warn!(
+                            "HTML export: could not read image '{}' (from src '{}')",
+                            path.display(),
+                            src
+                        );
+                        src.to_string()
+                    }
                 }
             }
-        } else if src.starts_with("http://")
-            || src.starts_with("https://")
-            || src.starts_with("data:")
-            || src.starts_with('#')
-        {
+        } else if is_remote || src.starts_with('#') {
             src.to_string()
         } else {
             let path = match base_dir {
-                Some(b) => b.join(src),
-                None => PathBuf::from(src),
+                Some(b) => b.join(&local),
+                None => PathBuf::from(&local),
             };
             match image_handling {
                 ImageHandling::AbsolutePaths => path
@@ -599,7 +672,9 @@ fn postprocess_links(html: &str, base_dir: Option<&Path>) -> Result<String, Html
             if href.contains("://") || href.starts_with('#') || href.starts_with("mailto:") {
                 href.to_string()
             } else if let Some(b) = base_dir {
-                b.join(href).to_string_lossy().replace('\\', "/")
+                b.join(local_path_from_url(href))
+                    .to_string_lossy()
+                    .replace('\\', "/")
             } else {
                 href.to_string()
             };
@@ -933,8 +1008,10 @@ pub fn generate_html_document_export(
         String::new()
     };
 
-    let (md2, mermaids) = extract_mermaid_fences(markdown);
-    let md2 = replace_math_with_images(&md2);
+    let prefix = trusted_token_prefix(markdown);
+    let (md2, mermaids) = extract_mermaid_fences(markdown, &prefix);
+    let mut trusted: Vec<(String, String)> = Vec::new();
+    let md2 = replace_math_with_images(&md2, &prefix, &mut trusted);
 
     let mut comrak_opts = Options::default();
     comrak_opts.extension.strikethrough = true;
@@ -959,14 +1036,20 @@ pub fn generate_html_document_export(
     let mut body = markdown_to_html_with_plugins(&md2, &comrak_opts, &plugins);
 
     let fc = flowchart_colors_for_export(&resolution, syntax_dark_mode);
-    body = inject_mermaid_exports(
-        &body,
-        &mermaids,
-        820.0,
-        &fc,
-        syntax_theme_name,
-        syntax_dark_mode,
-    );
+    for (i, src) in mermaids.iter().enumerate() {
+        let token = trusted_token(&prefix, "MERMAID", i);
+        trusted.push((
+            token,
+            mermaid_export_html(
+                src,
+                820.0,
+                &fc,
+                syntax_theme_name,
+                syntax_dark_mode,
+            ),
+        ));
+    }
+    body = inject_trusted_components(&body, &trusted);
 
     let base = options.resolved_link_base(source_path.and_then(|p| p.parent()));
     let base_ref = base.as_deref();
@@ -1096,8 +1179,11 @@ pub fn generate_html_fragment(markdown: &str) -> Result<String, HtmlExportError>
     comrak_opts.extension.footnotes = true;
     comrak_opts.extension.header_ids = Some(String::new());
     comrak_opts.render.unsafe_ = true;
-    let markdown = replace_math_with_images(markdown);
-    Ok(comrak::markdown_to_html(&markdown, &comrak_opts))
+    let prefix = trusted_token_prefix(markdown);
+    let mut trusted = Vec::new();
+    let markdown = replace_math_with_images(markdown, &prefix, &mut trusted);
+    let html = comrak::markdown_to_html(&markdown, &comrak_opts);
+    Ok(inject_trusted_components(&html, &trusted))
 }
 
 pub fn export_to_html_file(
@@ -1153,17 +1239,103 @@ mod tests {
 
     #[test]
     fn math_spans_become_inline_images() {
-        let html = replace_math_with_images("inline $x^2$ and\n\n$$\n\\frac{a}{b}\n$$\n");
-        assert!(html.contains("mdoxide-math-inline"));
-        assert!(html.contains("mdoxide-math-block"));
-        assert!(html.contains("data:image/png;base64,"));
-        assert!(!html.contains("$x^2$"));
+        let md = "inline $x^2$ and\n\n$$\n\\frac{a}{b}\n$$\n";
+        let prefix = trusted_token_prefix(md);
+        let mut trusted = Vec::new();
+        let placeholder = replace_math_with_images(md, &prefix, &mut trusted);
+        assert!(!placeholder.contains("$x^2$"));
+        assert_eq!(trusted.len(), 2);
+        assert!(trusted.iter().any(|(_, h)| h.contains("mdoxide-math-inline")));
+        assert!(trusted.iter().any(|(_, h)| h.contains("mdoxide-math-block")));
+        assert!(trusted
+            .iter()
+            .all(|(_, h)| h.contains("data:image/png;base64,")));
     }
 
     #[test]
     fn math_inside_code_is_untouched() {
         let md = "```\n$x$\n```\n\n`$y$`\n";
-        assert_eq!(replace_math_with_images(md), md);
+        let prefix = trusted_token_prefix(md);
+        let mut trusted = Vec::new();
+        assert_eq!(replace_math_with_images(md, &prefix, &mut trusted), md);
+        assert!(trusted.is_empty());
+    }
+
+    #[test]
+    fn default_export_keeps_math_and_mermaid_but_filters_raw_html() {
+        let md = "Inline $x^2$\n\n$$\n\\frac{a}{b}\n$$\n\n```mermaid\nflowchart TD\n    A --> B\n```\n\n<script>alert(1)</script>\n\n<div onclick=\"x\">hi</div>\n";
+        let c = ThemeColors::light();
+        let opts = HtmlExportOptions::default();
+        let html = generate_html_document_export(
+            md,
+            Some("T"),
+            HtmlThemeResolution::Single(c),
+            ParagraphIndent::Off,
+            "InspiredGitHub",
+            false,
+            &opts,
+            None,
+        )
+        .unwrap();
+        assert!(
+            html.contains("mdoxide-math-inline"),
+            "inline math missing:\n{html}"
+        );
+        assert!(
+            html.contains("mdoxide-math-block"),
+            "block math missing:\n{html}"
+        );
+        assert!(
+            html.contains("mdoxide-mermaid"),
+            "mermaid missing:\n{html}"
+        );
+        assert!(!html.contains("<script>"), "raw script leaked");
+        assert!(!html.contains("onclick="), "raw html leaked");
+    }
+
+    #[test]
+    fn self_contained_export_embeds_percent_encoded_image_paths() {
+        let dir = std::env::temp_dir().join(format!(
+            "mdoxide-html-export-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = ["中文图片.png", "space name.png", "ascii.png"];
+        for name in names {
+            std::fs::write(dir.join(name), b"fake-png-bytes").unwrap();
+        }
+        let md = "![a](中文图片.png)\n\n![b](<space name.png>)\n\n![c](ascii.png)\n";
+        let source = dir.join("doc.md");
+        let c = ThemeColors::light();
+        let opts = HtmlExportOptions::default();
+        let html = generate_html_document_export(
+            md,
+            Some("T"),
+            HtmlThemeResolution::Single(c),
+            ParagraphIndent::Off,
+            "InspiredGitHub",
+            false,
+            &opts,
+            Some(&source),
+        )
+        .unwrap();
+        assert_eq!(
+            html.matches("src=\"data:image/png;base64,").count(),
+            3,
+            "expected all three local images embedded:\n{html}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn percent_decode_local_urls() {
+        assert_eq!(percent_decode("%E4%B8%AD%E6%96%87.png"), "中文.png");
+        assert_eq!(percent_decode("a%20b+c.png"), "a b+c.png");
+        assert_eq!(local_path_from_url("img%20name.png#frag"), "img name.png");
     }
 
     #[test]

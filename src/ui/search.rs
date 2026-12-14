@@ -122,6 +122,26 @@ impl Default for SearchPanel {
     }
 }
 
+/// Find non-overlapping case-sensitive literal matches without ever slicing at
+/// a non-character boundary. Mirrors the editor's matching semantics.
+fn find_literal_matches_case_sensitive(line: &str, query: &str) -> Vec<(usize, usize)> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut positions = Vec::new();
+    let mut start = 0;
+    while start <= line.len() {
+        let Some(pos) = line[start..].find(query) else {
+            break;
+        };
+        let abs_pos = start + pos;
+        let end_pos = abs_pos + query.len();
+        positions.push((abs_pos, end_pos));
+        start = end_pos;
+    }
+    positions
+}
+
 impl SearchPanel {
     /// Default panel width.
     const DEFAULT_WIDTH: f32 = 500.0;
@@ -298,19 +318,10 @@ impl SearchPanel {
 
                 let matches_found: Vec<(usize, usize)> = if let Some(ref re) = regex {
                     re.find_iter(line).map(|m| (m.start(), m.end())).collect()
+                } else if self.case_sensitive {
+                    find_literal_matches_case_sensitive(line, &query)
                 } else {
-                    if self.case_sensitive {
-                        let mut positions = Vec::new();
-                        let mut start = 0;
-                        while let Some(pos) = line[start..].find(&query) {
-                            let abs_pos = start + pos;
-                            positions.push((abs_pos, abs_pos + query.len()));
-                            start = abs_pos + 1;
-                        }
-                        positions
-                    } else {
-                        crate::string_utils::find_case_insensitive(line, &query)
-                    }
+                    crate::string_utils::find_case_insensitive(line, &query)
                 };
 
                 for (match_start, match_end) in matches_found {
@@ -823,5 +834,25 @@ mod tests {
         assert_eq!(m.line_number, 10);
         assert_eq!(&m.line_content[m.match_start..m.match_end], "world");
         assert_eq!(m.match_len, 5);
+    }
+
+    #[test]
+    fn test_case_sensitive_literal_matches_multibyte() {
+        // Regression: advancing by one byte panicked on multi-byte match starts.
+        assert_eq!(
+            find_literal_matches_case_sensitive("中文中文", "中文"),
+            vec![(0, 6), (6, 12)]
+        );
+        assert_eq!(find_literal_matches_case_sensitive("😀x😀", "😀"), vec![(0, 4), (5, 9)]);
+        assert_eq!(
+            find_literal_matches_case_sensitive("abc中文abc", "abc"),
+            vec![(0, 3), (9, 12)]
+        );
+        // Non-overlapping semantics, consistent with FindState.
+        assert_eq!(
+            find_literal_matches_case_sensitive("aaaa", "aa"),
+            vec![(0, 2), (2, 4)]
+        );
+        assert!(find_literal_matches_case_sensitive("abc", "").is_empty());
     }
 }

@@ -20,6 +20,13 @@ pub struct PendingCodeRun {
     pub block_id: egui::Id,
 }
 
+/// A save blocked because the file on disk differs from the opened baseline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalChangeConflict {
+    pub tab_id: usize,
+    pub path: PathBuf,
+}
+
 /// UI-related state flags.
 #[derive(Debug, Clone, Default)]
 pub struct UiState {
@@ -43,6 +50,10 @@ pub struct UiState {
     pub reload_confirm_tab: Option<usize>,
     /// Whether the lossy-encoding save dialog is open
     pub show_lossy_encoding_dialog: bool,
+    /// Whether the external-change conflict dialog is open
+    pub show_external_conflict_dialog: bool,
+    /// Tab/path awaiting conflict resolution
+    pub external_conflict: Option<ExternalChangeConflict>,
     /// Tab, encoding and optional Save-As target that triggered the refusal
     pub lossy_encoding_tab: Option<(usize, &'static str, Option<PathBuf>)>,
     /// Status bar message (deprecated, use toast_message instead)

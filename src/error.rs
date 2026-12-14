@@ -59,6 +59,9 @@ pub enum Error {
 
     /// The selected legacy encoding cannot represent every character in the document.
     LossyEncoding { encoding: &'static str },
+
+    /// The file on disk changed since it was opened or last saved.
+    ExternalChangeConflict { path: PathBuf },
 }
 
 // Implement From traits for convenient error conversion
@@ -120,6 +123,11 @@ impl fmt::Display for Error {
                 "Cannot save as {}: some characters cannot be represented in this encoding",
                 encoding
             ),
+            Error::ExternalChangeConflict { path } => write!(
+                f,
+                "'{}' changed on disk since it was opened or last saved",
+                path.display()
+            ),
         }
     }
 }
@@ -137,7 +145,10 @@ impl std::error::Error for Error {
             Error::ConfigParse { source, .. } => source
                 .as_ref()
                 .map(|s| s.as_ref() as &(dyn std::error::Error + 'static)),
-            Error::ConfigDirNotFound | Error::Application(_) | Error::LossyEncoding { .. } => None,
+            Error::ConfigDirNotFound
+            | Error::Application(_)
+            | Error::LossyEncoding { .. }
+            | Error::ExternalChangeConflict { .. } => None,
         }
     }
 }

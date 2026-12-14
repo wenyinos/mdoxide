@@ -272,6 +272,85 @@ impl MDOxideApp {
                 });
         }
 
+        // External-change save conflict
+        if self.state.ui.show_external_conflict_dialog {
+            if let Some(conflict) = self.state.ui.external_conflict.clone() {
+                egui::Window::new(t!("dialog.external_conflict.title").to_string())
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        ui.label(
+                            t!(
+                                "dialog.external_conflict.message",
+                                path = conflict.path.display().to_string()
+                            )
+                            .to_string(),
+                        );
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui
+                                .button(t!("dialog.external_conflict.compare").to_string())
+                                .clicked()
+                            {
+                                if let Ok(bytes) = std::fs::read(&conflict.path) {
+                                    let mut detector = chardetng::EncodingDetector::new();
+                                    detector.feed(&bytes, true);
+                                    let encoding = detector.guess(None, true);
+                                    let (decoded, _, _) = encoding.decode(&bytes);
+                                    let name = conflict
+                                        .path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("file");
+                                    self.state.open_untitled_copy(
+                                        decoded.into_owned(),
+                                        format!("{} (disk)", name),
+                                    );
+                                }
+                            }
+                            if ui
+                                .button(t!("dialog.external_conflict.save_as").to_string())
+                                .clicked()
+                            {
+                                self.state.ui.show_external_conflict_dialog = false;
+                                self.state.ui.external_conflict = None;
+                                if let Some(index) = self
+                                    .state
+                                    .tabs()
+                                    .iter()
+                                    .position(|t| t.id == conflict.tab_id)
+                                {
+                                    self.state.set_active_tab(index);
+                                }
+                                self.handle_save_as_file();
+                            }
+                            if ui
+                                .button(t!("dialog.external_conflict.overwrite").to_string())
+                                .clicked()
+                            {
+                                self.state.ui.show_external_conflict_dialog = false;
+                                self.state.ui.external_conflict = None;
+                                if let Some(index) = self
+                                    .state
+                                    .tabs()
+                                    .iter()
+                                    .position(|t| t.id == conflict.tab_id)
+                                {
+                                    self.state.set_active_tab(index);
+                                }
+                                self.handle_save_file_with_force(true);
+                            }
+                            if ui.button(t!("dialog.confirm.cancel").to_string()).clicked() {
+                                self.state.ui.show_external_conflict_dialog = false;
+                                self.state.ui.external_conflict = None;
+                            }
+                        });
+                    });
+            }
+        }
+
         // Error modal
         if self.state.ui.show_error_modal {
             egui::Window::new(t!("common.error").to_string())
@@ -448,9 +527,16 @@ impl MDOxideApp {
 
                     // Clone content to avoid borrow conflict with find_state
                     // This only happens after debounce delay, not on every keystroke
-                    let content = self.state.active_tab().map(|t| t.content.clone());
-                    if let Some(content) = content {
-                        let match_count = self.state.ui.find_state.find_matches(&content);
+                    let active = self
+                        .state
+                        .active_tab()
+                        .map(|t| (t.id, t.content_version(), t.content.clone()));
+                    if let Some((tab_id, version, content)) = active {
+                        let match_count = self
+                            .state
+                            .ui
+                            .find_state
+                            .find_matches_for(tab_id, version, &content);
                         if match_count > 0 {
                             self.state.ui.scroll_to_match = true;
                         }

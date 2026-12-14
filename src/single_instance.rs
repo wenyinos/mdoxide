@@ -16,10 +16,12 @@
 
 use crate::config::get_config_dir;
 use log::{debug, error, info, warn};
-use std::io::{BufRead, BufReader, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 
 /// Name of the lock file stored in the config directory.
 const LOCK_FILE_NAME: &str = "instance.lock";
@@ -38,27 +40,53 @@ pub fn try_acquire_instance(paths: &[PathBuf]) -> Option<SingleInstanceListener>
         Some(p) => p,
         None => {
             warn!("Could not determine lock file path; proceeding as primary");
-            return create_listener();
+            return create_listener(None, None);
+        }
+    };
+    if let Some(parent) = lock_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    // Acquire a per-user exclusive OS lock. Only the process holding this
+    // lock may write port metadata or clean it up on exit.
+    let file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .open(&lock_path)
+    {
+        Ok(f) => f,
+        Err(e) => {
+            warn!("Could not open instance lock file: {}", e);
+            return create_listener(None, None);
         }
     };
 
-    // Check if a lock file exists with a valid port
-    if let Some(port) = read_lock_port(&lock_path) {
-        // Try to connect to the existing instance
-        if try_forward_paths(port, paths) {
-            // Don't log here — logger may not be initialized yet (early check in main)
-            return None; // Signal caller to exit
+    match file.try_lock() {
+        Ok(()) => create_listener(Some(file), Some(lock_path)),
+        Err(_) => {
+            // Another process owns the lock. Wait briefly for it to publish
+            // its port, then forward paths. Never become a second primary.
+            for _ in 0..50 {
+                if let Some(port) = read_lock_port(&lock_path) {
+                    if try_forward_paths(port, paths) {
+                        return None;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            warn!("Another instance holds the lock but is not accepting connections; exiting");
+            None
         }
-        // Connection failed — the old instance is dead. Clean up stale lock.
-        let _ = std::fs::remove_file(&lock_path);
     }
-
-    // No running instance — become the primary
-    create_listener()
 }
 
-/// Create a new TCP listener and write the lock file.
-fn create_listener() -> Option<SingleInstanceListener> {
+/// Create a new TCP listener and write the port to the lock file (if this
+/// process owns the exclusive lock).
+fn create_listener(
+    lock_file: Option<File>,
+    lock_path: Option<PathBuf>,
+) -> Option<SingleInstanceListener> {
     let listener = match TcpListener::bind("127.0.0.1:0") {
         Ok(l) => l,
         Err(e) => {
@@ -75,23 +103,38 @@ fn create_listener() -> Option<SingleInstanceListener> {
         }
     };
 
-    if let Err(e) = write_lock_file(port) {
-        warn!("Failed to write instance lock file: {}", e);
+    if let Some(mut file) = lock_file {
+        if let Err(e) = write_lock_port(&mut file, port) {
+            warn!("Failed to write instance lock file: {}", e);
+        }
+        if let Err(e) = write_pid_file(std::process::id()) {
+            warn!("Failed to write instance pid file: {}", e);
+        }
+        info!("Single-instance listener started on port {}", port);
+
+        let (tx, rx) = mpsc::channel();
+        let repaint_ctx: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
+
+        Some(SingleInstanceListener {
+            receiver: rx,
+            repaint_ctx: Arc::clone(&repaint_ctx),
+            _accept_thread: Some(spawn_accept_thread(listener, tx, repaint_ctx)),
+            _lock_file: Some(file),
+            lock_path,
+        })
+    } else {
+        info!("Single-instance listener started without lock on port {}", port);
+        let (tx, rx) = mpsc::channel();
+        let repaint_ctx: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
+
+        Some(SingleInstanceListener {
+            receiver: rx,
+            repaint_ctx: Arc::clone(&repaint_ctx),
+            _accept_thread: Some(spawn_accept_thread(listener, tx, repaint_ctx)),
+            _lock_file: None,
+            lock_path: None,
+        })
     }
-    if let Err(e) = write_pid_file(std::process::id()) {
-        warn!("Failed to write instance pid file: {}", e);
-    }
-
-    info!("Single-instance listener started on port {}", port);
-
-    let (tx, rx) = mpsc::channel();
-    let repaint_ctx: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
-
-    Some(SingleInstanceListener {
-        receiver: rx,
-        repaint_ctx: Arc::clone(&repaint_ctx),
-        _accept_thread: Some(spawn_accept_thread(listener, tx, repaint_ctx)),
-    })
 }
 
 /// Spawn a background thread that blocks on `accept()` and reads paths.
@@ -201,17 +244,12 @@ fn try_forward_paths(port: u16, paths: &[PathBuf]) -> bool {
     true
 }
 
-/// Write the lock file with the given port number.
-fn write_lock_file(port: u16) -> std::io::Result<()> {
-    let lock_path = get_lock_file_path().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, "Config dir not available")
-    })?;
-
-    if let Some(parent) = lock_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-
-    std::fs::write(&lock_path, port.to_string())
+/// Write the port into an already-locked lock file.
+fn write_lock_port(file: &mut File, port: u16) -> std::io::Result<()> {
+    file.set_len(0)?;
+    file.seek(SeekFrom::Start(0))?;
+    write!(file, "{port}")?;
+    file.sync_all()
 }
 
 fn write_pid_file(pid: u32) -> std::io::Result<()> {
@@ -264,6 +302,9 @@ pub struct SingleInstanceListener {
     receiver: mpsc::Receiver<Vec<PathBuf>>,
     repaint_ctx: Arc<Mutex<Option<egui::Context>>>,
     _accept_thread: Option<std::thread::JoinHandle<()>>,
+    /// Exclusive lock held only by the primary instance.
+    _lock_file: Option<File>,
+    lock_path: Option<PathBuf>,
 }
 
 impl SingleInstanceListener {
@@ -274,6 +315,8 @@ impl SingleInstanceListener {
             receiver: rx,
             repaint_ctx: Arc::new(Mutex::new(None)),
             _accept_thread: None,
+            _lock_file: None,
+            lock_path: None,
         }
     }
 
@@ -297,17 +340,27 @@ impl SingleInstanceListener {
 
 impl Drop for SingleInstanceListener {
     fn drop(&mut self) {
-        // Clean up the lock file when the primary instance exits
-        if let Some(lock_path) = get_lock_file_path() {
-            if lock_path.exists() {
-                debug!("Cleaning up instance lock file");
-                let _ = std::fs::remove_file(&lock_path);
+        // Only the lock owner may clear the published port/pid metadata.
+        // Non-owners (secondary instances or empty listeners) hold no lock
+        // and must never delete another process's record.
+        if let Some(file) = self._lock_file.as_mut() {
+            if let Some(pid_path) = get_pid_file_path() {
+                let owns_pid = std::fs::read_to_string(&pid_path)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    == Some(std::process::id());
+                if owns_pid {
+                    debug!("Cleaning up instance pid file");
+                    let _ = std::fs::remove_file(&pid_path);
+                }
             }
-        }
-        if let Some(pid_path) = get_pid_file_path() {
-            if pid_path.exists() {
-                debug!("Cleaning up instance pid file");
-                let _ = std::fs::remove_file(&pid_path);
+            if self.lock_path.is_some() {
+                // Clear the port while still holding the lock, then release it
+                // when `file` drops. Keep the lock file itself so its inode
+                // (and thus the advisory lock) is stable across launches.
+                let _ = file.set_len(0);
+                let _ = file.seek(SeekFrom::Start(0));
+                let _ = file.sync_all();
             }
         }
     }
@@ -328,5 +381,30 @@ mod tests {
     fn test_forward_to_nonexistent_port_returns_false() {
         let result = try_forward_paths(1, &[PathBuf::from("test.md")]);
         assert!(!result);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exclusive_lock_blocks_second_opener() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("instance.lock");
+        let first = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(&path)
+            .unwrap();
+        assert!(first.try_lock().is_ok());
+
+        let second = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(&path)
+            .unwrap();
+        assert!(second.try_lock().is_err());
+
+        drop(first);
+        assert!(second.try_lock().is_ok());
     }
 }

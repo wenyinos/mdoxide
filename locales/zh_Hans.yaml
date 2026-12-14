@@ -133,6 +133,12 @@ dialog:
       title: 当前编码无法保存
       message: "%{encoding} 无法表示本文档中的部分字符。是否改用 UTF-8 保存？当前尚未写入磁盘。"
       save_utf8: 另存为 UTF-8
+    external_conflict:
+      title: 磁盘文件已被修改
+      message: "%{path} 自打开或上次保存后已被其他程序修改。请选择处理方式。"
+      compare: 与磁盘版本比较
+      save_as: 另存为…
+      overwrite: 覆盖
   code_execution_consent:
     title: 允许运行本文档中的代码？
     body_intro: 运行围栏代码块会在你的计算机上以当前用户权限启动真实子进程。MDOxide 不会沙箱化运行器，也不会过滤网络访问。

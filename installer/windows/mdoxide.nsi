@@ -1,5 +1,5 @@
 !ifndef VERSION
-!define VERSION "0.8.7"
+  !error "VERSION is required; pass /DVERSION=<version>"
 !endif
 !ifndef ARCH
 !define ARCH "x64"
@@ -24,16 +24,48 @@
   !define REG_KEY "MDOxide"
 !endif
 
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${REG_KEY}"
+
 Name "${APP_LABEL}"
 OutFile "${PROJECT_ROOT}\dist\MDOxide-${VERSION}-${ARCH}-setup.exe"
 Unicode true
 InstallDir "$PROGRAMFILES64\${INSTALL_DIR_NAME}"
+InstallDirRegKey HKLM "${UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel admin
 
 Page directory
 Page instfiles
 
+Function .onInit
+  ; Upgrade from versions without InstallLocation: derive the previous
+  ; directory from UninstallString so the custom install path is remembered.
+  ReadRegStr $R0 HKLM "${UNINST_KEY}" "InstallLocation"
+  StrCmp $R0 "" 0 on_init_done
+  ReadRegStr $R0 HKLM "${UNINST_KEY}" "UninstallString"
+  StrCmp $R0 "" on_init_done
+  GetParent $R1 $R0
+  StrCmp $R1 "" on_init_done
+  StrCpy $INSTDIR $R1
+  on_init_done:
+FunctionEnd
+
 Section "Install"
+  ; Remember the previous architecture's install location so upgrades keep
+  ; the user's custom directory and do not leave stale files behind.
+  ReadRegStr $R0 HKLM "${UNINST_KEY}" "InstallLocation"
+  StrCmp $R0 "" 0 have_old_dir
+  ReadRegStr $R0 HKLM "${UNINST_KEY}" "UninstallString"
+  StrCmp $R0 "" skip_old_cleanup
+  GetParent $R1 $R0
+  StrCpy $R0 $R1
+  have_old_dir:
+  StrCmp $R0 "" skip_old_cleanup
+  StrCmp $R0 $INSTDIR skip_old_cleanup
+    Delete "$R0\${EXE}"
+    Delete "$R0\uninstall.exe"
+    RMDir "$R0"
+  skip_old_cleanup:
+
   SetOutPath "$INSTDIR"
   File "${PROJECT_ROOT}\target\${BIN_DIR}\${EXE}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -43,9 +75,10 @@ Section "Install"
   CreateShortcut "$SMPROGRAMS\${APP_LABEL}\${APP_LABEL}.lnk" "$INSTDIR\${EXE}"
   CreateShortcut "$SMPROGRAMS\${APP_LABEL}\Uninstall.lnk" "$INSTDIR\uninstall.exe"
 
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${REG_KEY}" "DisplayName" "${APP_LABEL}"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${REG_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${REG_KEY}" "UninstallString" "$INSTDIR\uninstall.exe"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${APP_LABEL}"
+  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" "$INSTDIR\uninstall.exe"
+  WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
 SectionEnd
 
 Section "Uninstall"
@@ -56,5 +89,6 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APP_LABEL}\Uninstall.lnk"
   RMDir "$SMPROGRAMS\${APP_LABEL}"
   RMDir "$INSTDIR"
-  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${REG_KEY}"
+  DeleteRegValue HKLM "${UNINST_KEY}" "InstallLocation"
+  DeleteRegKey HKLM "${UNINST_KEY}"
 SectionEnd

@@ -12,8 +12,35 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  version-check:
+    name: Validate release version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check tag matches Cargo.toml version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          if [ -z "$version" ]; then
+            echo "Cargo.toml version not found" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF_NAME#v}"
+            if [ "$tag" != "$version" ]; then
+              echo "Release tag '$tag' does not match Cargo.toml version '$version'" >&2
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   linux-packages:
     name: Linux packages (${{ matrix.arch }})
+    needs: version-check
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +81,7 @@ jobs:
 
   windows-installer:
     name: Windows installer (${{ matrix.arch }})
+    needs: version-check
     strategy:
       fail-fast: false
       matrix:
@@ -88,7 +116,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $version = "${{ github.ref_name }}".TrimStart('v')
+          $version = "${{ needs.version-check.outputs.version }}"
           & "$env:NSIS_DIR\makensis.exe" /DVERSION=$version /DARCH=${{ matrix.arch }} "/DBIN_DIR=${{ matrix.target }}/release" installer/windows/mdoxide.nsi
 
       - uses: actions/upload-artifact@v4
@@ -99,7 +127,7 @@ jobs:
   publish:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [linux-packages, windows-installer]
+    needs: [version-check, linux-packages, windows-installer]
     runs-on: ubuntu-latest
 
     steps:
@@ -110,6 +138,33 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Verify package versions
+        shell: bash
+        run: |
+          VERSION="${{ needs.version-check.outputs.version }}"
+          sudo apt-get update
+          sudo apt-get install -y rpm >/dev/null
+          for f in dist/*.deb; do
+            v=$(dpkg-deb -f "$f" Version)
+            case "$v" in
+              "$VERSION"-*) ;;
+              *) echo "DEB version mismatch: $f -> $v (expected $VERSION)" >&2; exit 1 ;;
+            esac
+          done
+          for f in dist/*.rpm; do
+            v=$(rpm -qp --qf '%{VERSION}' "$f")
+            if [ "$v" != "$VERSION" ]; then
+              echo "RPM version mismatch: $f -> $v (expected $VERSION)" >&2
+              exit 1
+            fi
+          done
+          for f in dist/MDOxide-"$VERSION"-*-setup.exe; do
+            if [ ! -f "$f" ]; then
+              echo "Missing Windows installer for version $VERSION" >&2
+              exit 1
+            fi
+          done
 
       - name: Prepare checksums and release notes
         run: |

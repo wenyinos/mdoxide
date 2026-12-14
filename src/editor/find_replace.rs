@@ -24,6 +24,15 @@ use crate::ui::phosphor_icons::{
 // Find State
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// A byte range is usable only if it is ordered, in bounds and lands on
+/// UTF-8 character boundaries.
+fn valid_match_range(text: &str, start: usize, end: usize) -> bool {
+    start <= end
+        && end <= text.len()
+        && text.is_char_boundary(start)
+        && text.is_char_boundary(end)
+}
+
 /// State for find/replace functionality within a tab.
 ///
 /// This struct maintains all the state needed for find/replace operations,
@@ -44,6 +53,10 @@ pub struct FindState {
     pub current_match: usize,
     /// All matches as (start, end) byte positions
     pub matches: Vec<(usize, usize)>,
+    /// Tab these matches were computed for (None until bound).
+    pub bound_tab_id: Option<usize>,
+    /// `content_version` these matches were computed against.
+    pub bound_content_version: u64,
     /// Whether replace mode is active (vs. find-only)
     pub is_replace_mode: bool,
     /// Cached regex (to avoid recompilation)
@@ -66,6 +79,8 @@ impl FindState {
     /// Returns the number of matches found.
     pub fn find_matches(&mut self, text: &str) -> usize {
         self.matches.clear();
+        self.bound_tab_id = None;
+        self.bound_content_version = 0;
 
         if self.search_term.is_empty() {
             return 0;
@@ -83,6 +98,24 @@ impl FindState {
         }
 
         self.matches.len()
+    }
+
+    /// Find matches and bind the result to a specific tab revision.
+    pub fn find_matches_for(
+        &mut self,
+        tab_id: usize,
+        content_version: u64,
+        text: &str,
+    ) -> usize {
+        let count = self.find_matches(text);
+        self.bound_tab_id = Some(tab_id);
+        self.bound_content_version = content_version;
+        count
+    }
+
+    /// Whether the cached matches belong to `tab_id` at `content_version`.
+    pub fn matches_bound_to(&self, tab_id: usize, content_version: u64) -> bool {
+        self.bound_tab_id == Some(tab_id) && self.bound_content_version == content_version
     }
 
     /// Find literal (non-regex) matches.
@@ -113,7 +146,14 @@ impl FindState {
 
             // Check whole word boundary if enabled
             if self.whole_word && !self.is_word_boundary(text, match_start, match_end) {
-                start = match_start + 1;
+                // Advance by one character, never into the middle of a
+                // multi-byte character.
+                let step = text[match_start..]
+                    .chars()
+                    .next()
+                    .map(char::len_utf8)
+                    .unwrap_or(1);
+                start = match_start + step;
                 continue;
             }
 
@@ -219,9 +259,13 @@ impl FindState {
 
     /// Replace the current match in the text.
     ///
-    /// Returns the new text if a replacement was made, or None if no current match.
+    /// Returns the new text if a replacement was made, or None if no current
+    /// match or the cached range is invalid for `text`.
     pub fn replace_current(&self, text: &str) -> Option<String> {
         let (start, end) = self.current_match_position()?;
+        if !valid_match_range(text, start, end) {
+            return None;
+        }
 
         let mut new_text = String::with_capacity(text.len());
         new_text.push_str(&text[..start]);
@@ -233,7 +277,8 @@ impl FindState {
 
     /// Replace all matches in the text.
     ///
-    /// Returns the new text with all replacements made.
+    /// Returns the new text with all valid replacements made; stale or
+    /// out-of-bounds ranges are skipped rather than panicking.
     pub fn replace_all(&self, text: &str) -> String {
         if self.matches.is_empty() {
             return text.to_string();
@@ -243,6 +288,9 @@ impl FindState {
         let mut last_end = 0;
 
         for &(start, end) in &self.matches {
+            if start < last_end || !valid_match_range(text, start, end) {
+                continue;
+            }
             new_text.push_str(&text[last_end..start]);
             new_text.push_str(&self.replace_term);
             last_end = end;
@@ -256,6 +304,8 @@ impl FindState {
     pub fn clear(&mut self) {
         self.matches.clear();
         self.current_match = 0;
+        self.bound_tab_id = None;
+        self.bound_content_version = 0;
     }
 
     /// Check if there are any matches.
@@ -1068,5 +1118,33 @@ mod tests {
         state.find_matches("xy"); // 1 match
                                   // current_match should be clamped to valid range
         assert_eq!(state.current_match, 0);
+    }
+
+    #[test]
+    fn test_matches_binding_and_clear() {
+        let mut state = FindState::new();
+        state.search_term = "foo".to_string();
+        state.find_matches_for(7, 3, "foo bar foo");
+        assert!(state.matches_bound_to(7, 3));
+        assert!(!state.matches_bound_to(7, 4));
+        assert!(!state.matches_bound_to(8, 3));
+        state.clear();
+        assert!(state.matches.is_empty());
+        assert!(!state.matches_bound_to(7, 3));
+    }
+
+    #[test]
+    fn test_replace_ignores_stale_or_utf8_invalid_ranges() {
+        let mut state = FindState::new();
+        state.search_term = "中".to_string();
+        state.case_sensitive = true;
+        state.find_matches("中文");
+        state.matches = vec![(1, 4)]; // mid-character start: invalid
+        assert!(state.replace_current("ab").is_none());
+        assert_eq!(state.replace_all("ab"), "ab");
+
+        state.matches = vec![(0, 3), (2, 3)]; // valid then overlapping invalid
+        state.replace_term = "X".into();
+        assert_eq!(state.replace_all("中文"), "X文");
     }
 }

@@ -341,13 +341,20 @@ impl MDOxideApp {
     /// Saves the current document to its existing file path.
     /// If the document has no path, triggers "Save As" instead.
     pub(crate) fn handle_save_file(&mut self) {
-        // Special tabs (settings, about) cannot be saved
-        if self
+        self.handle_save_file_with_force(false);
+    }
+
+    /// Save the active tab, optionally forcing an overwrite after the user
+    /// explicitly resolved an external-change conflict.
+    pub(crate) fn handle_save_file_with_force(&mut self, force: bool) {
+        // Only editable, fully loaded document tabs may be saved. Preview
+        // tabs and loading/error placeholders have empty `content`.
+        let can_save = self
             .state
             .active_tab()
-            .map(|t| t.is_special())
-            .unwrap_or(false)
-        {
+            .map(|t| t.can_save())
+            .unwrap_or(false);
+        if !can_save {
             return;
         }
 
@@ -370,7 +377,7 @@ impl MDOxideApp {
             // Get tab ID before save for cleanup
             let tab_id = self.state.active_tab().map(|t| t.id);
 
-            match self.state.save_active_tab() {
+            match self.state.save_active_tab_with_force(force) {
                 Ok(_) => {
                     debug!("File saved successfully");
                     let time = self.get_app_time();
@@ -401,6 +408,14 @@ impl MDOxideApp {
                         self.state.ui.show_lossy_encoding_dialog = true;
                     }
                 }
+                Err(crate::error::Error::ExternalChangeConflict { path }) => {
+                    if let Some(id) = tab_id {
+                        self.state.ui.external_conflict = Some(
+                            crate::state::ExternalChangeConflict { tab_id: id, path },
+                        );
+                        self.state.ui.show_external_conflict_dialog = true;
+                    }
+                }
                 Err(e) => {
                     warn!("Failed to save file: {}", e);
                     self.state
@@ -417,6 +432,16 @@ impl MDOxideApp {
     ///
     /// Opens a native save dialog and saves the document to the selected location.
     pub(crate) fn handle_save_as_file(&mut self) {
+        // Only editable, fully loaded document tabs may be saved.
+        let can_save = self
+            .state
+            .active_tab()
+            .map(|t| t.can_save())
+            .unwrap_or(false);
+        if !can_save {
+            return;
+        }
+
         // Get initial directory from current file or recent files
         let initial_dir = self
             .state
@@ -500,6 +525,13 @@ impl MDOxideApp {
                 if let Some(id) = tab_id {
                     self.state.ui.lossy_encoding_tab = Some((id, encoding, Some(path.clone())));
                     self.state.ui.show_lossy_encoding_dialog = true;
+                }
+            }
+            Err(crate::error::Error::ExternalChangeConflict { path }) => {
+                if let Some(id) = tab_id {
+                    self.state.ui.external_conflict =
+                        Some(crate::state::ExternalChangeConflict { tab_id: id, path });
+                    self.state.ui.show_external_conflict_dialog = true;
                 }
             }
             Err(e) => {

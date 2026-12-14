@@ -10,7 +10,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Status
 
-**v0.8.7 released.** Update checks now compare four-part versions (`major.minor.patch.hotfix`), so a hotfix release such as `v0.8.6.1` is correctly reported as newer than `0.8.6`; empty, non-numeric and extra version parts are rejected. Earlier releases ported the upstream Ferrite 0.3.2 editor fixes (wrapped-line caret column, table ink overflow), twelve MarkText `0.24.0-dev` features, the Ferrite v0.3.1 feature set, UI zoom persistence, and a warning-free build. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
+**v0.9.0 released.** Fixes all 17 findings from the code review: save guards for preview/loading tabs, disk-baseline conflict detection (compare / save as / overwrite), revision-bound find & replace with undoable replacements, UTF-8-safe workspace search, symlink-following atomic saves, undo-history reset on re-decode, trusted math/Mermaid HTML export with raw-HTML filtering intact, percent-decoded image embedding, paginated PDF code blocks, hard-deadline code-execution cleanup, bounded PTY buffering consumed outside paint, OS-locked single instance, version-validated releases, remembered Windows install directories, and stricter Linux packaging. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
 
 ## What works today
 

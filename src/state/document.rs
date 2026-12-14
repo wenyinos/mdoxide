@@ -7,7 +7,7 @@
 use super::*;
 
 // Private parent helpers are not pulled in by the glob; import them explicitly.
-use super::{hash_content, line_col_to_char_index};
+use super::{hash_bytes, hash_content, line_col_to_char_index};
 
 /// Threshold in bytes above which a file is considered "large" and gets memory optimizations.
 /// Large files:
@@ -292,6 +292,8 @@ pub struct Document {
     pub(crate) last_recovery_version: Option<u64>,
     /// Full-content hash cache keyed by revision.
     pub(crate) cached_content_hash: std::cell::Cell<Option<(u64, u64)>>,
+    /// Hash of the raw disk bytes as last opened/saved (conflict detection).
+    pub(crate) disk_baseline_hash: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -426,6 +428,7 @@ impl Tab {
             last_auto_save_content_version: None,
             last_recovery_version: None,
             cached_content_hash: std::cell::Cell::new(None),
+            disk_baseline_hash: None,
         },
             id,
             kind: TabKind::Document,
@@ -481,6 +484,7 @@ impl Tab {
     pub fn with_file(id: usize, path: PathBuf, content: String) -> Self {
         let file_type = FileType::from_path(&path);
         let is_large_file = content.len() >= LARGE_FILE_THRESHOLD;
+        let disk_baseline_hash = std::fs::read(&path).ok().map(|bytes| hash_bytes(&bytes));
 
         // For large files, store hash instead of full content to save memory
         let (original_content, original_content_hash) = if is_large_file {
@@ -524,6 +528,7 @@ impl Tab {
             last_auto_save_content_version: None,
             last_recovery_version: None,
             cached_content_hash: std::cell::Cell::new(None),
+            disk_baseline_hash,
             line_ending: LineEnding::detect(&content),
             preview_locked: false,
             content,
@@ -571,6 +576,7 @@ impl Tab {
 
         let file_type = FileType::from_path(&path);
         let bytes_len = bytes.len();
+        let disk_baseline_hash = Some(hash_bytes(&bytes));
         let is_large_file = bytes_len >= LARGE_FILE_THRESHOLD;
 
         // Detect encoding using chardetng
@@ -636,6 +642,7 @@ impl Tab {
             last_auto_save_content_version: None,
             last_recovery_version: None,
             cached_content_hash: std::cell::Cell::new(None),
+            disk_baseline_hash,
             had_bom,
             original_bytes,
             line_ending: LineEnding::detect(&content),
@@ -734,6 +741,11 @@ impl Tab {
             line_col_to_char_index(&content, info.cursor_position.0, info.cursor_position.1);
 
         let is_large_file = content.len() >= LARGE_FILE_THRESHOLD;
+        let disk_baseline_hash = info
+            .path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .map(|bytes| hash_bytes(&bytes));
         let (original_content, original_content_hash) = if is_large_file {
             (String::new(), Some(Self::compute_content_hash(&content)))
         } else {
@@ -771,6 +783,7 @@ impl Tab {
             last_auto_save_content_version: None,
             last_recovery_version: None,
             cached_content_hash: std::cell::Cell::new(None),
+            disk_baseline_hash,
             line_ending: LineEnding::detect(&content),
             preview_locked: false,
             content,
@@ -842,6 +855,7 @@ impl Tab {
 
         let bytes_len = bytes.len();
         let is_large_file = bytes_len >= LARGE_FILE_THRESHOLD;
+        let disk_baseline_hash = Some(hash_bytes(&bytes));
 
         // Detect encoding
         let mut detector = EncodingDetector::new();
@@ -907,6 +921,7 @@ impl Tab {
             last_auto_save_content_version: None,
             last_recovery_version: None,
             cached_content_hash: std::cell::Cell::new(None),
+            disk_baseline_hash,
             had_bom,
             original_bytes,
             line_ending: LineEnding::detect(&content),
@@ -977,6 +992,7 @@ impl Tab {
         use chardetng::EncodingDetector;
 
         let bytes_len = bytes.len();
+        let disk_baseline_hash = Some(hash_bytes(&bytes));
         let is_large_file = bytes_len >= LARGE_FILE_THRESHOLD;
 
         let mut detector = EncodingDetector::new();
@@ -1006,6 +1022,7 @@ impl Tab {
         } else {
             (content.clone(), None, bytes)
         };
+        self.disk_baseline_hash = disk_baseline_hash;
 
         self.content = content;
         self.original_content = original_content;
@@ -1277,6 +1294,13 @@ impl Tab {
         matches!(self.kind, TabKind::Special(_))
     }
 
+    /// Whether the tab holds editable, fully-loaded document content that may
+    /// be written back to disk. Preview tabs and loading/failed tabs must
+    /// never be saved (their `content` is empty and would truncate the file).
+    pub fn can_save(&self) -> bool {
+        matches!(self.kind, TabKind::Document) && matches!(self.tab_content, TabContent::Ready)
+    }
+
     /// Check if this tab is an image viewer tab.
     pub fn is_image_viewer(&self) -> bool {
         matches!(self.kind, TabKind::ImageViewer(_))
@@ -1380,6 +1404,14 @@ impl Tab {
             self.content_version = self.content_version.wrapping_add(1);
             self.bump_source_epoch();
             self.undo_snapshot_version = u64::MAX;
+            // Re-decoding replaces the text, so old edit operations (character
+            // coordinates) are no longer valid against the new buffer.
+            self.pending_undo_snapshot = None;
+            self.edit_history = if self.is_large_file {
+                EditHistory::with_max_groups(LARGE_FILE_MAX_UNDO_GROUPS)
+            } else {
+                EditHistory::new()
+            };
 
             // If content length changed significantly, reset cursor
             if ((self.content.len() as isize) - (old_len as isize)).abs() > 100 {
@@ -1412,6 +1444,7 @@ impl Tab {
     pub fn replace_from_disk(&mut self, bytes: Vec<u8>) {
         use chardetng::EncodingDetector;
 
+        self.disk_baseline_hash = Some(hash_bytes(&bytes));
         let is_large_file = bytes.len() >= LARGE_FILE_THRESHOLD;
         let (content, encoding_name, had_bom) = if let Some((bom_encoding, bom_len)) =
             encoding_rs::Encoding::for_bom(&bytes)

@@ -47,6 +47,30 @@ fn hash_content(content: &str) -> u64 {
     hasher.finish()
 }
 
+/// Hash raw file bytes for the on-disk save baseline.
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Refuse to overwrite a file that changed on disk since it was opened/saved.
+fn check_disk_baseline(path: &Path, baseline: Option<u64>) -> Result<(), crate::error::Error> {
+    let Some(baseline) = baseline else {
+        return Ok(());
+    };
+    match std::fs::read(path) {
+        Ok(bytes) if hash_bytes(&bytes) != baseline => {
+            Err(crate::error::Error::ExternalChangeConflict {
+                path: path.to_path_buf(),
+            })
+        }
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(crate::error::Error::Io(e)),
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // File Type Detection
 // ─────────────────────────────────────────────────────────────────────────────
@@ -702,10 +726,29 @@ impl AppState {
         self.next_tab_id += 1;
         self.tabs.push(tab);
         self.active_tab_index = self.tabs.len() - 1;
+        self.ui.find_state.clear();
         debug!(
             "Created new tab at index {} (auto-save: {}, view_mode: {:?})",
             self.active_tab_index, auto_save_default, default_view_mode
         );
+        self.active_tab_index
+    }
+
+    /// Open a read-only scratch copy of content (used for comparing against
+    /// the on-disk version after an external-change conflict).
+    pub fn open_untitled_copy(&mut self, content: String, display_name: String) -> usize {
+        let mut tab = Tab::new_with_settings(
+            self.next_tab_id,
+            false,
+            crate::config::ViewMode::Raw,
+        );
+        tab.content = content;
+        tab.untitled_display_name = Some(display_name);
+        tab.mark_saved();
+        self.next_tab_id += 1;
+        self.tabs.push(tab);
+        self.active_tab_index = self.tabs.len() - 1;
+        self.ui.find_state.clear();
         self.active_tab_index
     }
 
@@ -1026,7 +1069,18 @@ impl AppState {
     /// Returns `true` if the index was valid and the tab was switched.
     pub fn set_active_tab(&mut self, index: usize) -> bool {
         if index < self.tabs.len() {
+            let changed = self.active_tab_index != index;
             self.active_tab_index = index;
+            if changed {
+                self.ui.find_state.clear();
+                self.ui.scroll_to_match = false;
+                if self.ui.show_find_replace
+                    && !self.ui.find_state.search_term.is_empty()
+                {
+                    self.ui.find_search_pending = true;
+                    self.ui.find_search_requested_at = Some(std::time::Instant::now());
+                }
+            }
             // Request focus for the newly active tab so user can type immediately
             if let Some(tab) = self.tabs.get_mut(index) {
                 tab.needs_focus = true;
@@ -1173,16 +1227,36 @@ impl AppState {
 
     /// Save the active tab to its file path.
     ///
-    /// Returns an error if the tab has no path (use `save_as` instead).
+    /// Returns an error if the tab has no path (use `save_as` instead), is a
+    /// non-document tab, or the file changed on disk since it was opened.
     /// Uses the tab's current encoding for output.
     pub fn save_active_tab(&mut self) -> Result<(), crate::error::Error> {
+        self.save_active_tab_with_force(false)
+    }
+
+    /// Like [`Self::save_active_tab`], but when `force` is true the on-disk
+    /// baseline check is skipped (explicit user overwrite after a conflict).
+    pub fn save_active_tab_with_force(
+        &mut self,
+        force: bool,
+    ) -> Result<(), crate::error::Error> {
         let tab = self
             .active_tab_mut()
             .ok_or_else(|| crate::error::Error::Application("No active tab".to_string()))?;
 
+        if !tab.can_save() {
+            return Err(crate::error::Error::Application(
+                "This tab cannot be saved".to_string(),
+            ));
+        }
+
         let path = tab.path.clone().ok_or_else(|| {
             crate::error::Error::Application("No file path set. Use 'Save As' instead.".to_string())
         })?;
+
+        if !force {
+            check_disk_baseline(&path, tab.disk_baseline_hash)?;
+        }
 
         // Encode content using the tab's current encoding
         let encoded_bytes = tab
@@ -1197,8 +1271,9 @@ impl AppState {
             }
         })?;
 
-        // Update original_bytes to match what we saved
+        // Update original_bytes and disk baseline to match what we saved
         tab.original_bytes = encoded_bytes;
+        tab.disk_baseline_hash = Some(hash_bytes(&tab.original_bytes));
         tab.mark_saved();
         let tab_id = tab.id;
         // Drop the stale recovery file now that the on-disk version is current
@@ -1210,13 +1285,14 @@ impl AppState {
     }
 
     /// Save every modified tab that already has a path. Returns false if any
-    /// save failed. Untitled tabs are left for the caller to route through Save As.
+    /// save failed or conflicted. Untitled tabs are left for the caller to
+    /// route through Save As.
     pub fn save_all_modified_path_tabs(&mut self) -> bool {
         let indices: Vec<usize> = self
             .tabs
             .iter()
             .enumerate()
-            .filter(|(_, tab)| !tab.is_special() && tab.is_modified() && tab.path.is_some())
+            .filter(|(_, tab)| tab.can_save() && tab.is_modified() && tab.path.is_some())
             .map(|(index, _)| index)
             .collect();
 
@@ -1226,9 +1302,19 @@ impl AppState {
             if index >= self.tabs.len() {
                 continue;
             }
+            let tab_id = self.tabs[index].id;
             self.set_active_tab(index);
             if let Err(error) = self.save_active_tab() {
                 warn!("Failed to save tab {}: {}", index, error);
+                if let crate::error::Error::ExternalChangeConflict { path } = &error {
+                    if self.ui.external_conflict.is_none() {
+                        self.ui.external_conflict = Some(ExternalChangeConflict {
+                            tab_id,
+                            path: path.clone(),
+                        });
+                        self.ui.show_external_conflict_dialog = true;
+                    }
+                }
                 all_saved = false;
             }
         }
@@ -1254,6 +1340,18 @@ impl AppState {
             .active_tab_mut()
             .ok_or_else(|| crate::error::Error::Application("No active tab".to_string()))?;
 
+        if !tab.can_save() {
+            return Err(crate::error::Error::Application(
+                "This tab cannot be saved".to_string(),
+            ));
+        }
+
+        // Saving back onto the same path is still subject to the baseline
+        // check; a genuinely new target was confirmed by the save dialog.
+        if tab.path.as_deref() == Some(path.as_path()) {
+            check_disk_baseline(&path, tab.disk_baseline_hash)?;
+        }
+
         // Encode content using the tab's current encoding
         let encoded_bytes = tab
             .encode_content()
@@ -1268,8 +1366,9 @@ impl AppState {
         })?;
 
         tab.path = Some(path.clone());
-        // Update original_bytes to match what we saved
+        // Update original_bytes and disk baseline to match what we saved
         tab.original_bytes = encoded_bytes;
+        tab.disk_baseline_hash = Some(hash_bytes(&tab.original_bytes));
         tab.mark_saved();
         let tab_id = tab.id;
         // Drop the stale recovery file now that the on-disk version is current
@@ -1620,7 +1719,9 @@ impl AppState {
     }
 
     /// Synchronous recovery write used on shutdown (after the writer is flushed).
-    pub fn save_recovery_content(&mut self) {
+    ///
+    /// Returns true only if every modified tab body was written successfully.
+    pub fn save_recovery_content(&mut self) -> bool {
         use crate::config::save_recovery_content;
 
         // Clean tabs must not leave recovery/autosave files behind: a later
@@ -1633,6 +1734,7 @@ impl AppState {
             crate::config::delete_auto_save(tab.id, tab.path.as_ref());
         }
 
+        let mut all_saved = true;
         for job in self.take_recovery_jobs() {
             if !save_recovery_content(
                 job.tab_id,
@@ -1641,8 +1743,10 @@ impl AppState {
                 job.disk_hash,
             ) {
                 warn!("Failed to save recovery content for tab {}", job.tab_id);
+                all_saved = false;
             }
         }
+        all_saved
     }
 
     /// Whether the given tab id currently has a recovery-vs-disk conflict.
@@ -1861,6 +1965,7 @@ impl AppState {
                         encoding,
                         had_bom,
                     } => {
+                        let disk_baseline_hash = Some(hash_bytes(&original_bytes));
                         if let Some(path) = &session_tab.path {
                             let file_type = FileType::from_path(path);
                             let is_large_file = content.len() >= LARGE_FILE_THRESHOLD;
@@ -1919,6 +2024,7 @@ impl AppState {
                                     last_auto_save_content_version: None,
                                     last_recovery_version: None,
                                     cached_content_hash: std::cell::Cell::new(None),
+                                    disk_baseline_hash,
                                 },
                                 id: self.next_tab_id,
                                 kind: TabKind::Document,
@@ -2642,6 +2748,7 @@ mod tests {
     use super::workspace::{extract_links_from_content, normalize_filename};
     use super::*;
     use crate::config::Theme;
+    use crate::editor::FindState;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Tab Tests
@@ -5054,6 +5161,160 @@ mod tests {
         assert!(!state.restore_from_session_result(&result));
         assert_eq!(state.tab_count(), 1);
         assert_eq!(state.active_tab().unwrap().id, existing_id);
+    }
+
+    #[test]
+    fn test_save_rejects_preview_and_loading_tabs() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("doc.md");
+        std::fs::write(&path, b"original").unwrap();
+
+        let mut state = AppState::with_settings(Settings::default());
+        let tab = state.active_tab_mut().unwrap();
+        tab.kind = TabKind::ImageViewer(ImageViewerState::default());
+        tab.path = Some(path.clone());
+        assert!(!tab.can_save());
+        assert!(state.save_active_tab().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+
+        let other = dir.path().join("other.md");
+        state.active_tab_mut().unwrap().tab_content = TabContent::Ready;
+        assert!(state.save_active_tab_as(other.clone()).is_err());
+        assert!(!other.exists());
+
+        let tab = state.active_tab_mut().unwrap();
+        tab.kind = TabKind::PdfViewer(PdfViewerState::default());
+        assert!(!tab.can_save());
+        assert!(state.save_active_tab().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+
+        let tab = state.active_tab_mut().unwrap();
+        tab.kind = TabKind::Document;
+        tab.tab_content = TabContent::Loading(LoadingProgress {
+            path: path.clone(),
+            bytes_loaded: 0,
+            total_size: 8,
+        });
+        assert!(!tab.can_save());
+        assert!(state.save_active_tab().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+
+        let tab = state.active_tab_mut().unwrap();
+        tab.tab_content = TabContent::Error("load failed".into());
+        assert!(!tab.can_save());
+        assert!(state.save_active_tab().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+
+        let tab = state.active_tab_mut().unwrap();
+        tab.tab_content = TabContent::Ready;
+        tab.content = "saved".to_string();
+        assert!(tab.can_save());
+        state.save_active_tab().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved");
+    }
+
+    #[test]
+    fn test_save_detects_external_change_and_force_overwrites() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("doc.md");
+        std::fs::write(&path, b"disk v1").unwrap();
+
+        let mut state = AppState::with_settings(Settings::default());
+        let id = state.active_tab().unwrap().id;
+        let tab = state.active_tab_mut().unwrap();
+        *tab = Tab::with_file_bytes(id, path.clone(), b"disk v1".to_vec());
+        tab.set_content("local edit".to_string());
+
+        std::fs::write(&path, b"disk v2").unwrap();
+        assert!(matches!(
+            state.save_active_tab(),
+            Err(crate::error::Error::ExternalChangeConflict { .. })
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"disk v2");
+
+        state.save_active_tab_with_force(true).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "local edit");
+        // Baseline was updated by the forced save.
+        std::fs::write(&path, b"disk v3").unwrap();
+        assert!(matches!(
+            state.save_active_tab(),
+            Err(crate::error::Error::ExternalChangeConflict { .. })
+        ));
+    }
+
+    #[test]
+    fn test_batch_save_records_conflict() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let p1 = dir.path().join("a.md");
+        let p2 = dir.path().join("b.md");
+        std::fs::write(&p1, b"a1").unwrap();
+        std::fs::write(&p2, b"b1").unwrap();
+
+        let mut state = AppState::with_settings(Settings::default());
+        let id0 = state.active_tab().unwrap().id;
+        {
+            let tab = state.active_tab_mut().unwrap();
+            *tab = Tab::with_file_bytes(id0, p1.clone(), b"a1".to_vec());
+            tab.set_content("a-local".to_string());
+        }
+        let id1 = state.next_tab_id;
+        let mut second = Tab::with_file_bytes(id1, p2.clone(), b"b1".to_vec());
+        second.set_content("b-local".to_string());
+        state.next_tab_id += 1;
+        state.tabs.push(second);
+
+        std::fs::write(&p1, b"a2").unwrap();
+        assert!(!state.save_all_modified_path_tabs());
+        assert!(state.ui.show_external_conflict_dialog);
+        let conflict = state.ui.external_conflict.clone().expect("recorded conflict");
+        assert_eq!(conflict.tab_id, id0);
+        assert_eq!(std::fs::read(&p1).unwrap(), b"a2");
+        assert_eq!(std::fs::read(&p2).unwrap(), b"b-local");
+    }
+
+    #[test]
+    fn test_encoding_change_resets_undo_history() {
+        let mut tab = Tab::new(1);
+        tab.original_bytes = vec![b'a', 0, b'b', 0, b'c', 0];
+        tab.content = "old".to_string();
+        tab.original_content = "old".to_string();
+        tab.set_content("长文本内容".to_string());
+        assert!(tab.can_undo());
+
+        // Save-encoding-only change must preserve history.
+        tab.set_save_encoding("utf-16le");
+        assert!(tab.can_undo());
+
+        // Re-decoding replaces text; old character offsets must not be replayed.
+        tab.set_encoding("utf-16le").unwrap();
+        assert_eq!(tab.content, "abc");
+        assert!(!tab.can_undo());
+        assert!(!tab.can_redo());
+        tab.set_content("abc new".to_string());
+        assert!(tab.undo().is_some());
+        assert_eq!(tab.content, "abc");
+    }
+
+    #[test]
+    fn test_replace_transaction_is_undoable() {
+        let mut tab = Tab::new(1);
+        tab.set_content("hello world hello".to_string());
+        tab.break_undo_group();
+
+        let mut find = FindState::default();
+        find.search_term = "hello".to_string();
+        find.case_sensitive = true;
+        let count = find.find_matches_for(tab.id, tab.content_version(), &tab.content);
+        assert_eq!(count, 2);
+        let replaced = find.replace_current(&tab.content).unwrap();
+
+        tab.break_undo_group();
+        tab.set_content(replaced);
+        assert_eq!(tab.content, " world hello");
+        assert!(tab.undo().is_some());
+        assert_eq!(tab.content, "hello world hello");
+        assert!(tab.redo().is_some());
+        assert_eq!(tab.content, " world hello");
     }
 }
 

@@ -133,6 +133,12 @@ dialog:
       title: "Cannot save with this encoding"
       message: "%{encoding} cannot represent every character in this document. Save it as UTF-8 instead? Nothing has been written yet."
       save_utf8: "Save as UTF-8"
+    external_conflict:
+      title: "File changed on disk"
+      message: "%{path} was changed on disk by another program since it was opened or last saved. Choose how to proceed."
+      compare: "Compare with Disk"
+      save_as: "Save As..."
+      overwrite: "Overwrite"
   code_execution_consent:
     title: "Allow running code from this document?"
     body_intro: "Running a fenced snippet starts a real subprocess on your computer using your user privileges. MDOxide does not sandbox runners or filter network access."

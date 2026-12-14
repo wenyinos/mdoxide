@@ -4,9 +4,21 @@
 //! It handles spawning shell processes and communicating with them.
 
 use portable_pty::{native_pty_system, CommandBuilder, PtyPair, PtySize};
+use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
+
+/// Maximum bytes buffered between the PTY reader thread and the UI consumer.
+/// Once full, the reader blocks (backpressure) instead of growing memory.
+const MAX_PENDING_PTY_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum bytes returned per `read()` call so a backlog drains quickly.
+const MAX_READ_BYTES: usize = 64 * 1024;
+
+struct PtyQueue {
+    buf: VecDeque<u8>,
+    closed: bool,
+}
 
 use serde::{Deserialize, Serialize};
 
@@ -63,10 +75,8 @@ pub enum ShellType {
 pub struct TerminalPty {
     /// Writer to send data to the PTY
     writer: Box<dyn Write + Send>,
-    /// Receiver for data from the PTY (read in background thread)
-    reader_rx: Receiver<Vec<u8>>,
-    /// Channel to signal the reader thread to stop
-    _stop_tx: Sender<()>,
+    /// Bounded output queue shared with the reader thread.
+    queue: Arc<(Mutex<PtyQueue>, Condvar)>,
     /// PTY pair (kept for resize operations)
     pty_pair: PtyPair,
     /// Whether the child process is still running
@@ -117,31 +127,37 @@ impl TerminalPty {
             .try_clone_reader()
             .map_err(|e| format!("Failed to get PTY reader: {}", e))?;
 
-        // Create channels for communication
-        let (data_tx, data_rx) = mpsc::channel::<Vec<u8>>();
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        // Create bounded output queue for communication
+        let queue = Arc::new((
+            Mutex::new(PtyQueue {
+                buf: VecDeque::new(),
+                closed: false,
+            }),
+            Condvar::new(),
+        ));
+        let reader_queue = Arc::clone(&queue);
 
         // Spawn background thread to read from PTY
         thread::spawn(move || {
+            let (lock, cv) = &*reader_queue;
             let mut buf = [0u8; 4096];
             loop {
-                // Check if we should stop
-                match stop_rx.try_recv() {
-                    Ok(_) | Err(TryRecvError::Disconnected) => break,
-                    Err(TryRecvError::Empty) => {}
-                }
-
-                // Read from PTY (non-blocking would be better, but portable-pty doesn't support it well)
                 match reader.read(&mut buf) {
                     Ok(0) => {
                         // EOF - process has exited
                         break;
                     }
                     Ok(n) => {
-                        if data_tx.send(buf[..n].to_vec()).is_err() {
-                            // Receiver dropped
+                        let mut state = lock.lock().unwrap();
+                        while !state.closed && state.buf.len() + n > MAX_PENDING_PTY_BYTES {
+                            state = cv.wait(state).unwrap();
+                        }
+                        if state.closed {
                             break;
                         }
+                        state.buf.extend(&buf[..n]);
+                        drop(state);
+                        cv.notify_all();
                     }
                     Err(e) => {
                         log::debug!("PTY read error: {}", e);
@@ -149,13 +165,16 @@ impl TerminalPty {
                     }
                 }
             }
+            let mut state = lock.lock().unwrap();
+            state.closed = true;
+            drop(state);
+            cv.notify_all();
             log::debug!("PTY reader thread exiting");
         });
 
         Ok(Self {
             writer,
-            reader_rx: data_rx,
-            _stop_tx: stop_tx,
+            queue,
             pty_pair: pair,
             child_running: true,
             child,
@@ -255,14 +274,20 @@ impl TerminalPty {
     /// Read available data from the PTY (non-blocking).
     /// Returns Ok(Some(data)) if data is available, Ok(None) if no data.
     pub fn read(&mut self) -> Result<Option<Vec<u8>>, String> {
-        match self.reader_rx.try_recv() {
-            Ok(data) => Ok(Some(data)),
-            Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => {
+        let (lock, cv) = &*self.queue;
+        let mut state = lock.lock().unwrap();
+        if state.buf.is_empty() {
+            if state.closed {
                 self.child_running = false;
-                Err("PTY reader disconnected".to_string())
+                return Err("PTY reader disconnected".to_string());
             }
+            return Ok(None);
         }
+        let n = state.buf.len().min(MAX_READ_BYTES);
+        let data: Vec<u8> = state.buf.drain(..n).collect();
+        drop(state);
+        cv.notify_all();
+        Ok(Some(data))
     }
 
     /// Check if the child process is still running.
@@ -286,7 +311,14 @@ impl TerminalPty {
 
 impl Drop for TerminalPty {
     fn drop(&mut self) {
-        // Stop signal is sent automatically when _stop_tx is dropped
+        // Wake the reader thread and tell it to stop waiting for buffer space.
+        {
+            let (lock, cv) = &*self.queue;
+            if let Ok(mut state) = lock.lock() {
+                state.closed = true;
+                cv.notify_all();
+            }
+        }
         // Attempt graceful child process cleanup
         if self.child_running {
             match self.child.kill() {

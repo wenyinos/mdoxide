@@ -19,7 +19,7 @@ use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -516,32 +516,40 @@ fn wait_child(
 ) -> Result<i32, RunError> {
     // Spawn dedicated reader threads so blocking `read()` on the piped streams
     // never starves the main loop's `try_wait` / timeout check. Each thread
-    // owns its pipe and pushes bytes into the shared `RunState`.
-    let stdout_thread = child.stdout.take().map(|pipe| {
+    // owns its pipe and pushes bytes into the shared `RunState`. Completion is
+    // reported over a channel instead of blocking joins: a descendant may keep
+    // the pipe open after the direct child exits.
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let mut expected_readers = 0usize;
+    if let Some(pipe) = child.stdout.take() {
         let h = handle.cloned();
-        thread::spawn(move || drain_pipe(pipe, h.as_ref(), false))
-    });
-    let stderr_thread = child.stderr.take().map(|pipe| {
+        let tx = done_tx.clone();
+        expected_readers += 1;
+        thread::spawn(move || {
+            drain_pipe(pipe, h.as_ref(), false);
+            let _ = tx.send(());
+        });
+    }
+    if let Some(pipe) = child.stderr.take() {
         let h = handle.cloned();
-        thread::spawn(move || drain_pipe(pipe, h.as_ref(), true))
-    });
+        let tx = done_tx.clone();
+        expected_readers += 1;
+        thread::spawn(move || {
+            drain_pipe(pipe, h.as_ref(), true);
+            let _ = tx.send(());
+        });
+    }
+    drop(done_tx);
 
     // Take a cheap clone of the cancel flag so the polling loop can observe
     // user-initiated stop requests without locking the outer mutex on every
-    // tick. Reader threads are joined (blocking on `read` returning 0) only
-    // after the child is reaped, which closes their pipes.
+    // tick.
     let cancel_flag: Option<Arc<AtomicBool>> =
         handle.and_then(|h| h.lock().ok().map(|state| Arc::clone(&state.cancel)));
 
     let start = Instant::now();
-    let join_readers = move || {
-        if let Some(t) = stdout_thread {
-            let _ = t.join();
-        }
-        if let Some(t) = stderr_thread {
-            let _ = t.join();
-        }
-    };
+    let mut readers_done = 0usize;
+    let mut exit_status: Option<std::process::ExitStatus> = None;
 
     loop {
         if cancel_flag
@@ -549,25 +557,33 @@ fn wait_child(
             .is_some_and(|c| c.load(Ordering::Relaxed))
         {
             kill_child_tree(&mut child);
-            join_readers();
             return Err(RunError::Cancelled);
         }
 
         if start.elapsed() > timeout {
             kill_child_tree(&mut child);
-            join_readers();
             return Err(RunError::TimedOut);
         }
 
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                join_readers();
-                return Ok(status.code().unwrap_or(-1));
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(20)),
-            Err(e) => return Err(RunError::Io(e.to_string())),
+        while done_rx.try_recv().is_ok() {
+            readers_done += 1;
         }
+
+        if exit_status.is_none() {
+            match child.try_wait() {
+                Ok(Some(status)) => exit_status = Some(status),
+                Ok(None) => {}
+                Err(e) => return Err(RunError::Io(e.to_string())),
+            }
+        } else if readers_done >= expected_readers {
+            // Child exited and all output pipes reached EOF.
+            break;
+        }
+
+        thread::sleep(Duration::from_millis(20));
     }
+
+    Ok(exit_status.and_then(|s| s.code()).unwrap_or(-1))
 }
 
 fn drain_pipe<R: Read>(mut pipe: R, handle: Option<&RunHandle>, is_stderr: bool) {
@@ -697,5 +713,24 @@ mod tests {
         let cancelled = RunStatus::Cancelled;
         assert!(!cancelled.is_running());
         assert!(!matches!(cancelled, RunStatus::Completed { exit_code: Some(0) }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_covers_pipe_drain_after_child_exit() {
+        let start = Instant::now();
+        let result = run_snippet_inner(
+            "sleep 30 & echo done",
+            "sh",
+            None,
+            Duration::from_millis(300),
+            None,
+        );
+        assert!(matches!(result, Err(RunError::TimedOut)));
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "wait_child did not respect the deadline during pipe drain: {:?}",
+            start.elapsed()
+        );
     }
 }
