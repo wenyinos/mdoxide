@@ -36,6 +36,27 @@ RequestExecutionLevel admin
 Page directory
 Page instfiles
 
+; Input $R0 = old UninstallString ("<dir>\uninstall.exe").
+; Output $R0 = <dir>, or "" when the value is not in that format.
+; Uses only core NSIS string commands so no extra header is required.
+Function ExtractInstallDir
+  StrLen $R2 $R0
+  IntCmp $R2 14 extract_short extract_short extract_enough
+  extract_short:
+    StrCpy $R0 ""
+    Return
+  extract_enough:
+    IntOp $R3 $R2 - 14
+    StrCpy $R1 $R0 14 $R3
+    StrCmp $R1 "\uninstall.exe" extract_ok extract_bad
+  extract_ok:
+    StrCpy $R0 $R0 $R3
+    Return
+  extract_bad:
+    StrCpy $R0 ""
+    Return
+FunctionEnd
+
 Function .onInit
   ; Upgrade from versions without InstallLocation: derive the previous
   ; directory from UninstallString so the custom install path is remembered.
@@ -43,9 +64,9 @@ Function .onInit
   StrCmp $R0 "" 0 on_init_done
   ReadRegStr $R0 HKLM "${UNINST_KEY}" "UninstallString"
   StrCmp $R0 "" on_init_done
-  GetParent $R1 $R0
-  StrCmp $R1 "" on_init_done
-  StrCpy $INSTDIR $R1
+  Call ExtractInstallDir
+  StrCmp $R0 "" on_init_done
+  StrCpy $INSTDIR $R0
   on_init_done:
 FunctionEnd
 
@@ -56,8 +77,7 @@ Section "Install"
   StrCmp $R0 "" 0 have_old_dir
   ReadRegStr $R0 HKLM "${UNINST_KEY}" "UninstallString"
   StrCmp $R0 "" skip_old_cleanup
-  GetParent $R1 $R0
-  StrCpy $R0 $R1
+  Call ExtractInstallDir
   have_old_dir:
   StrCmp $R0 "" skip_old_cleanup
   StrCmp $R0 $INSTDIR skip_old_cleanup
