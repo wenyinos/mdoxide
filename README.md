@@ -10,7 +10,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Status
 
-**v0.9.0 released.** Fixes all 17 findings from the code review: save guards for preview/loading tabs, disk-baseline conflict detection (compare / save as / overwrite), revision-bound find & replace with undoable replacements, UTF-8-safe workspace search, symlink-following atomic saves, undo-history reset on re-decode, trusted math/Mermaid HTML export with raw-HTML filtering intact, percent-decoded image embedding, paginated PDF code blocks, hard-deadline code-execution cleanup, bounded PTY buffering consumed outside paint, OS-locked single instance, version-validated releases, remembered Windows install directories, and stricter Linux packaging. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
+**v0.9.1 released.** Fixes a configuration safety issue: the test suite now resolves the config directory to a per-process temporary directory, so running `cargo test` can never overwrite the user's real `~/.config/mdoxide/config.json`; `save_config` also skips writes when serialized settings are unchanged, preserving the previous-version `config.json.bak`. v0.9.0 fixed all 17 code-review findings (save guards, disk-conflict prompts, undoable find & replace, UTF-8-safe search, symlink-following saves, HTML/PDF export fixes, bounded terminal buffering, OS-locked single instance, version-checked releases, and stricter packaging). Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
 
 ## What works today
 

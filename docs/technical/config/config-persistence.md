@@ -18,11 +18,17 @@ The module uses the `dirs` crate to determine the appropriate config directory f
 
 | Platform | Config Directory |
 |----------|------------------|
-| Windows | `%APPDATA%\sleek-markdown-editor\` |
-| macOS | `~/Library/Application Support/sleek-markdown-editor/` |
-| Linux | `~/.config/sleek-markdown-editor/` |
+| Windows | `%APPDATA%\mdoxide\` |
+| macOS | `~/Library/Application Support/mdoxide/` |
+| Linux | `~/.config/mdoxide/` |
+
+`MDOXIDE_DATA_DIR` overrides this location for portable setups, and a `portable/` folder next to the executable enables portable mode.
 
 Configuration is stored in `config.json` within this directory.
+
+### Test Isolation
+
+In test builds (`#[cfg(test)]`), `get_config_dir()` resolves to a per-process temporary directory (`<temp>/mdoxide-test-config-<pid>`) and skips portable-mode detection. Tests create `AppState` with default settings and may call `open_file_with_focus()` / `save_config_silent()`; isolation guarantees running `cargo test` never reads or overwrites the developer's real user configuration.
 
 ### Public API
 
@@ -69,12 +75,13 @@ The module uses a multi-level approach:
 
 ### Atomic Writes
 
-The `save_config()` function uses an atomic write pattern:
+The `save_config()` function uses a durable atomic write pattern:
 
-1. Write settings to `config.json.bak`
-2. Rename backup to `config.json`
+1. Serialize the new settings and compare with the existing `config.json`; if identical, skip the write (prevents repeated saves from overwriting `config.json.bak` with the same content)
+2. Copy the previous `config.json` to `config.json.bak` (atomically)
+3. Atomically replace `config.json` (temp file + fsync + rename + directory fsync)
 
-This prevents data corruption if the app crashes during write.
+This prevents data corruption if the app crashes during write and preserves the last real previous version in `config.json.bak`.
 
 ## Session Restoration (Tab Persistence)
 

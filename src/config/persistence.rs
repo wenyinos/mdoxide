@@ -8,7 +8,7 @@ use crate::config::{Language, Settings};
 use crate::error::{Error, Result, ResultExt};
 use log::{debug, info, warn};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -24,10 +24,12 @@ const CONFIG_FILE_NAME: &str = "config.json";
 const CONFIG_BACKUP_NAME: &str = "config.json.bak";
 
 /// Portable mode folder name (when present next to exe, enables portable mode)
+#[cfg(not(test))]
 const PORTABLE_DIR_NAME: &str = "portable";
 
 /// Environment variable for overriding the data directory.
 /// Used by PortableApps.com launcher and custom portable setups.
+#[cfg(not(test))]
 const DATA_DIR_ENV_VAR: &str = "MDOXIDE_DATA_DIR";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -46,6 +48,7 @@ const DATA_DIR_ENV_VAR: &str = "MDOXIDE_DATA_DIR";
 ///
 /// In portable mode, all configuration and data is stored in the resolved
 /// folder instead of the system's AppData/config directory.
+#[cfg(not(test))]
 fn get_portable_dir() -> Option<PathBuf> {
     // Priority 1: MDOXIDE_DATA_DIR env var (PortableApps.com / custom setups)
     if let Ok(dir) = std::env::var(DATA_DIR_ENV_VAR) {
@@ -109,6 +112,32 @@ fn get_portable_dir() -> Option<PathBuf> {
 /// println!("Config directory: {}", config_dir.display());
 /// ```
 pub fn get_config_dir() -> Result<PathBuf> {
+    resolve_config_dir()
+}
+
+#[cfg(test)]
+fn resolve_config_dir() -> Result<PathBuf> {
+    use std::sync::OnceLock;
+
+    // Tests must never read or write the developer's real config directory:
+    // many tests create AppState with default settings and trigger
+    // `open_file_with_focus`, which persists settings. Give each test process
+    // its own temporary config directory instead.
+    static TEST_CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
+    let dir = TEST_CONFIG_DIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!(
+            "{APP_NAME}-test-config-{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        dir
+    });
+    let _ = fs::create_dir_all(dir);
+    Ok(dir.clone())
+}
+
+#[cfg(not(test))]
+fn resolve_config_dir() -> Result<PathBuf> {
     // Check for portable mode first
     if let Some(portable_dir) = get_portable_dir() {
         return Ok(portable_dir);
@@ -276,6 +305,10 @@ fn load_config_internal() -> Result<Settings> {
 /// ```
 pub fn save_config(settings: &Settings) -> Result<()> {
     let config_dir = ensure_config_dir()?;
+    save_config_in_dir(&config_dir, settings)
+}
+
+fn save_config_in_dir(config_dir: &Path, settings: &Settings) -> Result<()> {
     let config_path = config_dir.join(CONFIG_FILE_NAME);
     let backup_path = config_dir.join(CONFIG_BACKUP_NAME);
 
@@ -287,11 +320,20 @@ pub fn save_config(settings: &Settings) -> Result<()> {
         source: Box::new(e),
     })?;
 
+    // Avoid rewriting an identical config; otherwise duplicate saves (e.g.
+    // load-time pruning followed by exit save) overwrite the .bak with the
+    // same content and destroy the last real previous version.
+    let existing = fs::read(&config_path).ok();
+    if existing.as_deref() == Some(json.as_bytes()) {
+        debug!("Configuration unchanged; skipping write");
+        return Ok(());
+    }
+
     // Keep a real previous-version backup: copy the old config to .bak
     // before atomically replacing config.json. A failed config write leaves
     // the old config intact; a successful one leaves the previous version
     // recoverable from .bak.
-    if let Ok(previous) = fs::read(&config_path) {
+    if let Some(previous) = existing {
         if let Err(e) = crate::files::atomic::write_atomic(&backup_path, &previous) {
             warn!("Failed to write config backup: {}", e);
         }
@@ -641,5 +683,54 @@ mod tests {
         // Result depends on whether we have write permissions
         // Just verify it doesn't panic and returns a bool
         assert!(result == true || result == false);
+    }
+
+    #[test]
+    fn test_config_dir_is_isolated_in_tests() {
+        let dir = get_config_dir().expect("test config dir");
+        assert!(
+            dir.starts_with(std::env::temp_dir()),
+            "test config dir must live in temp dir: {}",
+            dir.display()
+        );
+        assert!(dir
+            .to_string_lossy()
+            .contains(&format!("{APP_NAME}-test-config-")));
+        let real = dirs::config_dir().map(|base| base.join(APP_NAME));
+        assert_ne!(
+            Some(dir),
+            real,
+            "tests must never resolve to the real user config directory"
+        );
+    }
+
+    #[test]
+    fn test_save_config_skips_identical_writes_and_preserves_backup() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut first = Settings::default();
+        first.font_size = 16.0;
+        let mut second = Settings::default();
+        second.font_size = 17.0;
+
+        save_config_in_dir(dir.path(), &first).unwrap();
+        let first_json = fs::read_to_string(dir.path().join(CONFIG_FILE_NAME)).unwrap();
+        assert!(first_json.contains("16.0"));
+
+        save_config_in_dir(dir.path(), &second).unwrap();
+        let second_json = fs::read_to_string(dir.path().join(CONFIG_FILE_NAME)).unwrap();
+        assert!(second_json.contains("17.0"));
+        let backup = fs::read_to_string(dir.path().join(CONFIG_BACKUP_NAME)).unwrap();
+        assert_eq!(backup, first_json);
+
+        // Identical save must not overwrite the real previous-version backup.
+        save_config_in_dir(dir.path(), &second).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join(CONFIG_BACKUP_NAME)).unwrap(),
+            first_json
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join(CONFIG_FILE_NAME)).unwrap(),
+            second_json
+        );
     }
 }

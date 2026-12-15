@@ -10,7 +10,7 @@ MDOxide 是对 [MarkText](https://github.com/marktext/marktext) 编辑体验的 
 
 ## 当前状态
 
-**v0.9.0 已发布。** 修复代码审查报告全部 17 项问题：预览/加载中标签保存守卫、保存前磁盘基线冲突检测（可对比 / 另存 / 覆盖）、绑定标签修订的查找替换与可撤销替换、工作区搜索 UTF-8 边界安全、符号链接原子写入跟随目标、重解码重置撤销历史、默认 HTML 导出保留公式与 Mermaid 且继续过滤裸 HTML、图片路径百分号解码、PDF 长代码块分页、代码执行硬期限回收、PTY 有界缓冲并在绘制路径外消费、单实例 OS 独占锁、发布版本校验、Windows 记住安装目录与更严格的 Linux 打包脚本。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
+**v0.9.1 已发布。** 修复配置安全问题：测试模式下配置目录解析到每进程独立临时目录，运行 `cargo test` 不再覆盖用户真实的 `~/.config/mdoxide/config.json`；`save_config` 在序列化结果与磁盘内容一致时跳过写入，保留上一版 `config.json.bak`。v0.9.0 已修复代码审查报告全部 17 项问题（保存守卫、磁盘冲突提示、可撤销查找替换、UTF-8 安全搜索、符号链接保存、HTML/PDF 导出、终端有界缓冲、单实例独占锁、发布版本校验与更严格打包）。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
 
 ## 已具备的能力
 

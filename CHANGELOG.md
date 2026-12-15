@@ -2,6 +2,22 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.9.1] - 2026-12-15
+
+### 修复
+
+- 测试配置目录隔离：`get_config_dir()` 在测试构建下返回每进程独立临时目录（`mdoxide-test-config-<pid>`），运行 `cargo test` 不再通过 `open_file_with_focus()` / `save_config_silent()` 覆盖真实的 `~/.config/mdoxide/config.json`
+- 配置保存保护：`save_config()` 在序列化结果与现有 `config.json` 完全一致时跳过写盘，避免重复保存把 `config.json.bak` 覆盖成相同内容，保留最后一个有效旧版本
+
+### 测试
+
+- 新增配置目录隔离断言与“相同内容保存不覆盖备份”回归测试
+- 完整测试：1702 通过 / 0 失败 / 6 忽略；测试前后真实用户 `config.json` 与 `session.json` 的 MD5 校验保持一致
+
+### 说明
+
+- 0.9.0 用户反馈的设置丢失源于本地运行测试时的配置写入，不是 0.9.0 运行时配置迁移缺陷；0.9.1 修复根因
+
 ## [0.9.0] - 2026-12-15
 
 ### 修复
