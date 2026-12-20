@@ -9,6 +9,7 @@
 - 同步上游 Ferrite `0.3.2-experimental` #207：新增 `files/safe_write.rs`，保存改为临时文件 + fsync + 替换；Windows 已有文件使用 `ReplaceFileW` 保留 ACL/属性/备用数据流，遇到共享冲突短暂重试；替换失败且目标已不存在时保留并回填临时文件；`atomic::write_atomic` 保持原 API 并委托新实现
 - 工作区文件监听忽略 `.mdoxide-save-*.tmp` 保存临时文件，避免保存触发目录刷新
 - 移植上游 #193 回归测试：列表项内 4 空格缩进代码块应作为列表项子块保留
+- 修复 Linux CI 偶发 `exit code 137`：`kill_child_tree` 不再调用外部 `kill` 命令（Ubuntu procps-ng 对 `-KILL -<pid>` 解析不一致，并可能误杀调用方进程组），改用 libc `kill(2)` 直接向子进程组发送 SIGKILL，并忽略 `0`/`1`/越界 pid；新增无效 pid 与后代终止回归测试
 
 ## [0.9.1] - 2026-12-15
 

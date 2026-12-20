@@ -618,25 +618,52 @@ fn push_chunk(handle: Option<&RunHandle>, bytes: &[u8], is_stderr: bool) {
 /// Kill the child and any descendants it spawned.
 ///
 /// Unix children are started in their own process group (`process_group(0)`),
-/// so a negative pid reaches the whole tree. Windows uses `taskkill /T`.
+/// so signalling `-pid` reaches the whole tree. Call libc `kill(2)` directly
+/// instead of spawning the external `kill` command: its argument parsing
+/// differs across distributions (Ubuntu 22.04's procps-ng `kill` mis-parses
+/// `-KILL -<pid>` and can signal the caller's own process group, which killed
+/// the CI test runner). `pid > 1` keeps an unavailable id from becoming
+/// `kill(0, ...)` (our own group) or `kill(-1, ...)` (all processes). Windows
+/// uses `taskkill /T`.
 fn kill_child_tree(child: &mut std::process::Child) {
     let pid = child.id();
     #[cfg(unix)]
     {
-        let group = format!("-{pid}");
-        let _ = Command::new("kill")
-            .args(["-KILL", group.as_str()])
-            .status();
+        kill_process_group(pid);
     }
     #[cfg(windows)]
     {
-        let pid_arg = pid.to_string();
-        let _ = Command::new("taskkill")
-            .args(["/PID", pid_arg.as_str(), "/T", "/F"])
-            .status();
+        if pid > 0 {
+            let pid_arg = pid.to_string();
+            let _ = Command::new("taskkill")
+                .args(["/PID", pid_arg.as_str(), "/T", "/F"])
+                .status();
+        }
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Send SIGKILL to the process group led by `pid` via libc `kill(2)`.
+///
+/// Ignores `pid` values that would address the caller's own group (`0`),
+/// other groups (`< 0`) or a potentially huge invalid group (`> i32::MAX`),
+/// so an unavailable child id cannot signal unrelated processes.
+#[cfg(unix)]
+fn kill_process_group(pid: u32) {
+    if pid <= 1 || pid > i32::MAX as u32 {
+        return;
+    }
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    const SIGKILL: i32 = 9;
+    let pgid = -(pid as i32);
+    // SAFETY: `kill` is the libc syscall wrapper; a valid negative pgid
+    // targets the process group created by `process_group(0)`.
+    unsafe {
+        kill(pgid, SIGKILL);
+    }
 }
 
 #[cfg(test)]
@@ -732,5 +759,65 @@ mod tests {
             "wait_child did not respect the deadline during pipe drain: {:?}",
             start.elapsed()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_child_tree_ignores_invalid_pids_and_kills_descendants() {
+        // Guard: 0 targets the caller's own process group, negative values
+        // target arbitrary groups; both must be ignored.
+        kill_process_group(0);
+        kill_process_group(1);
+        kill_process_group(u32::MAX);
+
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::process::CommandExt;
+
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 30 & echo $!; exec sleep 30"])
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sh");
+        let descendant_pid: u32 = {
+            let stdout = child.stdout.take().expect("piped stdout");
+            let mut line = String::new();
+            BufReader::new(stdout)
+                .read_line(&mut line)
+                .expect("read descendant pid");
+            line.trim().parse().expect("parse descendant pid")
+        };
+
+        kill_child_tree(&mut child);
+
+        // On Linux verify the background descendant is gone (zombies count
+        // as dead; they just await reaping by init).
+        #[cfg(target_os = "linux")]
+        {
+            let start = Instant::now();
+            loop {
+                let stat_path = format!("/proc/{descendant_pid}/stat");
+                let alive = std::fs::read_to_string(&stat_path)
+                    .ok()
+                    .and_then(|s| {
+                        s.split_whitespace()
+                            .nth(2)
+                            .map(|state| state != "Z")
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(3),
+                    "descendant {descendant_pid} survived tree kill"
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = descendant_pid;
     }
 }
