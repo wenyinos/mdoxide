@@ -10,7 +10,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Status
 
-**v0.9.1 released.** Fixes a configuration safety issue: the test suite now resolves the config directory to a per-process temporary directory, so running `cargo test` can never overwrite the user's real `~/.config/mdoxide/config.json`; `save_config` also skips writes when serialized settings are unchanged, preserving the previous-version `config.json.bak`. v0.9.0 fixed all 17 code-review findings (save guards, disk-conflict prompts, undoable find & replace, UTF-8-safe search, symlink-following saves, HTML/PDF export fixes, bounded terminal buffering, OS-locked single instance, version-checked releases, and stricter packaging). Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
+**v0.9.2 released.** Syncs upstream Ferrite `0.3.2-experimental` #207 (crash-safe temp-file replacement saves, `ReplaceFileW` on Windows preserving ACLs/attributes/alternate data streams, temp-file recovery when a replace loses the target, symlink-chain resolution, and workspace watcher filtering of save temp files) and #193 parser regression tests; fixes the Linux CI `exit code 137` by signalling child process groups through libc `kill(2)` with invalid-pid guards; and completes dependency-cleanup phase 1 (removes unused `krilla-svg` and `poll-promise`, disables `comrak` default features, replaces `palette` with an in-tree OKLCH→sRGB conversion). Earlier releases fixed all 17 code-review findings and isolated test config directories. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
 
 ## What works today
 

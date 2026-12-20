@@ -10,7 +10,7 @@ MDOxide 是对 [MarkText](https://github.com/marktext/marktext) 编辑体验的 
 
 ## 当前状态
 
-**v0.9.1 已发布。** 修复配置安全问题：测试模式下配置目录解析到每进程独立临时目录，运行 `cargo test` 不再覆盖用户真实的 `~/.config/mdoxide/config.json`；`save_config` 在序列化结果与磁盘内容一致时跳过写入，保留上一版 `config.json.bak`。v0.9.0 已修复代码审查报告全部 17 项问题（保存守卫、磁盘冲突提示、可撤销查找替换、UTF-8 安全搜索、符号链接保存、HTML/PDF 导出、终端有界缓冲、单实例独占锁、发布版本校验与更严格打包）。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
+**v0.9.2 已发布。** 同步上游 Ferrite `0.3.2-experimental` #207（临时文件替换式安全保存、Windows 使用 `ReplaceFileW` 保留 ACL/属性/备用数据流、替换失败丢失目标时回填临时文件、符号链接链解析、工作区监听忽略保存临时文件）与 #193 解析器回归测试；修复 Linux CI 偶发 `exit code 137`（改用 libc `kill(2)` 终止子进程组并防护无效 pid）；完成依赖清理第一阶段（移除未使用的 `krilla-svg`、`poll-promise`，关闭 `comrak` 默认特性，以内置 OKLCH→sRGB 转换替换 `palette`）。此前版本已修复代码审查报告全部 17 项问题并隔离测试配置目录。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
 
 ## 已具备的能力
 
