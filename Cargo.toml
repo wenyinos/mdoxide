@@ -19,7 +19,7 @@ bundle-icon = []
 # Disable with: cargo build --no-default-features --features bundle-icon
 high-perf-alloc = ["mimalloc", "tikv-jemallocator"]
 # Async worker infrastructure for background operations (AI, SSH, database)
-async-workers = ["tokio", "poll-promise"]
+async-workers = ["tokio"]
 # Language Server Protocol integration (diagnostics, hover, go-to-def).
 # Deferred from v0.2.8 — will ship in v0.2.9 with proper diagnostics panel.
 lsp = []
@@ -36,7 +36,7 @@ eframe = { version = "0.34", default-features = false, features = [
     "wayland",
     "x11",
 ] }
-comrak = "0.22"
+comrak = { version = "0.22", default-features = false }
 syntect = "5.1"
 two-face = "0.5"  # Extra syntax definitions (PowerShell, TypeScript, etc.)
 serde = { version = "1", features = ["derive"] }
@@ -84,9 +84,6 @@ blake3 = "1.5"
 # CSV parsing for table viewer
 csv = "1.3"
 
-# Color palette generation for rainbow column coloring
-palette = "0.7"
-
 # Slug generation for Table of Contents anchors
 slug = "0.1"
 
@@ -110,7 +107,6 @@ ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 
 # Async runtime for background workers (optional, feature-gated)
 tokio = { version = "1.49", features = ["rt-multi-thread", "macros", "sync", "time"], optional = true }
-poll-promise = { version = "0.3", optional = true }
 # HarfBuzz shaping in pure Rust — pin exact version (newer crate; see docs/technical/editor/harfrust-text-shaping.md)
 harfrust = "0.5.2"
 unicode-script = "0.5"
@@ -124,7 +120,6 @@ hayro = "0.5"
 # See docs/technical/planning/pdf-export-pipeline.md for the design rationale.
 # `simple-text` enables surface.draw_text(); `raster-images` enables PNG/JPEG embedding.
 krilla = { version = "0.7", features = ["simple-text", "raster-images"] }
-krilla-svg = "0.7"
 
 # High-performance memory allocators (platform-specific)
 # mimalloc for Windows: faster allocation, reduced fragmentation

@@ -14,7 +14,6 @@
 use crate::ui::phosphor_icons::{phosphor_rich_text, INFO};
 use eframe::egui::{self, Color32, Key, RichText, ScrollArea, Sense, TextEdit, Ui, Vec2};
 use log::warn;
-use palette::{IntoColor, Oklch, Srgb};
 use rust_i18n::t;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -966,18 +965,26 @@ fn generate_rainbow_colors(dark_mode: bool) -> Vec<Color32> {
     (0..RAINBOW_PALETTE_SIZE)
         .map(|i| {
             let hue = (i as f32 * 30.0) % 360.0; // 30° steps = 12 colors
-            let oklch = Oklch::new(lightness, RAINBOW_CHROMA, hue);
-            let rgb: Srgb = oklch.into_color();
-
-            // Clamp values to 0.0-1.0 range before converting to u8
-            // (Oklch to sRGB conversion can produce out-of-gamut colors)
-            let r = (rgb.red.clamp(0.0, 1.0) * 255.0) as u8;
-            let g = (rgb.green.clamp(0.0, 1.0) * 255.0) as u8;
-            let b = (rgb.blue.clamp(0.0, 1.0) * 255.0) as u8;
-
-            Color32::from_rgb(r, g, b)
+            let [r, g, b] =
+                crate::util::oklch::oklch_to_linear_srgb(lightness, RAINBOW_CHROMA, hue);
+            Color32::from_rgb(
+                linear_channel_to_u8(r),
+                linear_channel_to_u8(g),
+                linear_channel_to_u8(b),
+            )
         })
         .collect()
+}
+
+/// IEC 61966-2-1 encoding of one linear-light channel, truncated to `u8`.
+fn linear_channel_to_u8(linear: f32) -> u8 {
+    let c = linear.clamp(0.0, 1.0);
+    let encoded = if c <= 0.003_130_8 {
+        12.92 * c
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded.clamp(0.0, 1.0) * 255.0) as u8
 }
 
 /// Blend two colors together with a given factor.
@@ -2451,6 +2458,56 @@ mod tests {
             light_avg > dark_avg,
             "Light mode colors should be brighter than dark mode"
         );
+    }
+
+    #[test]
+    fn test_generate_rainbow_colors_match_palette_fixture() {
+        // Baseline recorded from the former `palette` 0.7 Oklch conversion.
+        // The in-tree OKLCH path must stay within 1/255 per channel.
+        let dark_fixture = [
+            (67, 42, 49),
+            (69, 43, 38),
+            (66, 45, 29),
+            (58, 49, 26),
+            (48, 53, 30),
+            (35, 56, 39),
+            (25, 57, 51),
+            (23, 56, 62),
+            (31, 53, 69),
+            (42, 49, 71),
+            (53, 46, 68),
+            (62, 43, 60),
+        ];
+        let light_fixture = [
+            (255, 224, 233),
+            (255, 225, 219),
+            (255, 229, 209),
+            (245, 234, 205),
+            (231, 239, 210),
+            (217, 243, 221),
+            (207, 244, 236),
+            (205, 243, 250),
+            (212, 239, 255),
+            (224, 234, 255),
+            (238, 229, 255),
+            (251, 226, 248),
+        ];
+        for (dark_mode, fixture) in [(true, dark_fixture), (false, light_fixture)] {
+            let got = generate_rainbow_colors(dark_mode);
+            assert_eq!(got.len(), fixture.len());
+            for (color, &(r, g, b)) in got.iter().zip(fixture.iter()) {
+                let diff = |a: u8, b: u8| a.abs_diff(b);
+                assert!(
+                    diff(color.r(), r) <= 1
+                        && diff(color.g(), g) <= 1
+                        && diff(color.b(), b) <= 1,
+                    "dark_mode={dark_mode} got ({},{},{}) expected ({r},{g},{b})",
+                    color.r(),
+                    color.g(),
+                    color.b()
+                );
+            }
+        }
     }
 
     #[test]

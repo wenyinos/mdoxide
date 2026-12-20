@@ -53,6 +53,7 @@ mod terminal;
 mod theme;
 mod ui;
 mod update;
+mod util;
 #[cfg(feature = "async-workers")]
 mod workers;
 mod workspaces;

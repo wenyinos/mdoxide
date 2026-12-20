@@ -11,6 +11,10 @@
 - 移植上游 #193 回归测试：列表项内 4 空格缩进代码块应作为列表项子块保留
 - 修复 Linux CI 偶发 `exit code 137`：`kill_child_tree` 不再调用外部 `kill` 命令（Ubuntu procps-ng 对 `-KILL -<pid>` 解析不一致，并可能误杀调用方进程组），改用 libc `kill(2)` 直接向子进程组发送 SIGKILL，并忽略 `0`/`1`/越界 pid；新增无效 pid 与后代终止回归测试
 
+### 构建
+
+- 依赖清理第一阶段：移除未使用的 `krilla-svg` 与 `poll-promise`（`async-workers` 仅保留 `tokio`）；`comrak` 关闭默认特性（`cli`/`syntect`）；新增 `src/util/oklch.rs` 替换 `palette` 的 OKLCH→sRGB 彩虹列色计算，并以 24 色快照测试约束每通道误差 ≤ 1
+
 ## [0.9.1] - 2026-12-15
 
 ### 修复
