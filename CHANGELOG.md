@@ -2,6 +2,14 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [Unreleased]
+
+### 修复
+
+- 同步上游 Ferrite `0.3.2-experimental` #207：新增 `files/safe_write.rs`，保存改为临时文件 + fsync + 替换；Windows 已有文件使用 `ReplaceFileW` 保留 ACL/属性/备用数据流，遇到共享冲突短暂重试；替换失败且目标已不存在时保留并回填临时文件；`atomic::write_atomic` 保持原 API 并委托新实现
+- 工作区文件监听忽略 `.mdoxide-save-*.tmp` 保存临时文件，避免保存触发目录刷新
+- 移植上游 #193 回归测试：列表项内 4 空格缩进代码块应作为列表项子块保留
+
 ## [0.9.1] - 2026-12-15
 
 ### 修复
