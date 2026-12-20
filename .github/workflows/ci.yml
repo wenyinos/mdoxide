@@ -35,8 +35,19 @@ jobs:
       - name: cargo check
         run: cargo check --locked
 
-      - name: cargo test
-        run: cargo test --locked
+      # Split build and run so a hung test is reported separately from the
+      # (slow) test-binary link. Serial execution names the test that hangs in
+      # the streamed output; the timeout turns a hang into an uploaded log.
+      - name: cargo test (build)
+        shell: bash
+        run: |
+          df -h
+          free -m
+          timeout 1200 cargo test --locked --no-run
+
+      - name: cargo test (serial)
+        shell: bash
+        run: timeout 600 cargo test --locked -- --test-threads=1 --nocapture
 
   test-windows:
     name: Test (Windows)
