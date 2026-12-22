@@ -309,7 +309,10 @@ fn parse_attributes(text: &str) -> Vec<(String, String)> {
             index += 1;
             continue;
         }
-        let key: String = chars[key_start..index].iter().collect::<String>().to_lowercase();
+        let key: String = chars[key_start..index]
+            .iter()
+            .collect::<String>()
+            .to_lowercase();
 
         while index < chars.len() && chars[index].is_whitespace() {
             index += 1;
@@ -487,11 +490,7 @@ pub fn render_git_graph(ui: &mut Ui, graph: &GitGraph, dark_mode: bool, font_siz
             }
             GitCommitType::Highlight => {
                 painter.circle_filled(pos, commit_radius + 2.0, color);
-                painter.circle_stroke(
-                    pos,
-                    commit_radius + 2.0,
-                    Stroke::new(2.0, border_color),
-                );
+                painter.circle_stroke(pos, commit_radius + 2.0, Stroke::new(2.0, border_color));
             }
             GitCommitType::Normal => {
                 painter.circle_filled(pos, commit_radius, color);
@@ -537,15 +536,12 @@ pub fn render_git_graph(ui: &mut Ui, graph: &GitGraph, dark_mode: bool, font_siz
                     pos.x + commit_radius + 6.0,
                     pos.y - 6.0 - tag_index as f32 * 16.0,
                 ),
-                GitDirection::LeftToRight => Pos2::new(
-                    pos.x,
-                    pos.y + commit_radius + 6.0 + tag_index as f32 * 16.0,
-                ),
+                GitDirection::LeftToRight => {
+                    Pos2::new(pos.x, pos.y + commit_radius + 6.0 + tag_index as f32 * 16.0)
+                }
             };
-            let tag_rect = Rect::from_center_size(
-                tag_pos + Vec2::new(24.0, 0.0),
-                Vec2::new(48.0, 14.0),
-            );
+            let tag_rect =
+                Rect::from_center_size(tag_pos + Vec2::new(24.0, 0.0), Vec2::new(48.0, 14.0));
             painter.rect_filled(tag_rect, 7.0, line_bg);
             painter.rect_stroke(
                 tag_rect,
@@ -605,10 +601,7 @@ fn draw_dotted_link(painter: &egui::Painter, from: Pos2, to: Pos2, stroke: Strok
         let start = step as f32 / steps as f32;
         let end = ((step + 1) as f32 / steps as f32).min(1.0);
         painter.line_segment(
-            [
-                from + (to - from) * start,
-                from + (to - from) * end,
-            ],
+            [from + (to - from) * start, from + (to - from) * end],
             stroke,
         );
     }

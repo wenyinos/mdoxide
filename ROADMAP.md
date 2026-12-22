@@ -1,6 +1,6 @@
 # MDOxide 路线图
 
-以「用 Rust 复刻 MarkText 的编辑体验」为唯一目标，分六个里程碑推进。详细拆解见 [`docs/plans/实施计划.md`](docs/plans/实施计划.md)。
+以「用 Rust 复刻 MarkText 的编辑体验」为唯一目标，分六个里程碑推进。当前优化计划见 [`docs/plans/v0.9.2-代码审查与优化实施方案.md`](docs/plans/v0.9.2-代码审查与优化实施方案.md)。
 
 ## 已完成
 
@@ -16,7 +16,7 @@
   - ✅ 打字机/专注模式、选区浮动格式条、标题/引用源码标记淡显
   - ✅ MarkText 键位表（Ctrl+B/I/K、Ctrl+1–6、Ctrl+Shift+B/N、Ctrl+Q）
   - ✅ IME 组合输入：预编辑/提交/取消状态机、预编辑绘制、候选窗定位（6 项自动化测试覆盖，含 `ui()` 端到端路径）
-  - ✅ fcitx5 真机走查（Wayland）：预编辑、候选窗、组合中 Backspace、空格提交、Esc 取消、连续组合均通过；未覆盖项见 [`docs/plans/M3-走查清单.md`](docs/plans/M3-走查清单.md)
+  - ✅ fcitx5 真机走查（Wayland）：预编辑、候选窗、组合中 Backspace、空格提交、Esc 取消、连续组合均通过
 - **M4 导出与扩展**：
   - ✅ emoji 短代码渲染
   - ✅ RaTeX 数学公式：编辑器内渲染 + HTML/PDF 导出（PNG 嵌入；暗色 HTML 自动反色）

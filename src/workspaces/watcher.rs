@@ -67,11 +67,40 @@ impl WorkspaceWatcher {
         Ok(instance)
     }
 
-    /// Start watching a specific path.
+    /// Start watching `path` directory-by-directory using `NonRecursive`,
+    /// skipping `.git`, `node_modules`, and `target` subtrees.
     fn watch_path(&mut self, path: &Path) -> Result<(), String> {
         self._watcher
-            .watch(path, RecursiveMode::Recursive)
-            .map_err(|e| format!("Failed to watch path {}: {}", path.display(), e))
+            .watch(path, RecursiveMode::NonRecursive)
+            .map_err(|e| format!("Failed to watch path {}: {}", path.display(), e))?;
+
+        for entry in walkdir::WalkDir::new(path)
+            .max_depth(32)
+            .into_iter()
+            .filter_entry(|entry| {
+                if entry.path() == path {
+                    return true;
+                }
+                if !entry.file_type().is_dir() {
+                    return false;
+                }
+                let name = entry.file_name().to_string_lossy();
+                !matches!(name.as_ref(), ".git" | "node_modules" | "target")
+            })
+            .filter_map(|e| e.ok())
+        {
+            if entry.path() == path || !entry.file_type().is_dir() {
+                continue;
+            }
+            if let Err(e) = self
+                ._watcher
+                .watch(entry.path(), RecursiveMode::NonRecursive)
+            {
+                log::debug!("Skipping watch on {}: {}", entry.path().display(), e);
+            }
+        }
+
+        Ok(())
     }
 
     /// Handle a raw notify event and convert to WorkspaceEvent.
@@ -138,12 +167,12 @@ pub fn filter_events(
                 return false;
             }
 
-            // Check if any component of the path matches a hidden pattern
+            // Check if any component of the path matches a hidden pattern (exact or glob)
             for component in path.components() {
                 if let std::path::Component::Normal(name) = component {
                     let name_str = name.to_string_lossy();
                     for pattern in hidden_patterns {
-                        if name_str.contains(pattern) || name_str == *pattern {
+                        if matches_component_pattern(&name_str, pattern) {
                             return false;
                         }
                     }
@@ -153,6 +182,39 @@ pub fn filter_events(
             true
         })
         .collect()
+}
+
+/// Match a single path component against an exact name or simple glob pattern (`*` / `?`).
+fn matches_component_pattern(component: &str, pattern: &str) -> bool {
+    if !pattern.contains('*') && !pattern.contains('?') {
+        return component == pattern;
+    }
+    let p_chars: Vec<char> = pattern.chars().collect();
+    let s_chars: Vec<char> = component.chars().collect();
+    let (pn, sn) = (p_chars.len(), s_chars.len());
+    let mut dp = vec![false; sn + 1];
+    dp[0] = true;
+    for pc in p_chars {
+        let mut next = vec![false; sn + 1];
+        if pc == '*' {
+            let mut any = false;
+            for j in 0..=sn {
+                if dp[j] {
+                    any = true;
+                }
+                next[j] = any;
+            }
+        } else {
+            for j in 0..sn {
+                if dp[j] && (pc == '?' || pc == s_chars[j]) {
+                    next[j + 1] = true;
+                }
+            }
+        }
+        dp = next;
+        let _ = pn;
+    }
+    dp[sn]
 }
 
 #[cfg(test)]
@@ -211,6 +273,19 @@ mod tests {
         ];
 
         let filtered = filter_events(events, &[]);
+        assert_eq!(filtered.len(), 1);
+        assert!(matches!(&filtered[0], WorkspaceEvent::FileModified(p) if *p == doc));
+    }
+
+    #[test]
+    fn test_filter_events_exact_component_does_not_match_substring() {
+        let doc = PathBuf::from("/workspace/target_notes.md");
+        let build_artifact = PathBuf::from("/workspace/target/debug/app");
+        let events = vec![
+            WorkspaceEvent::FileModified(doc.clone()),
+            WorkspaceEvent::FileModified(build_artifact),
+        ];
+        let filtered = filter_events(events, &["target".to_string()]);
         assert_eq!(filtered.len(), 1);
         assert!(matches!(&filtered[0], WorkspaceEvent::FileModified(p) if *p == doc));
     }

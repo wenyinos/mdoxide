@@ -8,8 +8,12 @@ use egui::Key;
 
 use super::buffer::TextBuffer;
 use super::cursor::{Cursor, Selection};
+use super::grapheme::{line_text_stripped, next_grapheme_boundary, prev_grapheme_boundary};
 use super::input::{InputHandler, InputResult};
 use super::view::ViewState;
+
+/// Maximum numeric repeat prefix allowed for Vim commands to prevent hangs.
+const MAX_VIM_COUNT: usize = 10_000;
 
 /// Active Vim editing mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,9 +85,12 @@ impl VimState {
         Self::default()
     }
 
-    /// Returns effective repeat count (at least 1), then resets it.
+    /// Returns effective repeat count (at least 1, capped at MAX_VIM_COUNT), then resets it.
     fn take_count(&mut self) -> usize {
-        self.repeat_count.take().unwrap_or(1)
+        self.repeat_count
+            .take()
+            .unwrap_or(1)
+            .clamp(1, MAX_VIM_COUNT)
     }
 
     /// Process a key event in the current Vim mode.
@@ -143,7 +150,12 @@ impl VimState {
         if let Some(digit) = key_to_digit(key) {
             if digit != 0 || self.repeat_count.is_some() {
                 let current = self.repeat_count.unwrap_or(0);
-                self.repeat_count = Some(current * 10 + digit);
+                self.repeat_count = Some(
+                    current
+                        .saturating_mul(10)
+                        .saturating_add(digit)
+                        .min(MAX_VIM_COUNT),
+                );
                 return VimKeyResult::Consumed;
             }
         }
@@ -170,9 +182,11 @@ impl VimState {
             }
             Key::A if !modifiers.shift => {
                 // a → append after cursor
-                let line_len = InputHandler::line_length(buffer, selection.head.line);
-                if selection.head.column < line_len {
-                    selection.head.column += 1;
+                let line_text = buffer.line(selection.head.line);
+                let stripped = line_text_stripped(&line_text);
+                let next_col = next_grapheme_boundary(stripped, selection.head.column);
+                if next_col > selection.head.column {
+                    selection.head.column = next_col;
                     *selection = Selection::collapsed(selection.head);
                 }
                 self.mode = VimMode::Insert;
@@ -240,57 +254,67 @@ impl VimState {
 
             // ── Motion keys ──────────────────────────────────────────────
             Key::H => {
-                for _ in 0..count {
-                    if selection.head.column > 0 {
-                        selection.head.column -= 1;
+                let line_text = buffer.line(selection.head.line);
+                let stripped = line_text_stripped(&line_text);
+                for _ in 0..count.min(MAX_VIM_COUNT) {
+                    if selection.head.column == 0 {
+                        break;
                     }
+                    selection.head.column = prev_grapheme_boundary(stripped, selection.head.column);
                 }
                 *selection = Selection::collapsed(selection.head);
                 VimKeyResult::Handled(InputResult::CursorMoved)
             }
             Key::J => {
                 let last_line = buffer.line_count().saturating_sub(1);
-                for _ in 0..count {
-                    if selection.head.line < last_line {
-                        selection.head.line += 1;
-                    }
-                }
+                selection.head.line = selection
+                    .head
+                    .line
+                    .saturating_add(count.min(MAX_VIM_COUNT))
+                    .min(last_line);
                 clamp_column(buffer, &mut selection.head);
                 *selection = Selection::collapsed(selection.head);
                 VimKeyResult::Handled(InputResult::CursorMoved)
             }
             Key::K => {
-                for _ in 0..count {
-                    if selection.head.line > 0 {
-                        selection.head.line -= 1;
-                    }
-                }
+                selection.head.line = selection.head.line.saturating_sub(count.min(MAX_VIM_COUNT));
                 clamp_column(buffer, &mut selection.head);
                 *selection = Selection::collapsed(selection.head);
                 VimKeyResult::Handled(InputResult::CursorMoved)
             }
             Key::L => {
-                let line_len = InputHandler::line_length(buffer, selection.head.line);
-                for _ in 0..count {
-                    if selection.head.column < line_len {
-                        selection.head.column += 1;
+                let line_text = buffer.line(selection.head.line);
+                let stripped = line_text_stripped(&line_text);
+                for _ in 0..count.min(MAX_VIM_COUNT) {
+                    let next_col = next_grapheme_boundary(stripped, selection.head.column);
+                    if next_col == selection.head.column {
+                        break;
                     }
+                    selection.head.column = next_col;
                 }
                 *selection = Selection::collapsed(selection.head);
                 VimKeyResult::Handled(InputResult::CursorMoved)
             }
             Key::W => {
                 // w → word forward
-                for _ in 0..count {
+                for _ in 0..count.min(MAX_VIM_COUNT) {
+                    let prev = selection.head;
                     move_word_forward(buffer, &mut selection.head);
+                    if selection.head == prev {
+                        break;
+                    }
                 }
                 *selection = Selection::collapsed(selection.head);
                 VimKeyResult::Handled(InputResult::CursorMoved)
             }
             Key::B => {
                 // b → word backward
-                for _ in 0..count {
+                for _ in 0..count.min(MAX_VIM_COUNT) {
+                    let prev = selection.head;
                     move_word_backward(buffer, &mut selection.head);
+                    if selection.head == prev {
+                        break;
+                    }
                 }
                 *selection = Selection::collapsed(selection.head);
                 VimKeyResult::Handled(InputResult::CursorMoved)
@@ -392,13 +416,38 @@ impl VimState {
 
             // ── x → delete char under cursor ─────────────────────────────
             Key::X if !modifiers.shift => {
-                for _ in 0..count {
-                    let line_len = InputHandler::line_length(buffer, selection.head.line);
-                    if selection.head.column < line_len {
-                        let pos = InputHandler::cursor_to_char_pos(buffer, &selection.head);
-                        self.yank_register = buffer.slice(pos, pos + 1);
+                for _ in 0..count.min(MAX_VIM_COUNT) {
+                    let line_text = buffer.line(selection.head.line);
+                    let stripped = line_text_stripped(&line_text);
+                    let line_len = stripped.chars().count();
+                    if selection.head.column >= line_len {
+                        break;
+                    }
+                    let start_col = selection.head.column;
+                    let end_col = next_grapheme_boundary(stripped, start_col);
+                    if end_col <= start_col {
+                        break;
+                    }
+                    let start_pos = InputHandler::cursor_to_char_pos(
+                        buffer,
+                        &Cursor {
+                            line: selection.head.line,
+                            column: start_col,
+                        },
+                    );
+                    let end_pos = InputHandler::cursor_to_char_pos(
+                        buffer,
+                        &Cursor {
+                            line: selection.head.line,
+                            column: end_col,
+                        },
+                    );
+                    if end_pos > start_pos {
+                        self.yank_register = buffer.slice(start_pos, end_pos);
                         self.yank_linewise = false;
-                        buffer.remove(pos, 1);
+                        buffer.remove(start_pos, end_pos - start_pos);
+                    } else {
+                        break;
                     }
                 }
                 clamp_column(buffer, &mut selection.head);
@@ -449,15 +498,23 @@ impl VimState {
             }
             // dw → delete word
             (PendingOperator::Delete, Key::W) => {
-                for _ in 0..count {
+                for _ in 0..count.min(MAX_VIM_COUNT) {
+                    let before_len = buffer.len();
                     self.delete_word_forward(buffer, selection);
+                    if buffer.len() == before_len {
+                        break;
+                    }
                 }
                 VimKeyResult::Handled(InputResult::TextChanged)
             }
             // cw → change word
             (PendingOperator::Change, Key::W) => {
-                for _ in 0..count {
+                for _ in 0..count.min(MAX_VIM_COUNT) {
+                    let before_len = buffer.len();
                     self.delete_word_forward(buffer, selection);
+                    if buffer.len() == before_len {
+                        break;
+                    }
                 }
                 self.mode = VimMode::Insert;
                 VimKeyResult::Handled(InputResult::TextChanged)
@@ -489,9 +546,9 @@ impl VimState {
             }
             // Motion extends selection
             Key::H => {
-                if selection.head.column > 0 {
-                    selection.head.column -= 1;
-                }
+                let line_text = buffer.line(selection.head.line);
+                let stripped = line_text_stripped(&line_text);
+                selection.head.column = prev_grapheme_boundary(stripped, selection.head.column);
                 if self.mode == VimMode::VisualLine {
                     expand_to_full_lines(buffer, selection);
                 }
@@ -519,10 +576,9 @@ impl VimState {
                 VimKeyResult::Handled(InputResult::CursorMoved)
             }
             Key::L => {
-                let line_len = InputHandler::line_length(buffer, selection.head.line);
-                if selection.head.column < line_len {
-                    selection.head.column += 1;
-                }
+                let line_text = buffer.line(selection.head.line);
+                let stripped = line_text_stripped(&line_text);
+                selection.head.column = next_grapheme_boundary(stripped, selection.head.column);
                 if self.mode == VimMode::VisualLine {
                     expand_to_full_lines(buffer, selection);
                 }
@@ -558,13 +614,15 @@ impl VimState {
     fn delete_lines(&mut self, count: usize, buffer: &mut TextBuffer, selection: &mut Selection) {
         let start_line = selection.head.line;
         let last_line = buffer.line_count().saturating_sub(1);
-        let end_line = (start_line + count - 1).min(last_line);
+        let end_line = start_line
+            .saturating_add(count.saturating_sub(1))
+            .min(last_line);
 
         // Build yanked text
         let mut yanked = String::new();
         for line_idx in start_line..=end_line {
             if let Some(line_text) = buffer.get_line(line_idx) {
-                yanked.push_str(line_text.trim_end_matches('\n'));
+                yanked.push_str(line_text.trim_end_matches(['\r', '\n']));
             }
             if line_idx < end_line {
                 yanked.push('\n');
@@ -611,12 +669,14 @@ impl VimState {
     fn yank_lines(&mut self, count: usize, buffer: &TextBuffer, selection: &Selection) {
         let start_line = selection.head.line;
         let last_line = buffer.line_count().saturating_sub(1);
-        let end_line = (start_line + count - 1).min(last_line);
+        let end_line = start_line
+            .saturating_add(count.saturating_sub(1))
+            .min(last_line);
 
         let mut yanked = String::new();
         for line_idx in start_line..=end_line {
             if let Some(line_text) = buffer.get_line(line_idx) {
-                yanked.push_str(line_text.trim_end_matches('\n'));
+                yanked.push_str(line_text.trim_end_matches(['\r', '\n']));
             }
             if line_idx < end_line {
                 yanked.push('\n');
@@ -703,10 +763,9 @@ impl VimState {
             selection.head.column = 0;
             *selection = Selection::collapsed(selection.head);
         } else {
-            let line_len = InputHandler::line_length(buffer, selection.head.line);
-            if selection.head.column < line_len {
-                selection.head.column += 1;
-            }
+            let line_text = buffer.line(selection.head.line);
+            let stripped = line_text_stripped(&line_text);
+            selection.head.column = next_grapheme_boundary(stripped, selection.head.column);
             let pos = InputHandler::cursor_to_char_pos(buffer, &selection.head);
             buffer.insert(pos, &self.yank_register);
             *selection = Selection::collapsed(selection.head);
@@ -773,8 +832,9 @@ fn move_word_forward(buffer: &TextBuffer, cursor: &mut Cursor) {
     }
 
     let line_text = buffer.line(cursor.line);
-    let chars: Vec<char> = line_text.chars().collect();
-    let mut col = cursor.column;
+    let stripped = line_text.trim_end_matches(['\r', '\n']);
+    let chars: Vec<char> = stripped.chars().collect();
+    let mut col = cursor.column.min(chars.len());
 
     // Skip current word characters
     while col < chars.len() && !chars[col].is_whitespace() {
@@ -798,8 +858,9 @@ fn move_word_backward(buffer: &TextBuffer, cursor: &mut Cursor) {
     }
 
     let line_text = buffer.line(cursor.line);
-    let chars: Vec<char> = line_text.chars().collect();
-    let mut col = cursor.column;
+    let stripped = line_text.trim_end_matches(['\r', '\n']);
+    let chars: Vec<char> = stripped.chars().collect();
+    let mut col = cursor.column.min(chars.len());
 
     // Skip whitespace backward
     while col > 0 && chars[col - 1].is_whitespace() {
@@ -817,26 +878,169 @@ fn expand_to_full_lines(buffer: &TextBuffer, selection: &mut Selection) {
     let (start, end) = selection.ordered();
     let start_col = 0;
     let end_col = InputHandler::line_length(buffer, end.line);
-    selection.anchor = if selection.anchor.line <= selection.head.line {
-        Cursor {
+    let is_forward = selection.anchor.line <= selection.head.line;
+    if is_forward {
+        selection.anchor = Cursor {
             line: start.line,
             column: start_col,
-        }
+        };
+        selection.head = Cursor {
+            line: end.line,
+            column: end_col,
+        };
     } else {
-        Cursor {
+        selection.anchor = Cursor {
+            line: end.line,
+            column: end_col,
+        };
+        selection.head = Cursor {
             line: start.line,
-            column: end_col,
-        }
-    };
-    selection.head = if selection.head.line >= selection.anchor.line {
-        Cursor {
-            line: end.line,
-            column: end_col,
-        }
-    } else {
-        Cursor {
-            line: end.line,
             column: start_col,
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vim_numeric_count_is_capped_at_max_vim_count() {
+        let mut vim = VimState::new();
+        let mut buf = TextBuffer::from_string("hello\nworld\n");
+        let mut sel = Selection::collapsed(Cursor::new(0, 0));
+        let mut view = ViewState::new();
+        let mods = egui::Modifiers::NONE;
+
+        for _ in 0..8 {
+            vim.handle_key(Key::Num9, &mods, &mut buf, &mut sel, &mut view);
         }
-    };
+        assert_eq!(vim.repeat_count, Some(MAX_VIM_COUNT));
+
+        // 10000j on 3-line buffer clamps to last line without hanging
+        vim.handle_key(Key::J, &mods, &mut buf, &mut sel, &mut view);
+        assert_eq!(sel.head.line, 2);
+    }
+
+    #[test]
+    fn vim_visual_line_upward_selection_vk() {
+        let mut vim = VimState::new();
+        let mut buf = TextBuffer::from_string("line0\nline1\nline2");
+        let mut sel = Selection::collapsed(Cursor::new(2, 2));
+        let mut view = ViewState::new();
+        let shift = egui::Modifiers::SHIFT;
+        let none = egui::Modifiers::NONE;
+
+        vim.handle_key(Key::V, &shift, &mut buf, &mut sel, &mut view);
+        assert_eq!(vim.mode, VimMode::VisualLine);
+
+        vim.handle_key(Key::K, &none, &mut buf, &mut sel, &mut view);
+        assert_eq!(sel.anchor, Cursor::new(2, 5));
+        assert_eq!(sel.head, Cursor::new(1, 0));
+
+        vim.handle_key(Key::K, &none, &mut buf, &mut sel, &mut view);
+        assert_eq!(sel.anchor, Cursor::new(2, 5));
+        assert_eq!(sel.head, Cursor::new(0, 0));
+    }
+
+    #[test]
+    fn vim_word_forward_dw_and_insert_crlf_safe() {
+        let mut vim = VimState::new();
+        let mut buf = TextBuffer::from_string("hello world\r\nnext");
+        let mut sel = Selection::collapsed(Cursor::new(0, 0));
+        let mut view = ViewState::new();
+        let mods = egui::Modifiers::NONE;
+
+        // w moves to "world"
+        vim.handle_key(Key::W, &mods, &mut buf, &mut sel, &mut view);
+        assert_eq!(sel.head, Cursor::new(0, 6));
+
+        // dw deletes "world" without touching \r\n
+        vim.handle_key(Key::D, &mods, &mut buf, &mut sel, &mut view);
+        vim.handle_key(Key::W, &mods, &mut buf, &mut sel, &mut view);
+        assert_eq!(buf.slice(0, buf.len()), "hello \r\nnext");
+
+        // i enters insert mode
+        vim.handle_key(Key::I, &mods, &mut buf, &mut sel, &mut view);
+        assert_eq!(vim.mode, VimMode::Insert);
+        assert!(vim.should_insert_text());
+    }
+
+    #[test]
+    fn vim_move_word_backward_clamps_out_of_bounds_col() {
+        let buf = TextBuffer::from_string("abc def\r\n");
+        let mut cursor = Cursor::new(0, 999);
+        move_word_backward(&buf, &mut cursor);
+        assert_eq!(cursor, Cursor::new(0, 4));
+    }
+
+    #[test]
+    fn vim_999999999j_saturates_count_and_does_not_overflow_or_hang() {
+        let mut vim = VimState::new();
+        let mut buf = TextBuffer::from_string("a\nb\nc");
+        let mut sel = Selection::collapsed(Cursor::new(0, 0));
+        let mut view = ViewState::new();
+        let mods = egui::Modifiers::NONE;
+
+        for _ in 0..9 {
+            vim.handle_key(Key::Num9, &mods, &mut buf, &mut sel, &mut view);
+        }
+        assert_eq!(vim.repeat_count, Some(MAX_VIM_COUNT));
+
+        vim.handle_key(Key::J, &mods, &mut buf, &mut sel, &mut view);
+        assert_eq!(sel.head.line, 2);
+        assert_eq!(vim.repeat_count, None);
+
+        // 999999999k also saturates and clamps cleanly to line 0
+        for _ in 0..9 {
+            vim.handle_key(Key::Num9, &mods, &mut buf, &mut sel, &mut view);
+        }
+        vim.handle_key(Key::K, &mods, &mut buf, &mut sel, &mut view);
+        assert_eq!(sel.head.line, 0);
+    }
+
+    #[test]
+    fn vim_visual_line_reverse_and_forward_anchor_preservation() {
+        let mut vim = VimState::new();
+        let mut buf = TextBuffer::from_string("row0\r\nrow11\r\nrow222");
+        let mut sel = Selection::collapsed(Cursor::new(1, 2));
+        let mut view = ViewState::new();
+        let shift = egui::Modifiers::SHIFT;
+        let none = egui::Modifiers::NONE;
+
+        vim.handle_key(Key::V, &shift, &mut buf, &mut sel, &mut view);
+        assert_eq!(vim.mode, VimMode::VisualLine);
+
+        // V+k reverses selection: anchor at end of line 1 (len 5, excluding \r\n), head at (0, 0)
+        vim.handle_key(Key::K, &none, &mut buf, &mut sel, &mut view);
+        assert_eq!(sel.anchor, Cursor::new(1, 5));
+        assert_eq!(sel.head, Cursor::new(0, 0));
+
+        // Moving back down past anchor flips direction cleanly
+        vim.handle_key(Key::J, &none, &mut buf, &mut sel, &mut view);
+        vim.handle_key(Key::J, &none, &mut buf, &mut sel, &mut view);
+        assert_eq!(sel.anchor, Cursor::new(1, 0));
+        assert_eq!(sel.head, Cursor::new(2, 6));
+    }
+
+    #[test]
+    fn vim_crlf_word_forward_backward_and_col_clamp() {
+        let buf = TextBuffer::from_string("你好 世界\r\n下一行");
+        // Line 0 stripped chars: ['你', '好', ' ', '世', '界'] (len = 5)
+        let mut cursor = Cursor::new(0, 999);
+        clamp_column(&buf, &mut cursor);
+        assert_eq!(cursor, Cursor::new(0, 5));
+
+        // At end of CRLF line, move_word_forward lands on (1, 0) without landing on '\r'
+        move_word_forward(&buf, &mut cursor);
+        assert_eq!(cursor, Cursor::new(1, 0));
+
+        // move_word_backward from (1, 0) returns to end of line 0 (col 5, excluding '\r')
+        move_word_backward(&buf, &mut cursor);
+        assert_eq!(cursor, Cursor::new(0, 5));
+
+        // Next move_word_backward moves to start of "世界" (col 3)
+        move_word_backward(&buf, &mut cursor);
+        assert_eq!(cursor, Cursor::new(0, 3));
+    }
 }

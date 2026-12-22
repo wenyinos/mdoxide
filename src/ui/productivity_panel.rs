@@ -537,9 +537,10 @@ impl ProductivityPanel {
             return;
         }
 
-        // Limit task text to 500 characters
+        // Limit task text to 500 bytes (UTF-8 safe)
         let text = if input.len() > 500 {
-            format!("{}...", &input[..497])
+            let end = crate::string_utils::floor_char_boundary(input, 497);
+            format!("{}...", &input[..end])
         } else {
             input.to_string()
         };
@@ -548,7 +549,8 @@ impl ProductivityPanel {
         if let Some(mut task) = Task::from_markdown(&text) {
             // Re-apply length limit to task text if needed
             if task.text.len() > 500 {
-                task.text = format!("{}...", &task.text[..497]);
+                let end = crate::string_utils::floor_char_boundary(&task.text, 497);
+                task.text = format!("{}...", &task.text[..end]);
             }
             self.tasks.push(task);
         } else {
@@ -1279,7 +1281,11 @@ impl ProductivityPanel {
     }
 
     /// Build button label text with a Phosphor icon glyph followed by caption text.
-    fn pomodoro_button_label(icon: &str, label: &str, color: eframe::egui::Color32) -> eframe::egui::text::LayoutJob {
+    fn pomodoro_button_label(
+        icon: &str,
+        label: &str,
+        color: eframe::egui::Color32,
+    ) -> eframe::egui::text::LayoutJob {
         use crate::ui::icons::phosphor_font;
         use eframe::egui::text::{LayoutJob, TextFormat};
         use eframe::egui::FontId;
@@ -1551,5 +1557,24 @@ mod tests {
         let content = autosave.take_pending();
         assert_eq!(content, Some("content".to_string()));
         assert!(autosave.pending_content.is_none());
+    }
+
+    #[test]
+    fn test_add_task_long_chinese_input_no_panic() {
+        let mut panel = ProductivityPanel::new();
+
+        // Plain long Chinese task (> 500 bytes, 497 is not a char boundary for 3-byte chars)
+        panel.new_task_input = "中".repeat(200);
+        panel.add_task();
+        assert_eq!(panel.tasks.len(), 1);
+        assert!(panel.tasks[0].text.ends_with("..."));
+        assert!(panel.tasks[0].text.len() <= 500);
+
+        // Markdown task with long Chinese text
+        panel.new_task_input = format!("- [ ] {}", "文".repeat(200));
+        panel.add_task();
+        assert_eq!(panel.tasks.len(), 2);
+        assert!(panel.tasks[1].text.ends_with("..."));
+        assert!(panel.tasks[1].text.len() <= 500);
     }
 }

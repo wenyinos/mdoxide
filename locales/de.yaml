@@ -38,11 +38,6 @@ status:
   no_file: "Keine Datei geöffnet"
   vim_mode: "Vim-Benutzeroberfläche (Esc = Standardmodus, i = Einfügen)"
   cursor_position: "Zeile %{line}, Spalte %{col}"
-  delimiter_tooltip: "Begrenzungszeichen: %{delimiter}\n%{info} ändern durch draufklicken"
-  header_tooltip: "erste Zeile als Überschriften: %{status}\n%{info} ändern durch
-    Draufklicken"
-  rainbow_tooltip: "Zebra-Darstellung der Spalten: %{status}\numschalten durch Draufklicken"
-  encoding_tooltip: "Dateikodierung: %{encoding}\n%{info} klicken zum Ändern"
   encoding_heading: "Dateikodierung"
 
 # File dialogs
@@ -64,7 +59,6 @@ dialog:
     dont_save: "Nicht Speichern"
   confirm:
     cancel: "Abbrechen"
-    close: "Schließen"
   rename_untitled_tab:
     title: "Tab umbenennen"
     hint: "Nur Anzeigename (kein Dateipfad). „Speichern unter“ speichert auf die Festplatte."
@@ -100,7 +94,6 @@ settings:
   title: "Einstellungen"
   reset_all: "Alles zurücksetzen"
   reset_tooltip: "Alles auf Standardeinstellungen zurücksetzen"
-  auto_save_hint: "Die Einstellungen werden automatisch gespeichert"
   default_view_hint: "Ansicht für neue Registerkarten (die bestehenden Tabs behalten
     ihre Ansicht)"
   font_size:
@@ -127,16 +120,6 @@ settings:
     font_not_found: "⚠ Schrift im System nicht gefunden"
     cjk_preference: "Regionale CJK bevorzugen"
     cjk_preference_hint: "Bevorzugte CJK-Schrift für regionale Schriftzeichen auswählen"
-    cjk_auto: "automatisch (CJK-Systemeinstellungen)"
-    cjk_auto_desc: "CJK-Schriftpriorität aufgrund Ortseinstellung im System"
-    cjk_korean: "Koreanisch (한국어)"
-    cjk_korean_desc: "Koreanische Schriftzeichen bevorzugen"
-    cjk_simplified_chinese: "Vereinfachtes Chinesisch (简体中文)"
-    cjk_simplified_chinese_desc: "Vereinfachte Chinesiche Schriftzeichen bevorzugen"
-    cjk_traditional_chinese: "Traditionelles Chinesisch (繁體中文)"
-    cjk_traditional_chinese_desc: "Treaditionelle Chinesische Schriftzeichen bervorzugen"
-    cjk_japanese: "Japanisch (日本語)"
-    cjk_japanese_desc: "Japanische Schriftzeichen bevorzugen"
     tab_size: "Tabulator-Breite"
     spaces: "Leerzeichen"
     word_wrap: "Zeilenumbruch"
@@ -161,7 +144,6 @@ settings:
     syntax_highlighting: "Syntax hervorheben"
     syntax_tooltip: "Optische Hervorhebung der Syntax für Programmtext (Rust, Python,
       JavaScript etc.)"
-    sync_scroll_tooltip: "Scrollposition zwischen Rohtext und Vorschau synchronisieren"
     use_spaces: "Leerzeichen für Einrückungen verwenden"
     use_spaces_tooltip: "Leerzeichen anstelle von Tabulatoren für Einrückungen verwenden"
     max_line_width: "Maximale Zeilenbreite"
@@ -213,7 +195,6 @@ settings:
     header_spacing_hint: Vertikaler Abstand zwischen Überschriften (H1-H6) bei 
       Markdown-Darstellung
   preview:
-    sync_scroll: "synchronisiertes Scrollen"
     default_view: "Standard-Ansicht"
   files:
     title: "Dateien"
@@ -280,8 +261,6 @@ settings:
     copy_selection: "Auswahl automatisch kopieren"
     copy_selection_tooltip: "Automatisch Text in Zwischenablage kopieren wenn er mit
       der Maus selektiert wird"
-    font_size_format: "%{size}px"
-    opacity_format: "%{value}%"
 
 # Find and Replace panel
     title: Terminal
@@ -416,7 +395,6 @@ about:
     shortcuts: "Tastaturkürzel"
     mermaid: "Mermaid"
   description: "Schnelle und schlanke Bearbeitung von Markdown, JSON und mehr."
-  close_hint: "F1 oder Escape zum Schließen drücken"
   # Links section
   links: "Links"
   github_label: "GitHub:"
@@ -649,16 +627,6 @@ tree_viewer:
   large_file_warning: "Große Datei (%{size} MB). Rohtext wird angezeigt."
 
 # Git integration
-git:
-  modified: "verändert"
-  deleted: "gelöscht"
-  renamed: "umbenannt"
-  untracked: "Änderungen nicht verfolgt"
-  staged: "vorgemerkt"
-  tracked: "Änderungen verfolgt"
-  staged_modified: "modifiziert und vorgemerkt"
-  ignored: "ignoriert"
-  conflict: "Konflikt"
 
 # Accessibility
 a11y:
@@ -708,12 +676,9 @@ widgets:
     delete_column: "Spalte %{index} löschen"
     align_label: "Ausrichtung:"
     align_none: "Ohne Ausrichtung"
-    delete_row: "Zeile löschen"
     add_row_tooltip: "Neue Zeile hinzufügen"
     add_column_tooltip: "Neue Spalte hinzufügen"
-    alignment_tooltip: '%{alignment} (klicken um zu Rotieren)'
   link:
-    edit: "Link bearbeiten"
     open: "🔗 Öffnen"
     copy: "📋 Kopieren"
     text_label: "Text:"
@@ -800,27 +765,16 @@ time:
 
 # Tooltips
 tooltip:
-  fullscreen_exit: "Vollbildmodus verlassen (F10 oder Esc)"
-  fullscreen_enter: "Vollbildmodus (F10)"
   settings: "Einstellungen (Ctrl+,)"
   recent_items: "Klicken für kürzliche Daten und Ordner\nShift-Klick zum Öffnen im
     Hintergrund"
   about_help: "Info / Hilfe (F1)"
-  git_branch: "Aktueller GIT-Zweig"
   new_tab: "Neuer Tab"
 
 # Ribbon toolbar additions
 ribbon:
   format_document: "Dokument schön formatieren"
   validate_syntax: "Syntax validieren"
-  pipeline: "Live Pipeline..."
-  hide_info_panel: "Info-Fenster ausblenden"
-  show_info_panel: "Infofenster anzeigen"
-  toggle_outline: "Übersicht ein/aus"
-  copy_html_tooltip: "HTML-Darstellung in die Zwischenablage kopieren"
-  export_pdf: "Als PDF exportieren"
-  coming_soon: "Bald verfügbar"
-  heading_level: "Überschrift %{level}"
 
 # Welcome page (first launch)
 
@@ -880,7 +834,6 @@ terminal:
   restore: Wiederherstellen ⤢
   process_exited: Terminal '%{title}'-Prozess beendet
   tab_name: Tab %{index}
-  floating_title: '#%{index} %{title}'
   shell:
     powershell: PowerShell
     cmd: CMD
@@ -907,17 +860,6 @@ terminal:
     terminal_layout: Terminal-Layout
     mdoxide_workspace: MDOxide-Arbeitsordner
   error:
-    shell_not_found: Überprüfe, dass die Shell installiert und der Pfad korrekt 
-      ist
-    pty_failed: PTY-Zuweisung ist fehlgeschlagen. Versuche, die anderen 
-      Terminals zu schließen oder die App neu zu starten
-    permission_denied: Zugriff verweigert. Überprüfe Zugangsberechtigung zum 
-      Ausführen der Shell
-    io_failed: Terminal I/O fehlgeschlagen. Versuche, Terminal zu schließen und 
-      wieder zu öffnen
-    layout_failed: Terminal-Layout konnte nicht geändert werden
-    unexpected: Ein unerwarteter Fehler ist aufgetreten. Versuche, das Terminal 
-      neu zu starten
     format: 'Terminal: %{operation} — %{hint}'
 productivity:
   title: Produktivitätsanzeige
@@ -925,7 +867,6 @@ productivity:
     können
   tasks:
     title: Aufgaben
-    progress: '%{completed}/%{total} erledigt'
     input_hint: Tippe task oder - [ ] task ein...
     add: Hinzufügen
     tip: 'Tipp: Verwende - [ ] für Checkbox, ! oder !! für Priorität'
@@ -934,8 +875,6 @@ productivity:
     empty: Noch keine Aufgaben
   pomodoro:
     title: Promodoro-Stoppuhr
-    work: 'Arbeit: %{time}'
-    break_label: 'Pause: %{time}'
     ready: Bereit
     cycles: 'Zyklen: %{count}'
     stop: Stopp
@@ -944,7 +883,6 @@ productivity:
   notes:
     title: kurze Notizen
     name_label: 'Name:'
-    note_label: 'Notiz:'
     confirm_rename: Umbennenung bestätigen
     cancel_rename: Umbenennung abbrechen
     new_note: Neue Notiz
@@ -954,12 +892,10 @@ productivity:
     input_hint: Tippe hier Deine Notizen...
     dock: Dock
     dock_tooltip: An Übersichtsfläche anheften
-    ok: Ok
     confirm: Bestätigen?
     empty_name: Notiz-Name darf nicht leer sein
     duplicate_name: Es existiert schon eine Notiz mit diesem Namen
 echo:
-  title: Echo-Demo (Platzhalter für AI-Fläche)
   prompt: 'Dies veranschaulicht asynchrone Worker. Tippe eine Message:'
   responses: 'Antworten (100ms Verzögerung):'
   replacement_note: Diese Fläche wird in Phase 8 durch AI-Chat ersetzt.
@@ -1013,4 +949,3 @@ file_dialog:
     toml: TOML-Dateien
     csv_tsv: CSV/TSV-Dateien
     all: Alle Dateien
-    html: HTML-Dateien

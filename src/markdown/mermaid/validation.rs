@@ -185,7 +185,7 @@ fn collect_mermaid_diagnostics(
 
 /// Extract the first `Line N` mention anywhere in the message.
 fn extract_line_from_message(msg: &str) -> Option<usize> {
-    let lower = msg.to_lowercase();
+    let lower = msg.to_ascii_lowercase();
     let idx = lower.find("line ")?;
     let after = &msg[idx + 5..];
     let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -388,5 +388,13 @@ mod tests {
         let md = "```rust\nfn main() {}\n```\n\n```mermaid\nflowchart TD\n  A --> B\n```";
         let diags = compute_mermaid_diagnostics(md);
         assert!(diags.is_empty());
+    }
+
+    #[test]
+    fn extract_line_from_message_handles_non_ascii_prefix() {
+        assert_eq!(
+            extract_line_from_message("İnteresting error at Line 12"),
+            Some(12)
+        );
     }
 }

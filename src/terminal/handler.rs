@@ -5,6 +5,9 @@
 
 use super::screen::{Color, TerminalScreen};
 
+/// Maximum byte length for terminal title set via OSC sequences.
+const MAX_OSC_TITLE_BYTES: usize = 256;
+
 /// Handler for VTE parser events that updates a terminal screen.
 pub struct TerminalHandler<'a> {
     /// Reference to the terminal screen to update
@@ -90,7 +93,9 @@ impl<'a> vte::Perform for TerminalHandler<'a> {
             0 | 2 => {
                 if params.len() > 1 {
                     if let Ok(title) = std::str::from_utf8(params[1]) {
-                        self.pending_title = Some(title.to_string());
+                        let safe_end =
+                            crate::string_utils::floor_char_boundary(title, MAX_OSC_TITLE_BYTES);
+                        self.pending_title = Some(title[..safe_end].to_string());
                     }
                 }
             }
@@ -225,18 +230,8 @@ impl<'a> vte::Perform for TerminalHandler<'a> {
             }
             // Erase Characters (ECH)
             'X' => {
-                let n = params.first().copied().unwrap_or(1).max(1) as usize;
-                let cursor = self.screen.cursor();
-                let row = cursor.row as usize;
-                let _col = cursor.col as usize;
-                let cells = self.screen.cells();
-                if row < cells.len() {
-                    // We need to clear n characters starting at cursor
-                    // This requires mutable access, so we'll do it via the screen
-                }
-                // For now, erase to end of line if n is large
-                let _ = n;
-                self.screen.erase_to_end_of_line();
+                let n = params.first().copied().unwrap_or(1).max(1);
+                self.screen.erase_chars(n);
             }
             // Cursor Vertical Absolute (VPA)
             'd' => {

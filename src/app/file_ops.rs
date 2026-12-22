@@ -410,9 +410,8 @@ impl MDOxideApp {
                 }
                 Err(crate::error::Error::ExternalChangeConflict { path }) => {
                     if let Some(id) = tab_id {
-                        self.state.ui.external_conflict = Some(
-                            crate::state::ExternalChangeConflict { tab_id: id, path },
-                        );
+                        self.state.ui.external_conflict =
+                            Some(crate::state::ExternalChangeConflict { tab_id: id, path });
                         self.state.ui.show_external_conflict_dialog = true;
                     }
                 }
@@ -514,7 +513,7 @@ impl MDOxideApp {
                 }
 
                 // Trigger git status refresh after successful save
-    
+
                 // Update backlink index incrementally and refresh backlinks
                 if self.state.backlink_index.is_built {
                     self.state.backlink_index.update_file(&path);
@@ -550,11 +549,8 @@ impl MDOxideApp {
         let tab_id = tab.id;
         if tab.path.is_none() {
             let time = self.get_app_time();
-            self.state.show_toast(
-                t!("recovery.untitled").to_string(),
-                time,
-                2.0,
-            );
+            self.state
+                .show_toast(t!("recovery.untitled").to_string(), time, 2.0);
             return;
         }
         if tab.is_modified() {
@@ -577,9 +573,8 @@ impl MDOxideApp {
         match std::fs::read(&path) {
             Ok(bytes) => {
                 if is_binary_content(&bytes) {
-                    self.state.show_error(
-                        "Binary file detected. Reload was cancelled.".to_string(),
-                    );
+                    self.state
+                        .show_error("Binary file detected. Reload was cancelled.".to_string());
                     return;
                 }
                 self.state.set_active_tab(index);
@@ -606,8 +601,7 @@ impl MDOxideApp {
 
     /// Retry a refused lossy save by keeping the buffer and writing it as UTF-8.
     pub(crate) fn retry_lossy_save_as_utf8(&mut self) {
-        let Some((tab_id, _encoding, target_path)) = self.state.ui.lossy_encoding_tab.take()
-        else {
+        let Some((tab_id, _encoding, target_path)) = self.state.ui.lossy_encoding_tab.take() else {
             return;
         };
         self.state.ui.show_lossy_encoding_dialog = false;
@@ -730,38 +724,7 @@ impl MDOxideApp {
 
                 // Auto-load terminal layout if enabled
                 if self.state.settings.terminal_auto_load_layout {
-                    let layout_path = folder_path.join("terminal_layout.json");
-                    if layout_path.exists() {
-                        if let Ok(json) = std::fs::read_to_string(layout_path) {
-                            if let Ok(workspace) =
-                                serde_json::from_str::<crate::terminal::SavedWorkspace>(&json)
-                            {
-                                match self.terminal_panel_state.manager.load_workspace(workspace) {
-                                    Ok(fws) => {
-                                        self.terminal_panel_state.floating_windows.clear();
-                                        for (layout, title, pos, size) in fws {
-                                            let leaf = layout.first_leaf();
-                                            let id = egui::ViewportId::from_hash_of(
-                                                egui::Id::new("floating_term").with(leaf),
-                                            );
-                                            self.terminal_panel_state.floating_windows.push(
-                                                crate::ui::FloatingWindow {
-                                                    id,
-                                                    layout,
-                                                    title,
-                                                    pos: pos.map(|(x, y)| egui::pos2(x, y)),
-                                                    size: egui::vec2(size.0, size.1),
-                                                    first_frame: true,
-                                                },
-                                            );
-                                        }
-                                        info!("Auto-loaded terminal layout from workspace root");
-                                    }
-                                    Err(e) => warn!("Failed to auto-load terminal layout: {}", e),
-                                }
-                            }
-                        }
-                    }
+                    self.try_auto_load_workspace_terminal_layout(&folder_path);
                 }
 
                 // Immediately save session to persist the workspace path
@@ -813,6 +776,7 @@ impl MDOxideApp {
             self.lsp_opened_docs.clear();
             self.lsp_doc_versions.clear();
             self.lsp_last_edit_times.clear();
+            self.lsp_synced_versions.clear();
             self.lsp_last_change_sent.clear();
             self.lsp_tab_server.clear();
             self.lsp_open_doc_count.clear();
@@ -830,6 +794,7 @@ impl MDOxideApp {
                 self.lsp_opened_docs.clear();
                 self.lsp_doc_versions.clear();
                 self.lsp_last_edit_times.clear();
+                self.lsp_synced_versions.clear();
                 self.lsp_last_change_sent.clear();
                 self.lsp_tab_server.clear();
                 self.lsp_open_doc_count.clear();
@@ -882,6 +847,7 @@ impl MDOxideApp {
             self.lsp_opened_docs.clear();
             self.lsp_doc_versions.clear();
             self.lsp_last_edit_times.clear();
+            self.lsp_synced_versions.clear();
             self.lsp_last_change_sent.clear();
             self.lsp_tab_server.clear();
             self.lsp_open_doc_count.clear();
@@ -972,6 +938,8 @@ impl MDOxideApp {
                 .entry(server_key.clone())
                 .or_insert(0) += 1;
             self.lsp_idle_since.remove(&server_key);
+            self.lsp_synced_versions
+                .insert(norm_path.clone(), (tab_id, tab.content_version()));
             if let Some(t) = tab.last_edit_time {
                 self.lsp_last_edit_times.insert(norm_path.clone(), t);
             }
@@ -986,15 +954,9 @@ impl MDOxideApp {
                 .insert(tab_id, (norm_path.clone(), server_key.clone()));
         }
 
-        // Check if the tab was edited since our last sync.
-        let current_edit_time = tab.last_edit_time;
-        let prev_edit_time = self.lsp_last_edit_times.get(&norm_path).copied();
-
-        let needs_sync = match (current_edit_time, prev_edit_time) {
-            (Some(cur), Some(prev)) => cur != prev,
-            (Some(_), None) => true,
-            (None, _) => false,
-        };
+        // Check if the tab's content_version changed since our last sync (decoupled from auto_save_enabled).
+        let current_rev = (tab_id, tab.content_version());
+        let needs_sync = self.lsp_synced_versions.get(&norm_path).copied() != Some(current_rev);
 
         if !needs_sync {
             return;
@@ -1008,6 +970,7 @@ impl MDOxideApp {
             }
         }
 
+        let current_edit_time = tab.last_edit_time;
         // Content actually changed — clone and send
         let content = tab.content.clone();
         let version = self.lsp_doc_versions.get(&norm_path).copied().unwrap_or(0) + 1;
@@ -1021,6 +984,8 @@ impl MDOxideApp {
             .lsp
             .did_change(&server_key, uri, version as i64, content);
         self.lsp_doc_versions.insert(norm_path.clone(), version);
+        self.lsp_synced_versions
+            .insert(norm_path.clone(), current_rev);
         if let Some(t) = current_edit_time {
             self.lsp_last_edit_times.insert(norm_path.clone(), t);
         }
@@ -1297,10 +1262,12 @@ impl MDOxideApp {
                     // Notify terminal panel for watch mode
                     self.terminal_panel_state.manager.on_file_changed(&path);
 
-                    // Check if this file is open in a tab
+                    // Check if this file is open in a saveable tab (deduplicated)
                     for tab in self.state.tabs() {
-                        if tab.path.as_ref() == Some(&path) {
-                            modified_files.push(path.clone());
+                        if tab.can_save() && tab.path.as_ref() == Some(&path) {
+                            if !modified_files.contains(&path) {
+                                modified_files.push(path.clone());
+                            }
                             break;
                         }
                     }
@@ -1328,36 +1295,44 @@ impl MDOxideApp {
         // Reload externally modified files that are open in tabs
         if !modified_files.is_empty() {
             let time = self.get_app_time();
-            let mut reloaded_count = 0;
+            let mut reloaded_count = 0usize;
+            let mut external_change_count = 0usize;
+            let mut has_unsaved_conflict = false;
+            let mut last_external_path: Option<PathBuf> = None;
             let tab_count = self.state.tab_count();
 
             for path in &modified_files {
                 // Read the updated content from disk
                 match std::fs::read(path) {
                     Ok(bytes) => {
-                        // Find the tab with this path and reload if not modified by user
                         for idx in 0..tab_count {
-                            let should_reload = self
-                                .state
-                                .tab(idx)
-                                .map(|tab| tab.path.as_ref() == Some(path) && !tab.is_modified())
-                                .unwrap_or(false);
-                            let has_unsaved = self
-                                .state
-                                .tab(idx)
-                                .map(|tab| tab.path.as_ref() == Some(path) && tab.is_modified())
-                                .unwrap_or(false);
+                            let Some(tab) = self.state.tab(idx) else {
+                                continue;
+                            };
+                            if !tab.can_save() || tab.path.as_ref() != Some(path) {
+                                continue;
+                            }
+                            // Filter out self-triggered write echoes matching the tab's disk baseline
+                            if tab.matches_disk_baseline(&bytes) {
+                                debug!("Skipped self-write echo for {}", path.display());
+                                break;
+                            }
 
-                            if should_reload {
-                                if let Some(tab) = self.state.tab_mut(idx) {
+                            external_change_count += 1;
+                            last_external_path = Some(path.clone());
+                            let is_modified = tab.is_modified();
+
+                            if !is_modified {
+                                if let Some(tab_mut) = self.state.tab_mut(idx) {
                                     // Single external-change entry point: updates
                                     // encoding/BOM, disk anchor and revision.
-                                    tab.replace_from_disk(bytes.clone());
+                                    tab_mut.replace_from_disk(bytes.clone());
                                     reloaded_count += 1;
                                     debug!("Reloaded externally modified file: {}", path.display());
                                 }
                                 break;
-                            } else if has_unsaved {
+                            } else {
+                                has_unsaved_conflict = true;
                                 warn!(
                                     "File modified externally but tab has unsaved changes: {}",
                                     path.display()
@@ -1381,31 +1356,36 @@ impl MDOxideApp {
                 }
             }
 
-            // Show appropriate toast
-            let msg = if reloaded_count > 0 {
-                if reloaded_count == 1 {
-                    let name = modified_files[0]
-                        .file_name()
+            // Skip toast if all events were self-write echoes (or already reported unsaved conflict)
+            if reloaded_count > 0 {
+                let msg = if reloaded_count == 1 {
+                    let name = last_external_path
+                        .as_deref()
+                        .and_then(|p| p.file_name())
                         .and_then(|n| n.to_str())
                         .unwrap_or("unknown");
                     t!("notification.reloaded_single", name = name).to_string()
                 } else {
                     t!("notification.reloaded_multiple", count = reloaded_count).to_string()
-                }
-            } else if modified_files.len() == 1 {
-                let name = modified_files[0]
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("unknown");
-                t!("notification.external_change_single", name = name).to_string()
-            } else {
-                t!(
-                    "notification.external_change_multiple",
-                    count = modified_files.len()
-                )
-                .to_string()
-            };
-            self.state.show_toast(msg, time, 3.0);
+                };
+                self.state.show_toast(msg, time, 3.0);
+            } else if external_change_count > 0 && !has_unsaved_conflict {
+                let msg = if external_change_count == 1 {
+                    let name = last_external_path
+                        .as_deref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("unknown");
+                    t!("notification.external_change_single", name = name).to_string()
+                } else {
+                    t!(
+                        "notification.external_change_multiple",
+                        count = external_change_count
+                    )
+                    .to_string()
+                };
+                self.state.show_toast(msg, time, 3.0);
+            }
         }
     }
 
@@ -1531,41 +1511,30 @@ impl MDOxideApp {
         // rather than tab.cursors which may be stale.
         if let Some(tab) = self.state.active_tab_mut() {
             // Save state for undo
-            let old_content = tab.content.clone();
             let old_cursor = tab.cursors.primary().head;
 
             // Use cursor_position (line, col) which is reliably synced from MDOxideEditor
             let (cursor_line, cursor_col) = tab.cursor_position;
 
             // Calculate byte position from line/col
-            let lines: Vec<&str> = tab.content.split('\n').collect();
-            let mut cursor_byte = 0usize;
-            for (i, line) in lines.iter().enumerate() {
-                if i == cursor_line {
-                    cursor_byte += cursor_col.min(line.len());
-                    break;
-                }
-                cursor_byte += line.len() + 1; // +1 for newline
-            }
-            cursor_byte = cursor_byte.min(tab.content.len());
+            let cursor_byte =
+                crate::string_utils::line_col_to_byte_offset(&tab.content, cursor_line, cursor_col);
 
             // Build markdown image link with relative path
             let markdown_link = format!("![](assets/{})", new_filename);
             let link_len = markdown_link.chars().count();
 
-            // Insert at cursor position
-            tab.content.insert_str(cursor_byte, &markdown_link);
+            // Insert at cursor position and record for undo
+            tab.insert_str_at_with_undo(cursor_byte, &markdown_link, old_cursor);
 
             // Position cursor after the inserted link
-            let cursor_char_pos = tab.content[..cursor_byte].chars().count();
+            let cursor_char_pos =
+                crate::string_utils::byte_to_char_index(&tab.content, cursor_byte);
             let new_cursor_pos = cursor_char_pos + link_len;
             tab.pending_cursor_restore = Some(new_cursor_pos);
             tab.cursors
                 .set_single(crate::state::Selection::cursor(new_cursor_pos));
             tab.sync_cursor_from_primary();
-
-            // Record for undo
-            tab.record_edit(old_content, old_cursor);
 
             debug!(
                 "Inserted image link '{}' at line {} col {}",
@@ -1582,27 +1551,50 @@ impl MDOxideApp {
     /// the second process forwards the path here via the single-instance TCP protocol.
     /// This opens the file as a new tab and brings the window to the front.
     pub(crate) fn handle_instance_paths(&mut self, ctx: &egui::Context) {
-        let paths = match &self.instance_listener {
+        use crate::single_instance::InstanceMessage;
+        use std::io::Read;
+
+        let messages = match &self.instance_listener {
             Some(listener) => {
                 // Ensure the background accept thread can wake us up immediately.
                 // This is cheap (just an Arc clone check) when already set.
                 listener.set_repaint_ctx(ctx.clone());
-                listener.poll()
+                listener.poll_messages()
             }
             None => return,
         };
+
+        if messages.is_empty() {
+            return;
+        }
+
+        let mut should_focus = false;
+        let mut paths = Vec::new();
+        for msg in messages {
+            match msg {
+                InstanceMessage::Focus => {
+                    should_focus = true;
+                }
+                InstanceMessage::OpenPaths(msg_paths) => {
+                    should_focus = true;
+                    paths.extend(msg_paths);
+                }
+            }
+        }
+
+        if should_focus {
+            // Keep the normal cross-platform focus path in place.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
 
         if paths.is_empty() {
             return;
         }
 
         info!("Received {} path(s) from secondary instance", paths.len());
-
-        // Keep the normal cross-platform focus path in place.
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
-            egui::UserAttentionType::Informational,
-        ));
 
         let time = self.get_app_time();
         let mut opened = 0;
@@ -1632,6 +1624,22 @@ impl MDOxideApp {
                     }
                 }
             } else if path.is_file() {
+                // Never silently launch external binaries via open::that from secondary instances
+                let file_type = FileType::from_path(&path);
+                if !file_type.is_image() && !file_type.is_pdf() {
+                    if let Ok(mut file) = std::fs::File::open(&path) {
+                        let mut sample = [0u8; 8192];
+                        if let Ok(read) = file.read(&mut sample) {
+                            if read > 0 && should_open_external(&sample[..read]) {
+                                warn!(
+                                    "Refusing to open external binary from secondary instance: {}",
+                                    path.display()
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                }
                 match self.open_file_smart(path.clone(), true, Some(time)) {
                     Ok(Some(tab_index)) => {
                         self.pending_cjk_check = true;
@@ -1737,46 +1745,7 @@ impl MDOxideApp {
 
                     // Auto-load terminal layout if enabled
                     if self.state.settings.terminal_auto_load_layout {
-                        let layout_path = folder_path.join("terminal_layout.json");
-                        if layout_path.exists() {
-                            if let Ok(json) = std::fs::read_to_string(layout_path) {
-                                if let Ok(workspace) =
-                                    serde_json::from_str::<crate::terminal::SavedWorkspace>(&json)
-                                {
-                                    match self
-                                        .terminal_panel_state
-                                        .manager
-                                        .load_workspace(workspace)
-                                    {
-                                        Ok(fws) => {
-                                            self.terminal_panel_state.floating_windows.clear();
-                                            for (layout, title, pos, size) in fws {
-                                                let leaf = layout.first_leaf();
-                                                let id = egui::ViewportId::from_hash_of(
-                                                    egui::Id::new("floating_term").with(leaf),
-                                                );
-                                                self.terminal_panel_state.floating_windows.push(
-                                                    crate::ui::FloatingWindow {
-                                                        id,
-                                                        layout,
-                                                        title,
-                                                        pos: pos.map(|(x, y)| egui::pos2(x, y)),
-                                                        size: egui::vec2(size.0, size.1),
-                                                        first_frame: true,
-                                                    },
-                                                );
-                                            }
-                                            info!(
-                                                "Auto-loaded terminal layout from workspace root"
-                                            );
-                                        }
-                                        Err(e) => {
-                                            warn!("Failed to auto-load terminal layout: {}", e)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        self.try_auto_load_workspace_terminal_layout(&folder_path);
                     }
 
                     // Immediately save session to persist the workspace path
@@ -1880,8 +1849,20 @@ impl MDOxideApp {
 
     /// Handle creating a new file.
     pub(crate) fn handle_create_file(&mut self, path: std::path::PathBuf) {
-        use std::fs::File;
+        use std::fs::OpenOptions;
         use std::io::Write;
+
+        // Refuse to overwrite an existing file or directory
+        if path.exists() {
+            let err = std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("Target already exists: {}", path.display()),
+            );
+            warn!("Refusing to overwrite existing file: {}", path.display());
+            self.state
+                .show_error(t!("error.create_file_failed", error = err.to_string()).to_string());
+            return;
+        }
 
         // Create the file with default markdown content
         let default_content = format!(
@@ -1891,7 +1872,7 @@ impl MDOxideApp {
                 .unwrap_or("Untitled")
         );
 
-        match File::create(&path) {
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
                 if let Err(e) = file.write_all(default_content.as_bytes()) {
                     warn!("Failed to write to new file: {}", e);
@@ -1965,6 +1946,24 @@ impl MDOxideApp {
         old_path: std::path::PathBuf,
         new_path: std::path::PathBuf,
     ) {
+        if old_path == new_path {
+            return;
+        }
+
+        if new_path.exists() {
+            let err = std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("Target already exists: {}", new_path.display()),
+            );
+            warn!(
+                "Refusing to overwrite existing path during rename: {}",
+                new_path.display()
+            );
+            self.state
+                .show_error(t!("error.rename_failed", error = err.to_string()).to_string());
+            return;
+        }
+
         match std::fs::rename(&old_path, &new_path) {
             Ok(_) => {
                 info!("Renamed: {} -> {}", old_path.display(), new_path.display());
@@ -1979,12 +1978,18 @@ impl MDOxideApp {
                     2.0,
                 );
 
-                // Update any open tabs with the old path
+                // Update any open tabs with the old path or inside a renamed directory
+                let renamed_dir = new_path.is_dir();
                 for i in 0..self.state.tab_count() {
                     if let Some(tab) = self.state.tab_mut(i) {
-                        if tab.path.as_ref() == Some(&old_path) {
-                            tab.path = Some(new_path.clone());
-                            break;
+                        if let Some(tab_path) = tab.path.clone() {
+                            if tab_path == old_path {
+                                tab.set_path(new_path.clone());
+                            } else if renamed_dir {
+                                if let Ok(rel) = tab_path.strip_prefix(&old_path) {
+                                    tab.set_path(new_path.join(rel));
+                                }
+                            }
                         }
                     }
                 }
@@ -2029,8 +2034,8 @@ impl MDOxideApp {
                 );
 
                 // Close any tabs with this path
-                // Collect both index and tab_id for cleanup after closing
-                let tabs_to_close: Vec<(usize, usize)> = self
+                // Collect index, tab_id, and path for cleanup after closing
+                let tabs_to_close: Vec<(usize, usize, Option<PathBuf>)> = self
                     .state
                     .tabs()
                     .iter()
@@ -2042,13 +2047,15 @@ impl MDOxideApp {
                             false
                         }
                     })
-                    .map(|(i, tab)| (i, tab.id))
+                    .map(|(i, tab)| (i, tab.id, tab.path.clone()))
                     .collect();
 
-                // Close tabs in reverse order to maintain indices
-                for &(index, tab_id) in tabs_to_close.iter().rev() {
-                    self.state.close_tab(index);
-                    self.cleanup_tab_state(tab_id, ctx);
+                // Force-close tabs in reverse order (file/folder is already deleted on disk)
+                // so multiple unsaved tabs do not overwrite pending_action in a loop.
+                for (index, tab_id, tab_path) in tabs_to_close.into_iter().rev() {
+                    if self.state.force_close_tab(index) {
+                        self.cleanup_tab_state(tab_id, tab_path.as_deref(), ctx);
+                    }
                 }
 
                 // Refresh file tree
@@ -2081,10 +2088,21 @@ impl MDOxideApp {
             .map(|p| p.to_path_buf());
 
         let workspace_root = self.state.workspace_root().cloned();
+        let indexed_files = if !self.workspace_file_index.is_indexing()
+            && !self.workspace_file_index.files().is_empty()
+        {
+            Some(self.workspace_file_index.files())
+        } else {
+            None
+        };
 
         // Build candidate paths
-        let resolved =
-            resolve_wikilink_target(target, current_dir.as_deref(), workspace_root.as_deref());
+        let resolved = resolve_wikilink_target(
+            target,
+            current_dir.as_deref(),
+            workspace_root.as_deref(),
+            indexed_files,
+        );
 
         match resolved {
             Some(path) => {
@@ -2155,6 +2173,56 @@ impl MDOxideApp {
         );
         self.state.show_portal_error(message, full_cmd);
     }
+    /// Auto-load workspace terminal layout from `.mdoxide/terminal-layout.json`
+    /// (with legacy fallback to `terminal_layout.json`), validating before loading.
+    fn try_auto_load_workspace_terminal_layout(&mut self, folder_path: &Path) {
+        let primary_path = folder_path.join(".mdoxide").join("terminal-layout.json");
+        let legacy_path = folder_path.join("terminal_layout.json");
+        let layout_path = if primary_path.exists() {
+            primary_path
+        } else if legacy_path.exists() {
+            legacy_path
+        } else {
+            return;
+        };
+
+        let Ok(json) = std::fs::read_to_string(&layout_path) else {
+            return;
+        };
+        let Ok(workspace) = serde_json::from_str::<crate::terminal::SavedWorkspace>(&json) else {
+            return;
+        };
+        if let Err(e) = workspace.validate() {
+            warn!(
+                "Invalid workspace terminal layout {}: {}",
+                layout_path.display(),
+                e
+            );
+            return;
+        }
+        match self.terminal_panel_state.manager.load_workspace(workspace) {
+            Ok(fws) => {
+                self.terminal_panel_state.floating_windows.clear();
+                for (layout, title, pos, size) in fws {
+                    let leaf = layout.first_leaf();
+                    let id =
+                        egui::ViewportId::from_hash_of(egui::Id::new("floating_term").with(leaf));
+                    self.terminal_panel_state
+                        .floating_windows
+                        .push(crate::ui::FloatingWindow {
+                            id,
+                            layout,
+                            title,
+                            pos: pos.map(|(x, y)| egui::pos2(x, y)),
+                            size: egui::vec2(size.0, size.1),
+                            first_frame: true,
+                        });
+                }
+                info!("Auto-loaded terminal layout from {}", layout_path.display());
+            }
+            Err(e) => warn!("Failed to auto-load terminal layout: {}", e),
+        }
+    }
 }
 
 /// Resolve a wikilink target string to a file path.
@@ -2171,6 +2239,7 @@ fn resolve_wikilink_target(
     target: &str,
     current_dir: Option<&Path>,
     workspace_root: Option<&Path>,
+    indexed_files: Option<&[PathBuf]>,
 ) -> Option<PathBuf> {
     // Normalize the target: trim whitespace
     let target = target.trim();
@@ -2217,9 +2286,20 @@ fn resolve_wikilink_target(
         };
         let filename_lower = filename_md.to_lowercase();
 
-        // Walk the workspace looking for the file
+        // Walk the workspace looking for the file (prefer pre-built workspace index)
         let mut candidates: Vec<PathBuf> = Vec::new();
-        collect_matching_files(root, &filename_lower, &mut candidates);
+        if let Some(files) = indexed_files {
+            for path in files {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if name.to_lowercase() == filename_lower {
+                        candidates.push(path.clone());
+                    }
+                }
+            }
+        } else {
+            let mut visited = std::collections::HashSet::new();
+            collect_matching_files(root, &filename_lower, 0, &mut visited, &mut candidates);
+        }
 
         if !candidates.is_empty() {
             // Tie-breaking: prefer same folder, then shortest path
@@ -2240,23 +2320,45 @@ fn resolve_wikilink_target(
 }
 
 /// Recursively collect files matching a given lowercase filename.
-fn collect_matching_files(dir: &Path, filename_lower: &str, results: &mut Vec<PathBuf>) {
+/// Uses `DirEntry::file_type()` (does not follow symlinks), a max depth of 16,
+/// and canonicalized directory cycle detection.
+fn collect_matching_files(
+    dir: &Path,
+    filename_lower: &str,
+    depth: usize,
+    visited: &mut std::collections::HashSet<PathBuf>,
+    results: &mut Vec<PathBuf>,
+) {
+    const MAX_DEPTH: usize = 16;
+    if depth >= MAX_DEPTH {
+        return;
+    }
+
+    if let Ok(canon) = std::fs::canonicalize(dir) {
+        if !visited.insert(canon) {
+            return;
+        }
+    }
+
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => return,
     };
 
     for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
-        if path.is_dir() {
+        if file_type.is_dir() {
             // Skip hidden directories and common non-content dirs
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                 if name.starts_with('.') || name == "node_modules" || name == "target" {
                     continue;
                 }
             }
-            collect_matching_files(&path, filename_lower, results);
-        } else if path.is_file() {
+            collect_matching_files(&path, filename_lower, depth + 1, visited, results);
+        } else if file_type.is_file() {
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                 if name.to_lowercase() == filename_lower {
                     results.push(path);
@@ -2280,5 +2382,139 @@ mod tests {
         assert!(should_open_external(b"\x00\x01\x02"));
         assert!(!should_open_external(b"# Markdown\n\nText"));
         assert!(!should_open_external("中文文本".as_bytes()));
+    }
+
+    #[test]
+    fn test_line_col_to_byte_offset_crlf_and_cjk() {
+        let content = "第一行\r\nab中c\r\n末行";
+        assert_eq!(
+            crate::string_utils::line_col_to_byte_offset(content, 0, 0),
+            0
+        );
+        assert_eq!(
+            crate::string_utils::line_col_to_byte_offset(content, 0, 2),
+            "第一".len()
+        );
+        // Column beyond line length clamps before '\r'
+        assert_eq!(
+            crate::string_utils::line_col_to_byte_offset(content, 0, 99),
+            "第一行".len()
+        );
+        assert_eq!(
+            crate::string_utils::line_col_to_byte_offset(content, 1, 0),
+            "第一行\r\n".len()
+        );
+        assert_eq!(
+            crate::string_utils::line_col_to_byte_offset(content, 1, 2),
+            "第一行\r\nab".len()
+        );
+        assert_eq!(
+            crate::string_utils::line_col_to_byte_offset(content, 1, 3),
+            "第一行\r\nab中".len()
+        );
+        assert_eq!(
+            crate::string_utils::line_col_to_byte_offset(content, 1, 4),
+            "第一行\r\nab中c".len()
+        );
+        assert_eq!(
+            crate::string_utils::line_col_to_byte_offset(content, 2, 1),
+            "第一行\r\nab中c\r\n末".len()
+        );
+        assert_eq!(
+            crate::string_utils::line_col_to_byte_offset(content, 99, 0),
+            content.len()
+        );
+    }
+
+    #[test]
+    fn test_resolve_wikilink_target_priority_and_ignored_dirs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let sub = root.join("notes");
+        let deep = root.join("a").join("b");
+        let ignored = root.join(".hidden");
+        let node_modules = root.join("node_modules");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::create_dir_all(&ignored).unwrap();
+        std::fs::create_dir_all(&node_modules).unwrap();
+
+        let root_note = root.join("topic.md");
+        let sub_note = sub.join("topic.md");
+        let deep_only = deep.join("unique.md");
+        let hidden_only = ignored.join("secret.md");
+        let nm_only = node_modules.join("pkg.md");
+        std::fs::write(&root_note, "root").unwrap();
+        std::fs::write(&sub_note, "sub").unwrap();
+        std::fs::write(&deep_only, "deep").unwrap();
+        std::fs::write(&hidden_only, "hidden").unwrap();
+        std::fs::write(&nm_only, "nm").unwrap();
+
+        assert_eq!(
+            resolve_wikilink_target("   ", Some(&sub), Some(root), None),
+            None
+        );
+        // Current dir wins over workspace root
+        assert_eq!(
+            resolve_wikilink_target("topic", Some(&sub), Some(root), None),
+            Some(sub_note)
+        );
+        // Recursive fallback finds deep_only
+        assert_eq!(
+            resolve_wikilink_target("unique", Some(&sub), Some(root), None),
+            Some(deep_only)
+        );
+        // Hidden and node_modules directories are skipped
+        assert_eq!(
+            resolve_wikilink_target("secret", Some(&sub), Some(root), None),
+            None
+        );
+        assert_eq!(
+            resolve_wikilink_target("pkg", Some(&sub), Some(root), None),
+            None
+        );
+    }
+
+    #[test]
+    fn test_collect_matching_files_depth_guard() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut dir_depth15 = temp.path().to_path_buf();
+        for i in 0..15 {
+            dir_depth15 = dir_depth15.join(format!("d{}", i));
+        }
+        std::fs::create_dir_all(&dir_depth15).unwrap();
+        let reachable = dir_depth15.join("target.md");
+        std::fs::write(&reachable, "ok").unwrap();
+
+        let dir_depth16 = dir_depth15.join("d15");
+        std::fs::create_dir_all(&dir_depth16).unwrap();
+        let unreachable = dir_depth16.join("target.md");
+        std::fs::write(&unreachable, "too deep").unwrap();
+
+        let mut visited = std::collections::HashSet::new();
+        let mut results = Vec::new();
+        collect_matching_files(temp.path(), "target.md", 0, &mut visited, &mut results);
+
+        assert_eq!(results, vec![reachable]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_collect_matching_files_symlink_cycle_guard() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let sub = root.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let note = sub.join("note.md");
+        std::fs::write(&note, "hello").unwrap();
+
+        // Create a symlink loop back to root
+        std::os::unix::fs::symlink(root, sub.join("loop_back")).unwrap();
+
+        let mut visited = std::collections::HashSet::new();
+        let mut results = Vec::new();
+        collect_matching_files(root, "note.md", 0, &mut visited, &mut results);
+
+        assert_eq!(results, vec![note]);
     }
 }

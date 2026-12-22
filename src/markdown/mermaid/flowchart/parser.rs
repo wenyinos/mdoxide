@@ -105,7 +105,23 @@ pub fn parse_flowchart(source: &str) -> Result<Flowchart, String> {
 
         // Check for subgraph start
         if line_lower.starts_with("subgraph") {
-            let (id, title) = parse_subgraph_header(line, &mut subgraph_counter);
+            let (mut id, title) = parse_subgraph_header(line, &mut subgraph_counter);
+            if subgraph_stack.iter().any(|b| b.id == id)
+                || flowchart.subgraphs.iter().any(|s| s.id == id)
+            {
+                let base_id = id.clone();
+                let mut suffix = 1usize;
+                loop {
+                    let candidate = format!("{}_{}", base_id, suffix);
+                    if !subgraph_stack.iter().any(|b| b.id == candidate)
+                        && !flowchart.subgraphs.iter().any(|s| s.id == candidate)
+                    {
+                        id = candidate;
+                        break;
+                    }
+                    suffix += 1;
+                }
+            }
             subgraph_stack.push(SubgraphBuilder {
                 id: id.clone(),
                 title,
@@ -127,9 +143,17 @@ pub fn parse_flowchart(source: &str) -> Result<Flowchart, String> {
                     direction: builder.direction,
                 };
 
-                // Register this subgraph as a child of the parent (if any)
+                // Register this subgraph as a child of the parent (if any), avoiding self/ancestor cycles
+                let already_ancestor = subgraph_stack
+                    .iter()
+                    .any(|ancestor| ancestor.id == builder.id);
                 if let Some(parent) = subgraph_stack.last_mut() {
-                    parent.child_subgraph_ids.push(builder.id.clone());
+                    if !already_ancestor
+                        && builder.id != parent.id
+                        && !parent.child_subgraph_ids.contains(&builder.id)
+                    {
+                        parent.child_subgraph_ids.push(builder.id.clone());
+                    }
                 }
 
                 flowchart.subgraphs.push(subgraph);
@@ -223,8 +247,16 @@ pub fn parse_flowchart(source: &str) -> Result<Flowchart, String> {
             direction: builder.direction,
         };
 
+        let already_ancestor = subgraph_stack
+            .iter()
+            .any(|ancestor| ancestor.id == builder.id);
         if let Some(parent) = subgraph_stack.last_mut() {
-            parent.child_subgraph_ids.push(builder.id.clone());
+            if !already_ancestor
+                && builder.id != parent.id
+                && !parent.child_subgraph_ids.contains(&builder.id)
+            {
+                parent.child_subgraph_ids.push(builder.id.clone());
+            }
         }
 
         flowchart.subgraphs.push(subgraph);
@@ -345,7 +377,7 @@ fn parse_node_style_properties(properties_str: &str) -> NodeStyle {
 
 /// `style nodeId fill:#fff,stroke:#000,stroke-width:2px,color:#333`
 fn parse_style_directive(line: &str, node_styles: &mut HashMap<String, NodeStyle>) {
-    let rest = if line.to_lowercase().starts_with("style ") {
+    let rest = if line.to_ascii_lowercase().starts_with("style ") {
         line[6..].trim()
     } else {
         return;
@@ -374,7 +406,7 @@ fn parse_style_directive(line: &str, node_styles: &mut HashMap<String, NodeStyle
 /// Returns (class_name, NodeStyle) on success.
 fn parse_class_def(line: &str) -> Option<(String, NodeStyle)> {
     // Remove "classDef " prefix (case-insensitive)
-    let rest = if line.to_lowercase().starts_with("classdef ") {
+    let rest = if line.to_ascii_lowercase().starts_with("classdef ") {
         &line[9..] // len("classdef ") = 9
     } else {
         return None;
@@ -401,7 +433,7 @@ fn parse_class_def(line: &str) -> Option<(String, NodeStyle)> {
 /// or inline syntax: `class nodeId className`
 fn parse_class_assignment(line: &str, node_classes: &mut HashMap<String, String>) {
     // Remove "class " prefix (case-insensitive)
-    let rest = if line.to_lowercase().starts_with("class ") {
+    let rest = if line.to_ascii_lowercase().starts_with("class ") {
         &line[6..] // len("class ") = 6
     } else {
         return;
@@ -442,6 +474,9 @@ fn parse_css_color(value: &str) -> Option<Color32> {
     }
 
     let hex = &value[1..];
+    if !hex.is_ascii() {
+        return None;
+    }
 
     match hex.len() {
         // #RGB -> #RRGGBB
@@ -1038,4 +1073,64 @@ fn clean_label(label: &str) -> String {
 
 fn parse_node_definition(line: &str) -> Option<FlowNode> {
     parse_node_from_text(line).map(|(id, label, shape)| FlowNode { id, label, shape })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_css_color_rejects_non_ascii_without_panicking() {
+        assert_eq!(parse_css_color("#红"), None);
+        assert_eq!(parse_css_color("#红绿"), None);
+        assert_eq!(
+            parse_css_color("#fff"),
+            Some(Color32::from_rgb(255, 255, 255))
+        );
+    }
+
+    #[test]
+    fn parse_flowchart_non_ascii_style_directives_do_not_panic() {
+        let src = "flowchart TD\nstyle A fill:#红\nclassDef ß fill:#红\nclass ß A\nA --> B\n";
+        let fc = parse_flowchart(src).expect("should parse without panic");
+        assert!(fc.node_styles.get("A").and_then(|s| s.fill).is_none());
+    }
+
+    #[test]
+    fn parse_flowchart_nested_duplicate_subgraph_id_does_not_cycle() {
+        let src = "flowchart TD\nsubgraph sg1\n  subgraph sg1\n    A --> B\n  end\nend\n";
+        let fc = parse_flowchart(src).expect("should parse nested duplicate subgraph");
+        assert_eq!(fc.subgraphs.len(), 2);
+        for sg in &fc.subgraphs {
+            assert!(
+                !sg.child_subgraph_ids.contains(&sg.id),
+                "subgraph {} must not contain itself as child",
+                sg.id
+            );
+        }
+        let parent = fc.subgraphs.iter().find(|s| s.id == "sg1").unwrap();
+        assert_eq!(parent.child_subgraph_ids, vec!["sg1_1".to_string()]);
+    }
+
+    #[test]
+    fn parse_flowchart_non_ascii_style_and_stroke_rejected() {
+        let src = "flowchart TD\nstyle A fill:#红,stroke:#蓝,color:#绿\nA --> B\n";
+        let fc = parse_flowchart(src).expect("should parse without panic");
+        let style = fc.node_styles.get("A");
+        assert!(style.and_then(|s| s.fill).is_none());
+        assert!(style.and_then(|s| s.stroke).is_none());
+        assert!(style.and_then(|s| s.color).is_none());
+    }
+
+    #[test]
+    fn parse_flowchart_self_nested_subgraph_with_nodes_and_edges() {
+        let src = "flowchart TD\nsubgraph A\n  N1[Outer]\n  subgraph A\n    N2[Inner]\n    N1 --> N2\n  end\nend\n";
+        let fc = parse_flowchart(src).expect("should parse self-nested subgraph");
+        assert_eq!(fc.subgraphs.len(), 2);
+        for sg in &fc.subgraphs {
+            assert!(!sg.child_subgraph_ids.contains(&sg.id));
+        }
+        assert!(fc.nodes.iter().any(|n| n.id == "N1"));
+        assert!(fc.nodes.iter().any(|n| n.id == "N2"));
+    }
 }

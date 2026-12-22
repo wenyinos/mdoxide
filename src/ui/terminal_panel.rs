@@ -145,11 +145,17 @@ impl TerminalPanelState {
         self.visible
     }
 
-    /// Toggle panel visibility.
+    /// Toggle panel visibility (does not auto-load untrusted workspace layout).
     pub fn toggle(&mut self) {
+        self.toggle_with_options(false);
+    }
+
+    /// Toggle panel visibility with explicit control over workspace layout auto-loading.
+    #[allow(dead_code)]
+    pub fn toggle_with_options(&mut self, auto_load_workspace_layout: bool) {
         self.visible = !self.visible;
         if self.visible && !self.initialized {
-            self.initialize();
+            self.initialize_with_options(auto_load_workspace_layout);
         }
     }
 
@@ -207,18 +213,24 @@ impl TerminalPanelState {
         exited
     }
 
+    /// Initialize the first terminal if needed (defaults to not auto-loading workspace layout).
+    #[allow(dead_code)]
+    pub fn initialize(&mut self) {
+        self.initialize_with_options(false);
+    }
+
     /// Initialize the first terminal if needed.
-    /// First tries to load workspace layout from .mdoxide/terminal-layout.json,
-    /// otherwise creates a new default terminal.
-    fn initialize(&mut self) {
+    /// When `auto_load_workspace_layout` is `true`, tries to load workspace layout from
+    /// `.mdoxide/terminal-layout.json`; otherwise creates a new default terminal.
+    pub fn initialize_with_options(&mut self, auto_load_workspace_layout: bool) {
         if !self.initialized {
-            // Try to load workspace layout first
-            if self.try_load_workspace_layout() {
+            // Only load workspace layout when explicitly enabled by user settings.
+            if auto_load_workspace_layout && self.try_load_workspace_layout() {
                 log::info!("Terminal panel initialized from workspace layout");
                 return;
             }
 
-            // No workspace layout found, create default terminal
+            // Create default terminal
             use crate::terminal::ShellType;
             match self
                 .manager
@@ -292,6 +304,12 @@ impl TerminalPanelState {
             Ok(json) => {
                 match serde_json::from_str::<crate::terminal::SavedLayout>(&json) {
                     Ok(saved) => {
+                        if let Err(e) = saved.validate() {
+                            log::error!("Invalid layout '{}': {}", layout_path.display(), e);
+                            self.saved_layout_cycle_index =
+                                (self.saved_layout_cycle_index + 1) % self.saved_layout_paths.len();
+                            return false;
+                        }
                         let layout_name = saved.name.clone();
                         if let Err(e) = self.manager.load_layout(saved) {
                             log::error!("Failed to load layout '{}': {}", layout_path.display(), e);
@@ -361,6 +379,11 @@ impl TerminalPanelState {
             Ok(json) => {
                 match serde_json::from_str::<crate::terminal::SavedWorkspace>(&json) {
                     Ok(workspace) => {
+                        if let Err(e) = workspace.validate() {
+                            log::error!("Invalid workspace layout JSON: {}", e);
+                            self.workspace_layout_loaded = true;
+                            return false;
+                        }
                         match self.manager.load_workspace(workspace) {
                             Ok(floating_windows_data) => {
                                 // Recreate floating windows from saved data
@@ -483,6 +506,14 @@ pub struct TerminalPanel {
     /// Unique ID for the panel
     #[allow(dead_code)]
     id: Id,
+    /// Cached `(theme_name, is_dark)` key to avoid re-resolving theme every frame
+    cached_theme_key: Option<(String, bool)>,
+    /// Cached resolved terminal theme
+    cached_theme: Option<crate::terminal::TerminalTheme>,
+    /// Cached prompt patterns to avoid cloning/recompiling every frame
+    cached_prompt_patterns: Option<Vec<String>>,
+    /// Cached terminal macros to avoid cloning every frame
+    cached_macros: Option<std::collections::HashMap<String, String>>,
 }
 
 impl Default for TerminalPanel {
@@ -496,6 +527,10 @@ impl TerminalPanel {
     pub fn new() -> Self {
         Self {
             id: Id::new("terminal_panel"),
+            cached_theme_key: None,
+            cached_theme: None,
+            cached_prompt_patterns: None,
+            cached_macros: None,
         }
     }
 
@@ -509,6 +544,31 @@ impl TerminalPanel {
         renaming_index: &Option<usize>,
         settings: &crate::config::Settings,
         theme: &crate::terminal::TerminalTheme,
+    ) -> bool {
+        self.render_recursive_with_path(
+            ui,
+            layout,
+            manager,
+            terminal_states,
+            terminal_has_focus,
+            renaming_index,
+            settings,
+            theme,
+            egui::Id::new("term_split_root"),
+        )
+    }
+
+    fn render_recursive_with_path(
+        &self,
+        ui: &mut Ui,
+        layout: &mut TerminalLayout,
+        manager: &mut TerminalManager,
+        terminal_states: &mut std::collections::HashMap<usize, PerTerminalState>,
+        terminal_has_focus: &mut bool,
+        renaming_index: &Option<usize>,
+        settings: &crate::config::Settings,
+        theme: &crate::terminal::TerminalTheme,
+        path_id: egui::Id,
     ) -> bool {
         match layout {
             crate::terminal::TerminalLayout::Terminal(id) => {
@@ -621,7 +681,7 @@ impl TerminalPanel {
                     );
                     let divider_response = ui.interact(
                         divider_rect,
-                        egui::Id::new("h_divider").with(i),
+                        path_id.with("h_divider").with(i),
                         egui::Sense::drag(),
                     );
                     if divider_response.dragged() {
@@ -642,7 +702,7 @@ impl TerminalPanel {
                             .max_rect(rects[i])
                             .layout(egui::Layout::left_to_right(egui::Align::Min)),
                     );
-                    if self.render_recursive(
+                    if self.render_recursive_with_path(
                         &mut child_ui,
                         &mut splits[i],
                         manager,
@@ -651,6 +711,7 @@ impl TerminalPanel {
                         renaming_index,
                         settings,
                         theme,
+                        path_id.with("h_child").with(i),
                     ) {
                         interacted = true;
                     }
@@ -684,7 +745,7 @@ impl TerminalPanel {
                     );
                     let divider_response = ui.interact(
                         divider_rect,
-                        egui::Id::new("v_divider").with(i),
+                        path_id.with("v_divider").with(i),
                         egui::Sense::drag(),
                     );
                     if divider_response.dragged() {
@@ -705,7 +766,7 @@ impl TerminalPanel {
                             .max_rect(rects[i])
                             .layout(egui::Layout::top_down(egui::Align::Min)),
                     );
-                    if self.render_recursive(
+                    if self.render_recursive_with_path(
                         &mut child_ui,
                         &mut splits[i],
                         manager,
@@ -714,6 +775,7 @@ impl TerminalPanel {
                         renaming_index,
                         settings,
                         theme,
+                        path_id.with("v_child").with(i),
                     ) {
                         interacted = true;
                     }
@@ -1163,14 +1225,20 @@ impl TerminalPanel {
     ) -> TerminalPanelOutput {
         let mut output = TerminalPanelOutput::default();
 
-        // Update settings
+        // Update settings (cached to avoid cloning/recompiling every frame)
         state
             .manager
             .set_default_scrollback(settings.terminal_scrollback_lines);
-        state
-            .manager
-            .set_prompt_patterns(settings.terminal_prompt_patterns.clone());
-        state.manager.set_macros(settings.terminal_macros.clone());
+        if self.cached_prompt_patterns.as_ref() != Some(&settings.terminal_prompt_patterns) {
+            state
+                .manager
+                .set_prompt_patterns(settings.terminal_prompt_patterns.clone());
+            self.cached_prompt_patterns = Some(settings.terminal_prompt_patterns.clone());
+        }
+        if self.cached_macros.as_ref() != Some(&settings.terminal_macros) {
+            state.manager.set_macros(settings.terminal_macros.clone());
+            self.cached_macros = Some(settings.terminal_macros.clone());
+        }
         state.sound_notifier.update_settings(
             settings.terminal_sound_enabled,
             settings.terminal_sound_file.clone(),
@@ -1186,15 +1254,35 @@ impl TerminalPanel {
                 .check_and_notify(terminal.is_waiting_for_input());
         }
 
-        // Resolve theme
-        let theme_name = &settings.terminal_theme_name;
-        let theme = crate::terminal::TerminalTheme::from_name(theme_name).unwrap_or_else(|| {
-            if is_dark {
-                crate::terminal::TerminalTheme::mdoxide_dark()
+        // Resolve theme (cached across frames)
+        let theme = {
+            let needs_refresh = match &self.cached_theme_key {
+                Some((name, dark)) => name != &settings.terminal_theme_name || *dark != is_dark,
+                None => true,
+            };
+            if needs_refresh || self.cached_theme.is_none() {
+                let resolved =
+                    crate::terminal::TerminalTheme::from_name(&settings.terminal_theme_name)
+                        .unwrap_or_else(|| {
+                            if is_dark {
+                                crate::terminal::TerminalTheme::mdoxide_dark()
+                            } else {
+                                crate::terminal::TerminalTheme::mdoxide_light()
+                            }
+                        });
+                self.cached_theme_key = Some((settings.terminal_theme_name.clone(), is_dark));
+                self.cached_theme = Some(resolved.clone());
+                resolved
             } else {
-                crate::terminal::TerminalTheme::mdoxide_light()
+                self.cached_theme.clone().unwrap_or_else(|| {
+                    if is_dark {
+                        crate::terminal::TerminalTheme::mdoxide_dark()
+                    } else {
+                        crate::terminal::TerminalTheme::mdoxide_light()
+                    }
+                })
             }
-        });
+        };
 
         // Get theme colors
         let bg_color = if is_dark {
@@ -1767,12 +1855,11 @@ impl TerminalPanel {
                 // Handle new terminal button
                 use crate::terminal::ShellType;
 
-                // Left-click: show menu to choose shell type
+                // Left-click: create a terminal using the platform default shell
                 if new_btn.clicked() {
-                    // Create default PowerShell terminal on left click
                     match state
                         .manager
-                        .create_terminal(ShellType::PowerShell, state.working_dir.clone())
+                        .create_terminal(ShellType::Default, state.working_dir.clone())
                     {
                         Ok(id) => {
                             if !settings.terminal_startup_command.is_empty() {
@@ -1787,66 +1874,90 @@ impl TerminalPanel {
                     }
                 }
 
-                // Right-click: show menu with all options
+                // Right-click: show menu with platform-appropriate shell options
                 new_btn.context_menu(|ui| {
-                    if ui
-                        .button(t!("terminal.shell.powershell").to_string())
-                        .clicked()
+                    #[cfg(windows)]
                     {
-                        match state
-                            .manager
-                            .create_terminal(ShellType::PowerShell, state.working_dir.clone())
+                        if ui
+                            .button(t!("terminal.shell.powershell").to_string())
+                            .clicked()
                         {
-                            Ok(id) => {
-                                if !settings.terminal_startup_command.is_empty() {
-                                    if let Some(term) = state.manager.terminal_mut(id) {
-                                        term.write_str(&settings.terminal_startup_command);
-                                        term.write_str("\n");
+                            match state
+                                .manager
+                                .create_terminal(ShellType::PowerShell, state.working_dir.clone())
+                            {
+                                Ok(id) => {
+                                    if !settings.terminal_startup_command.is_empty() {
+                                        if let Some(term) = state.manager.terminal_mut(id) {
+                                            term.write_str(&settings.terminal_startup_command);
+                                            term.write_str("\n");
+                                        }
                                     }
+                                    state.terminal_has_focus = true;
                                 }
-                                state.terminal_has_focus = true;
+                                Err(e) => {
+                                    state.report_error("Failed to create PowerShell terminal", &e)
+                                }
                             }
-                            Err(e) => {
-                                state.report_error("Failed to create PowerShell terminal", &e)
-                            }
+                            ui.close();
                         }
-                        ui.close();
+                        if ui.button(t!("terminal.shell.cmd").to_string()).clicked() {
+                            match state
+                                .manager
+                                .create_terminal(ShellType::Cmd, state.working_dir.clone())
+                            {
+                                Ok(id) => {
+                                    if !settings.terminal_startup_command.is_empty() {
+                                        if let Some(term) = state.manager.terminal_mut(id) {
+                                            term.write_str(&settings.terminal_startup_command);
+                                            term.write_str("\n");
+                                        }
+                                    }
+                                    state.terminal_has_focus = true;
+                                }
+                                Err(e) => state.report_error("Failed to create CMD terminal", &e),
+                            }
+                            ui.close();
+                        }
+                        if ui.button(t!("terminal.shell.wsl").to_string()).clicked() {
+                            match state
+                                .manager
+                                .create_terminal(ShellType::Wsl, state.working_dir.clone())
+                            {
+                                Ok(id) => {
+                                    if !settings.terminal_startup_command.is_empty() {
+                                        if let Some(term) = state.manager.terminal_mut(id) {
+                                            term.write_str(&settings.terminal_startup_command);
+                                            term.write_str("\n");
+                                        }
+                                    }
+                                    state.terminal_has_focus = true;
+                                }
+                                Err(e) => state.report_error("Failed to create WSL terminal", &e),
+                            }
+                            ui.close();
+                        }
                     }
-                    if ui.button(t!("terminal.shell.cmd").to_string()).clicked() {
-                        match state
-                            .manager
-                            .create_terminal(ShellType::Cmd, state.working_dir.clone())
-                        {
-                            Ok(id) => {
-                                if !settings.terminal_startup_command.is_empty() {
-                                    if let Some(term) = state.manager.terminal_mut(id) {
-                                        term.write_str(&settings.terminal_startup_command);
-                                        term.write_str("\n");
+                    #[cfg(not(windows))]
+                    {
+                        if ui.button(t!("terminal.new_terminal").to_string()).clicked() {
+                            match state
+                                .manager
+                                .create_terminal(ShellType::Default, state.working_dir.clone())
+                            {
+                                Ok(id) => {
+                                    if !settings.terminal_startup_command.is_empty() {
+                                        if let Some(term) = state.manager.terminal_mut(id) {
+                                            term.write_str(&settings.terminal_startup_command);
+                                            term.write_str("\n");
+                                        }
                                     }
+                                    state.terminal_has_focus = true;
                                 }
-                                state.terminal_has_focus = true;
+                                Err(e) => state.report_error("Failed to create terminal", &e),
                             }
-                            Err(e) => state.report_error("Failed to create CMD terminal", &e),
+                            ui.close();
                         }
-                        ui.close();
-                    }
-                    if ui.button(t!("terminal.shell.wsl").to_string()).clicked() {
-                        match state
-                            .manager
-                            .create_terminal(ShellType::Wsl, state.working_dir.clone())
-                        {
-                            Ok(id) => {
-                                if !settings.terminal_startup_command.is_empty() {
-                                    if let Some(term) = state.manager.terminal_mut(id) {
-                                        term.write_str(&settings.terminal_startup_command);
-                                        term.write_str("\n");
-                                    }
-                                }
-                                state.terminal_has_focus = true;
-                            }
-                            Err(e) => state.report_error("Failed to create WSL terminal", &e),
-                        }
-                        ui.close();
                     }
                     ui.separator();
                     ui.menu_button(t!("terminal.menu.layouts").to_string(), |ui| {
@@ -1934,14 +2045,29 @@ impl TerminalPanel {
                                 .pick_file()
                             {
                                 if let Ok(json) = std::fs::read_to_string(path) {
-                                    if let Ok(saved) =
-                                        serde_json::from_str::<crate::terminal::SavedLayout>(&json)
+                                    match serde_json::from_str::<crate::terminal::SavedLayout>(&json)
                                     {
-                                        if let Err(e) = state.manager.load_layout(saved) {
-                                            state
-                                                .report_error("Failed to load terminal layout", &e);
-                                        } else {
-                                            state.terminal_has_focus = true;
+                                        Ok(saved) => {
+                                            if let Err(e) = saved.validate() {
+                                                state.report_error(
+                                                    "Failed to load terminal layout",
+                                                    &e,
+                                                );
+                                            } else if let Err(e) = state.manager.load_layout(saved)
+                                            {
+                                                state.report_error(
+                                                    "Failed to load terminal layout",
+                                                    &e,
+                                                );
+                                            } else {
+                                                state.terminal_has_focus = true;
+                                            }
+                                        }
+                                        Err(e) => {
+                                            state.report_error(
+                                                "Failed to parse terminal layout",
+                                                &e.to_string(),
+                                            );
                                         }
                                     }
                                 }
@@ -2085,12 +2211,17 @@ impl TerminalPanel {
                                     .pick_file()
                                 {
                                     if let Ok(json) = std::fs::read_to_string(path) {
-                                        if let Ok(workspace) =
-                                            serde_json::from_str::<crate::terminal::SavedWorkspace>(
-                                                &json,
-                                            )
-                                        {
-                                            match state.manager.load_workspace(workspace) {
+                                        match serde_json::from_str::<crate::terminal::SavedWorkspace>(
+                                            &json,
+                                        ) {
+                                            Ok(workspace) => {
+                                                if let Err(e) = workspace.validate() {
+                                                    state.report_error(
+                                                        "Failed to load workspace layout",
+                                                        &e,
+                                                    );
+                                                } else {
+                                                    match state.manager.load_workspace(workspace) {
                                                 Ok(fws) => {
                                                     // Recreate floating windows
                                                     state.floating_windows.clear();
@@ -2116,11 +2247,17 @@ impl TerminalPanel {
                                                     }
                                                     state.terminal_has_focus = true;
                                                 }
-                                                Err(e) => state.report_error(
-                                                    "Failed to load workspace layout",
-                                                    &e,
-                                                ),
+                                                    Err(e) => state.report_error(
+                                                        "Failed to load workspace layout",
+                                                        &e,
+                                                    ),
+                                                }
+                                                }
                                             }
+                                            Err(e) => state.report_error(
+                                                "Failed to parse workspace layout",
+                                                &e.to_string(),
+                                            ),
                                         }
                                     }
                                 }
@@ -2182,8 +2319,8 @@ impl TerminalPanel {
             // Determine what layout to render
             // If maximized, we fake a single-terminal layout for rendering
             let mut effective_layout = if let Some(max_id) = state.maximized_terminal_id {
-                // Verify terminal exists
-                if state.manager.terminal(max_id).is_some() {
+                // Verify terminal exists by terminal ID (not tab index)
+                if state.manager.terminal_by_id(max_id).is_some() {
                     Some(crate::terminal::TerminalLayout::Terminal(max_id))
                 } else {
                     state.maximized_terminal_id = None;
@@ -2365,7 +2502,8 @@ impl TerminalPanel {
                     }
                     size_clone.set(crate::ui::window::viewport_window_rect(ctx).size());
 
-                    let panel_id = egui::Id::new((ctx.viewport_id(), "terminal_popout_central_panel"));
+                    let panel_id =
+                        egui::Id::new((ctx.viewport_id(), "terminal_popout_central_panel"));
                     let mut panel_ui = egui::Ui::new(
                         ctx.clone(),
                         panel_id,

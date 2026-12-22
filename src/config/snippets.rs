@@ -360,8 +360,8 @@ pub fn find_trigger_at_cursor(
         return None;
     }
 
-    // Cursor must be within text bounds
-    if cursor_byte_pos > text.len() {
+    // Cursor must be within text bounds and on a UTF-8 char boundary
+    if cursor_byte_pos > text.len() || !text.is_char_boundary(cursor_byte_pos) {
         return None;
     }
 
@@ -371,7 +371,12 @@ pub fn find_trigger_at_cursor(
     // Find the start of the current word (look backwards for whitespace)
     let word_start = before_cursor
         .rfind(|c: char| c.is_whitespace())
-        .map(|pos| pos + 1) // Move past the whitespace character
+        .map(|pos| {
+            pos + before_cursor[pos..]
+                .chars()
+                .next()
+                .map_or(0, char::len_utf8)
+        })
         .unwrap_or(0); // If no whitespace found, word starts at beginning
 
     // Extract the word
@@ -619,5 +624,39 @@ mod tests {
             deserialized.snippets.get("sig"),
             Some(&"Signature".to_string())
         );
+    }
+
+    #[test]
+    fn test_find_trigger_with_multibyte_whitespace_and_invalid_boundary() {
+        let manager = SnippetManager::new();
+
+        // Full-width space (\u{3000}) followed directly by trigger
+        let text = "\u{3000};date";
+        let result = find_trigger_at_cursor(text, text.len(), &manager);
+        assert!(result.is_some());
+        let m = result.unwrap();
+        assert_eq!(m.trigger, ";date");
+        assert_eq!(m.start, '\u{3000}'.len_utf8());
+        assert_eq!(m.end, text.len());
+
+        // Full-width space + ASCII space before trigger
+        let text_mixed = "\u{3000} ;date";
+        let result_mixed = find_trigger_at_cursor(text_mixed, text_mixed.len(), &manager);
+        assert!(result_mixed.is_some());
+        let m_mixed = result_mixed.unwrap();
+        assert_eq!(m_mixed.trigger, ";date");
+        assert_eq!(m_mixed.start, '\u{3000}'.len_utf8() + 1);
+
+        // Non-breaking space (\u{00A0}) before trigger
+        let text_nbsp = "\u{00A0};date";
+        let result_nbsp = find_trigger_at_cursor(text_nbsp, text_nbsp.len(), &manager);
+        assert!(result_nbsp.is_some());
+        let m_nbsp = result_nbsp.unwrap();
+        assert_eq!(m_nbsp.trigger, ";date");
+        assert_eq!(m_nbsp.start, '\u{00A0}'.len_utf8());
+
+        // Non-char-boundary cursor_byte_pos must safely return None
+        assert!(find_trigger_at_cursor(text, 1, &manager).is_none());
+        assert!(find_trigger_at_cursor(text, 2, &manager).is_none());
     }
 }

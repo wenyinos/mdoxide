@@ -22,9 +22,9 @@ pub(crate) const MAX_DISPLAYED_MATCHES: usize = 1000;
 
 #[allow(dead_code)] // Bracket/highlight configuration on MDOxideEditor
 impl MDOxideEditor {
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -----------------------------------------------------------------------------
     // Search Highlight Rendering
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -----------------------------------------------------------------------------
 
     /// Renders search match highlights for visible lines.
     ///
@@ -59,18 +59,17 @@ impl MDOxideEditor {
             Color32::from_rgba_unmultiplied(255, 255, 100, 120)
         };
 
-        // Only render up to MAX_DISPLAYED_MATCHES to avoid performance issues
-        let matches_to_render = self.search_matches.len().min(MAX_DISPLAYED_MATCHES);
-
-        for (idx, search_match) in self
-            .search_matches
-            .iter()
-            .take(matches_to_render)
-            .enumerate()
-        {
+        // Binary search to the first match that could intersect [start_line, end_line),
+        // then render up to MAX_DISPLAYED_MATCHES visible matches.
+        for (idx, search_match) in self.visible_search_matches(start_line, end_line) {
             // Use pre-computed line number for efficient visibility check
             let match_start_line = search_match.line;
-            let match_end_line = self.byte_pos_to_line(search_match.end_byte.saturating_sub(1));
+            let match_end_line = self.byte_pos_to_line(
+                search_match
+                    .end_byte
+                    .saturating_sub(1)
+                    .max(search_match.start_byte),
+            );
 
             // Skip matches outside visible range
             if match_end_line < start_line || match_start_line >= end_line {
@@ -114,7 +113,7 @@ impl MDOxideEditor {
     ///
     /// # Performance
     /// Uses windowed search (O(window) complexity) instead of full-file search.
-    /// Only extracts cursor Â± MAX_BRACKET_SEARCH_LINES as a string, making this
+    /// Only extracts cursor +/- MAX_BRACKET_SEARCH_LINES as a string, making this
     /// efficient even for very large files (100MB+).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_bracket_matching(
@@ -137,7 +136,7 @@ impl MDOxideEditor {
         let cursor_line = cursor.line;
         let total_lines = self.buffer.line_count();
 
-        // Calculate the search window (cursor Â± MAX_BRACKET_SEARCH_LINES)
+        // Calculate the search window (cursor +/- MAX_BRACKET_SEARCH_LINES)
         let window_start_line = cursor_line.saturating_sub(MAX_BRACKET_SEARCH_LINES);
         let window_end_line = (cursor_line + MAX_BRACKET_SEARCH_LINES + 1).min(total_lines);
 
@@ -252,7 +251,7 @@ impl MDOxideEditor {
                 }
 
                 // Calculate line Y position
-                let line_y = if self.wrap_enabled && !self.view.wrap_info().is_empty() {
+                let line_y = if self.view.is_wrap_enabled() && !self.view.wrap_info().is_empty() {
                     rect.min.y + self.view.get_line_y_offset(line_idx)
                         - self.view.get_line_y_offset(self.view.first_visible_line())
                         - self.view.scroll_offset_y()
@@ -260,7 +259,7 @@ impl MDOxideEditor {
                     rect.min.y + self.view.line_to_pixel(line_idx)
                 };
 
-                if self.wrap_enabled && wrap_width > 0.0 {
+                if self.view.is_wrap_enabled() && wrap_width > 0.0 {
                     // For wrapped text, use galley-based positioning
                     let galley = painter.layout(
                         line.to_string(),
@@ -366,9 +365,9 @@ impl MDOxideEditor {
         }
     }
 
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -----------------------------------------------------------------------------
     // Position Conversion Utilities
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -----------------------------------------------------------------------------
 
     /// Converts a character position to a line number.
     ///
@@ -393,14 +392,12 @@ impl MDOxideEditor {
     }
 
     /// Converts a cursor position to a character position in the buffer.
+    ///
+    /// # Performance
+    /// Uses `line_to_char_pos` (O(log N)) instead of scanning preceding lines.
     pub(crate) fn cursor_to_char_pos(&self, cursor: Cursor) -> usize {
-        let mut char_pos = 0;
-        for line_idx in 0..cursor.line {
-            if let Some(line_content) = self.buffer.get_line(line_idx) {
-                char_pos += line_content.chars().count();
-            }
-        }
-        char_pos + cursor.column
+        self.line_to_char_pos(cursor.line)
+            .saturating_add(cursor.column)
     }
 
     /// Converts a byte position to a line number.
@@ -415,9 +412,9 @@ impl MDOxideEditor {
         })
     }
 
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -----------------------------------------------------------------------------
     // Bracket Matching API
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -----------------------------------------------------------------------------
 
     /// Returns whether bracket matching is enabled.
     #[must_use]
@@ -447,9 +444,9 @@ impl MDOxideEditor {
         self.bracket_colors
     }
 
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -----------------------------------------------------------------------------
     // Diagnostic Squiggle Rendering
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -----------------------------------------------------------------------------
 
     /// Renders wavy underlines for LSP diagnostics on visible lines.
     ///
@@ -678,5 +675,106 @@ impl MDOxideEditor {
         }
         self.bracket_matching_enabled = bracket_matching;
         self.bracket_colors = bracket_colors;
+    }
+
+    /// Returns visible search matches within `[start_line, end_line)` capped at `MAX_DISPLAYED_MATCHES`.
+    pub(crate) fn visible_search_matches(
+        &self,
+        start_line: usize,
+        end_line: usize,
+    ) -> impl Iterator<Item = (usize, &super::editor::SearchMatch)> {
+        let first_visible_idx = self.search_matches.partition_point(|m| {
+            let match_end_line =
+                self.byte_pos_to_line(m.end_byte.saturating_sub(1).max(m.start_byte));
+            match_end_line < start_line
+        });
+
+        self.search_matches
+            .iter()
+            .enumerate()
+            .skip(first_visible_idx)
+            .take_while(move |(_, m)| m.line < end_line)
+            .take(MAX_DISPLAYED_MATCHES)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_multibyte_line_to_char_pos_and_cursor_column_offset() {
+        let editor = MDOxideEditor::from_string("你好😀\r\n世界Rust\n末行");
+        // Line 0: "你好😀\r\n" -> 5 chars ('你','好','😀','\r','\n')
+        assert_eq!(editor.line_to_char_pos(0), 0);
+        assert_eq!(editor.line_to_char_pos(1), 5);
+        // Line 1: "世界Rust\n" -> 7 chars
+        assert_eq!(editor.line_to_char_pos(2), 12);
+
+        // cursor_to_char_pos adds cursor.column in characters
+        assert_eq!(editor.cursor_to_char_pos(Cursor::new(0, 2)), 2);
+        assert_eq!(editor.cursor_to_char_pos(Cursor::new(1, 2)), 7);
+        assert_eq!(editor.cursor_to_char_pos(Cursor::new(2, 1)), 13);
+
+        // char_pos_to_line & byte_pos_to_line
+        assert_eq!(editor.char_pos_to_line(7), 1);
+        let line1_byte_start = "你好😀\r\n".len();
+        assert_eq!(editor.byte_pos_to_line(line1_byte_start), 1);
+        // Out-of-bounds falls back to last line / buffer len
+        assert_eq!(editor.line_to_char_pos(999), editor.buffer.len());
+        assert_eq!(editor.char_pos_to_line(999), 2);
+    }
+
+    #[test]
+    fn test_zero_width_matches_do_not_underflow_or_loop() {
+        let mut editor = MDOxideEditor::from_string("line0\nline1\nline2");
+        let line1_start = "line0\n".len();
+        let line2_start = "line0\nline1\n".len();
+        // Zero-width matches at line starts (e.g. regex `^`)
+        editor.set_search_matches(
+            vec![
+                (0, 0),
+                (line1_start, line1_start),
+                (line2_start, line2_start),
+            ],
+            0,
+            false,
+        );
+
+        let visible: Vec<_> = editor.visible_search_matches(1, 2).collect();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].0, 1);
+        assert_eq!(visible[0].1.start_byte, line1_start);
+        assert_eq!(visible[0].1.end_byte, line1_start);
+    }
+
+    #[test]
+    fn test_visible_search_matches_binary_filter_and_truncation_cap() {
+        let mut content = String::new();
+        let mut matches = Vec::new();
+        // Build 1505 lines: 2 lines before visible window, 1500 lines inside, 3 after
+        for i in 0..1505 {
+            let start = content.len();
+            content.push_str("hit\n");
+            let end = start + 3;
+            if i == 0 || i == 1 || (2..1502).contains(&i) || i >= 1502 {
+                matches.push((start, end));
+            }
+        }
+
+        let mut editor = MDOxideEditor::from_string(&content);
+        editor.set_search_matches(matches, 0, false);
+
+        // Window [2, 1502) has 1500 matches, capped at MAX_DISPLAYED_MATCHES (1000)
+        let visible: Vec<_> = editor.visible_search_matches(2, 1502).collect();
+        assert_eq!(visible.len(), MAX_DISPLAYED_MATCHES);
+        assert_eq!(visible.first().unwrap().0, 2);
+        assert_eq!(visible.last().unwrap().0, 2 + MAX_DISPLAYED_MATCHES - 1);
+
+        // Narrow window [1502, 1505) only yields the last 3 matches
+        let tail: Vec<_> = editor.visible_search_matches(1502, 1505).collect();
+        assert_eq!(tail.len(), 3);
+        assert_eq!(tail[0].0, 1502);
+        assert_eq!(tail[2].0, 1504);
     }
 }

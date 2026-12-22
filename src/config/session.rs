@@ -746,6 +746,7 @@ pub struct RecoveryTabJob {
     pub content: String,
     pub path: Option<PathBuf>,
     pub disk_hash: Option<u64>,
+    pub content_version: u64,
 }
 
 /// Save recovery content for a tab, including identity metadata.
@@ -947,11 +948,7 @@ pub fn prune_recovery_dir(valid_tab_ids: &HashSet<usize>) -> usize {
     let entries = match fs::read_dir(&dir) {
         Ok(e) => e,
         Err(e) => {
-            warn!(
-                "Could not read recovery directory {}: {}",
-                dir.display(),
-                e
-            );
+            warn!("Could not read recovery directory {}: {}", dir.display(), e);
             return 0;
         }
     };
@@ -991,17 +988,27 @@ pub fn prune_recovery_dir(valid_tab_ids: &HashSet<usize>) -> usize {
     deleted
 }
 
-/// Clear all recovery data (crash snapshot, per-tab recovery blobs, lock).
+/// Clear crash recovery snapshot and per-tab recovery blobs without
+/// removing the active process lock file (`session.lock`).
 ///
-/// Use when the user discards recovery or explicitly exits without saving.
-pub fn clear_all_recovery_data() {
+/// Use when handling the startup crash-recovery dialog while the current
+/// instance is still running and holds the session lock.
+pub fn clear_recovery_snapshots() {
     clear_crash_recovery_snapshot_file();
-    // Delete recovery content directory
     if let Some(dir) = get_recovery_content_dir() {
         if dir.exists() {
             let _ = fs::remove_dir_all(&dir);
         }
     }
+
+    info!("Cleared crash recovery snapshots (kept session lock)");
+}
+
+/// Clear all recovery data (crash snapshot, per-tab recovery blobs, lock).
+///
+/// Use when the user discards recovery or explicitly exits without saving.
+pub fn clear_all_recovery_data() {
+    clear_recovery_snapshots();
 
     // Clear lock file
     if let Some(path) = get_lock_file_path() {
@@ -1119,8 +1126,17 @@ fn get_file_mtime(path: &PathBuf) -> Option<u64> {
         .map(|d| d.as_secs())
 }
 
-/// Simple hash function for content (for quick change detection)
+/// Stable 64-bit content hash (truncated BLAKE3) for persisted session/autosave snapshots.
 pub fn hash_content(content: &str) -> u64 {
+    let digest = blake3::hash(content.as_bytes());
+    let bytes = digest.as_bytes();
+    u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ])
+}
+
+/// Legacy `DefaultHasher`-based content hash for backward-compatible snapshot reads.
+pub fn hash_content_legacy(content: &str) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
@@ -1398,7 +1414,7 @@ fn check_auto_save_identity(
         (metadata.disk_content_hash, disk_content, file_path)
     {
         let got = hash_content(disk);
-        if got != want {
+        if got != want && hash_content_legacy(disk) != want {
             warn!(
                 "Rejecting autosave for tab {} ({}): disk hash {:?} does not \
                  match metadata.disk_content_hash {:?}; the file changed \
@@ -1503,11 +1519,7 @@ pub fn prune_auto_save_dir(valid_tab_ids: &HashSet<usize>) -> usize {
     let entries = match fs::read_dir(&dir) {
         Ok(e) => e,
         Err(e) => {
-            warn!(
-                "Could not read autosave directory {}: {}",
-                dir.display(),
-                e
-            );
+            warn!("Could not read autosave directory {}: {}", dir.display(), e);
             return 0;
         }
     };
@@ -1798,13 +1810,9 @@ mod tests {
         assert_eq!(loaded.content, "old content");
         assert_eq!(loaded.saved_at, 1700000000);
         assert_eq!(loaded.path, None, "missing path → None");
+        assert_eq!(loaded.original_content_hash, None, "missing hash → None");
         assert_eq!(
-            loaded.original_content_hash, None,
-            "missing hash → None"
-        );
-        assert_eq!(
-            loaded.schema_version,
-            RECOVERY_CONTENT_SCHEMA_VERSION,
+            loaded.schema_version, RECOVERY_CONTENT_SCHEMA_VERSION,
             "missing schema_version → default v1"
         );
     }
@@ -1876,8 +1884,7 @@ mod tests {
             "saved_at": 1700000001
         }"#;
 
-        let parsed =
-            parse_recovery_content_json(legacy_json).expect("legacy JSON must round-trip");
+        let parsed = parse_recovery_content_json(legacy_json).expect("legacy JSON must round-trip");
 
         assert_eq!(parsed.tab_id, 9);
         assert_eq!(parsed.content, "older buffer");
@@ -1994,10 +2001,8 @@ mod tests {
     #[test]
     fn test_auto_save_identity_path_mismatch_rejected() {
         let meta = AutoSaveMetadata::new(
-            10,
-            None, // metadata says: untitled
-            1,
-            None,
+            10, None, // metadata says: untitled
+            1, None,
         );
         // ...but the tab is now path-backed at the same id (the cross-tab
         // bleed scenario from the task 106 acceptance criteria).
@@ -2029,12 +2034,7 @@ mod tests {
     fn test_auto_save_identity_hash_match_accepted() {
         let path = PathBuf::from("/work/file.md");
         let disk_body = "stable disk body";
-        let meta = AutoSaveMetadata::new(
-            6,
-            Some(path.clone()),
-            123,
-            Some(hash_content(disk_body)),
-        );
+        let meta = AutoSaveMetadata::new(6, Some(path.clone()), 123, Some(hash_content(disk_body)));
         assert!(
             check_auto_save_identity(&meta, Some(&path), Some(disk_body)),
             "matching disk hash must accept"
@@ -2142,8 +2142,7 @@ mod tests {
             "content": "older buffer",
             "saved_at": 1700000001
         }"#;
-        let parsed =
-            parse_recovery_content_json(legacy_json).expect("legacy file must round-trip");
+        let parsed = parse_recovery_content_json(legacy_json).expect("legacy file must round-trip");
         assert_eq!(parsed.tab_id, 4);
         assert_eq!(parsed.path, None);
         assert_eq!(parsed.original_content_hash, None);
@@ -2188,12 +2187,7 @@ mod tests {
         // Subtask 106.7 #5b: external edit between sessions changes the
         // disk hash; autosave anchored to the old hash must not be applied.
         let path = PathBuf::from("/notes/file.md");
-        let meta = AutoSaveMetadata::new(
-            3,
-            Some(path.clone()),
-            0,
-            Some(hash_content("old disk")),
-        );
+        let meta = AutoSaveMetadata::new(3, Some(path.clone()), 0, Some(hash_content("old disk")));
         assert!(!check_auto_save_identity(
             &meta,
             Some(&path),

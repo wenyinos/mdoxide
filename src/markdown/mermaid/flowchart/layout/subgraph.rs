@@ -424,3 +424,27 @@ impl<'a> SubgraphLayoutEngine<'a> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::markdown::mermaid::{parse_flowchart, EstimatedTextMeasurer};
+
+    #[test]
+    fn assign_internal_layers_terminates_on_cyclic_edges() {
+        let src = "flowchart TD\nA --> B\nB --> A\n";
+        let fc = parse_flowchart(src).expect("should parse");
+        let config = FlowLayoutConfig::default();
+        let measurer = EstimatedTextMeasurer::new();
+        let graph = FlowGraph::from_flowchart(&fc, 14.0, &measurer, &config);
+        let engine = SubgraphLayoutEngine::new(&graph, &config, FlowDirection::TopDown, 800.0);
+
+        let nodes = vec![0usize, 1usize];
+        let edges = vec![(0usize, 1usize), (1usize, 0usize), (0usize, 0usize)];
+        let layers = engine.assign_internal_layers(&nodes, &edges);
+        let flattened: Vec<usize> = layers.into_iter().flatten().collect();
+        assert_eq!(flattened.len(), 2);
+        assert!(flattened.contains(&0));
+        assert!(flattened.contains(&1));
+    }
+}

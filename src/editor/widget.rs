@@ -28,6 +28,18 @@ struct MDOxideEditorStorage {
     editors: HashMap<usize, MDOxideEditor>,
     /// Document revision each editor buffer was synced to.
     content_versions: HashMap<usize, u64>,
+    /// Cached `matches_version` for each tab's `editor.search_matches`.
+    search_matches_versions: HashMap<usize, u64>,
+}
+
+/// Computes a lightweight fingerprint for the current search match list.
+fn hash_search_matches(content_version: u64, matches: &[(usize, usize)]) -> u64 {
+    let mut h = content_version ^ (matches.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    for &(s, e) in matches {
+        h = h.wrapping_mul(0x0000_0100_0000_01b3) ^ (s as u64);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3) ^ (e as u64);
+    }
+    h
 }
 
 /// Gets mutable access to a MDOxideEditor by tab ID.
@@ -58,6 +70,18 @@ where
         let storage = data.get_temp_mut_or_default::<MDOxideEditorStorage>(egui::Id::NULL);
         storage.editors.get_mut(&tab_id).map(f)
     })
+}
+
+/// Updates the stored `content_version` for a tab's `MDOxideEditor`.
+///
+/// Call this after mutating `MDOxideEditor`'s buffer directly (e.g., replaying
+/// undo/redo operations) so the next frame's `EditorWidget::show` recognizes
+/// that the editor buffer already matches `tab.content_version()`.
+pub fn sync_mdoxide_editor_version(ctx: &egui::Context, tab_id: usize, version: u64) {
+    ctx.data_mut(|data| {
+        let storage = data.get_temp_mut_or_default::<MDOxideEditorStorage>(egui::Id::NULL);
+        storage.content_versions.insert(tab_id, version);
+    });
 }
 
 /// Removes the MDOxideEditor instance for a closed tab, freeing its memory.
@@ -102,6 +126,7 @@ pub fn cleanup_mdoxide_editor(ctx: &egui::Context, tab_id: usize) {
             // editor is dropped here, freeing TextBuffer (Rope) and remaining fields
         }
         storage.content_versions.remove(&tab_id);
+        storage.search_matches_versions.remove(&tab_id);
     });
 }
 
@@ -634,14 +659,37 @@ impl<'a> EditorWidget<'a> {
             self.syntax_theme.clone(),
         );
 
-        // Configure search highlights
+        // Configure search highlights (cached by matches_version to avoid per-frame O(M log N) rebuild)
         if let Some(ref highlights) = self.search_highlights {
-            editor.set_search_matches(
-                highlights.matches.clone(),
-                highlights.current_match,
-                highlights.scroll_to_match,
-            );
+            let matches_version = hash_search_matches(tab_version, &highlights.matches);
+            let cached_version = ui.ctx().data(|data| {
+                data.get_temp::<MDOxideEditorStorage>(egui::Id::NULL)
+                    .and_then(|s| s.search_matches_versions.get(&tab_id).copied())
+            });
+            if cached_version == Some(matches_version)
+                && editor.search_matches().len() == highlights.matches.len()
+            {
+                editor
+                    .set_current_search_match(highlights.current_match, highlights.scroll_to_match);
+            } else {
+                editor.set_search_matches(
+                    highlights.matches.clone(),
+                    highlights.current_match,
+                    highlights.scroll_to_match,
+                );
+                ui.ctx().data_mut(|data| {
+                    let storage =
+                        data.get_temp_mut_or_default::<MDOxideEditorStorage>(egui::Id::NULL);
+                    storage
+                        .search_matches_versions
+                        .insert(tab_id, matches_version);
+                });
+            }
         } else {
+            ui.ctx().data_mut(|data| {
+                let storage = data.get_temp_mut_or_default::<MDOxideEditorStorage>(egui::Id::NULL);
+                storage.search_matches_versions.remove(&tab_id);
+            });
             editor.clear_search_matches();
         }
 
@@ -794,15 +842,12 @@ impl<'a> EditorWidget<'a> {
         // String and diffing full documents on every keystroke.
         let ops = editor.take_pending_ops();
         if !ops.is_empty() {
-            for op in &ops {
-                op.apply_to_string(&mut self.tab.content);
-            }
-            self.tab.record_operations_external(ops);
+            self.tab.apply_raw_ops(ops);
             self.tab.mark_content_edited();
         } else if changed {
             // Safety net for a mutation path that forgot to record an op.
-            self.tab.content = editor.buffer().to_string();
-            self.tab.record_external_edit_from_snapshot();
+            self.tab
+                .replace_from_raw_buffer(editor.buffer().to_string());
             self.tab.mark_content_edited();
         }
 
@@ -1009,5 +1054,16 @@ mod tests {
                 assert_eq!(back, char_idx, "Roundtrip failed for index {}", char_idx);
             }
         }
+    }
+
+    #[test]
+    fn test_sync_mdoxide_editor_version() {
+        let ctx = egui::Context::default();
+        sync_mdoxide_editor_version(&ctx, 42, 7);
+        let stored = ctx.data(|data| {
+            data.get_temp::<MDOxideEditorStorage>(egui::Id::NULL)
+                .and_then(|storage| storage.content_versions.get(&42).copied())
+        });
+        assert_eq!(stored, Some(7));
     }
 }

@@ -30,8 +30,6 @@ pub struct ExternalChangeConflict {
 /// UI-related state flags.
 #[derive(Debug, Clone, Default)]
 pub struct UiState {
-    /// Whether the settings panel is open
-    pub show_settings: bool,
     /// Whether the file browser/open dialog is active
     pub show_file_dialog: bool,
     /// Whether the "save as" dialog is active
@@ -118,7 +116,7 @@ pub enum SavePromptContext {
 /// Actions that may need confirmation before execution.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PendingAction {
-    /// Close a specific tab
+    /// Close a specific tab (by tab_id)
     CloseTab(usize),
     /// Close all tabs
     CloseAllTabs,

@@ -296,31 +296,8 @@ pub enum MarkdownNodeType {
         /// Optional display text (if [[target|display]] syntax is used)
         display: Option<String>,
     },
-    /// Embedded video ({{video URL}} or bare YouTube URL paragraph)
-    VideoEmbed(VideoEmbedInfo),
     /// LaTeX math span (`$...$` inline, `$$...$$` display)
     Math { literal: String, display: bool },
-}
-
-/// Supported video hosting provider for embeds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VideoProvider {
-    YouTube,
-    Unknown,
-}
-
-/// Parsed video embed metadata extracted from markdown source.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VideoEmbedInfo {
-    pub provider: VideoProvider,
-    /// YouTube video ID when `provider` is `YouTube`.
-    pub video_id: Option<String>,
-    /// Normalized URL (http/https only).
-    pub url: String,
-    /// Whether the URL domain is allowlisted for interactive WebView embedding.
-    pub trusted: bool,
-    /// Original markdown source text preserved for round-trip editing.
-    pub source_text: String,
 }
 
 /// A node in the markdown AST with position information.
@@ -369,7 +346,6 @@ impl MarkdownNode {
             MarkdownNodeType::Wikilink { target, display } => {
                 output.push_str(display.as_deref().unwrap_or(target));
             }
-            MarkdownNodeType::VideoEmbed(info) => output.push_str(&info.source_text),
             MarkdownNodeType::Details { summary, .. } => output.push_str(summary),
             MarkdownNodeType::Math { literal, .. } => output.push_str(literal),
             _ => {}
@@ -457,7 +433,6 @@ pub fn parse_markdown_with_options(
     // Extract wikilinks from Text nodes: [[target]] and [[target|display text]]
     // This must run after all block-level transformations are complete.
     extract_wikilinks(&mut converted_root);
-    crate::markdown::video_embed::extract_video_embeds(&mut converted_root);
     // Render hand-written `<img ... width="N">` tags as native images so the
     // resize handle can round-trip the width (MarkText writes the same form).
     convert_html_img_inlines(&mut converted_root);
@@ -726,7 +701,7 @@ fn convert_aligned_div_blocks(node: &mut MarkdownNode) {
         // Single-block form with inline body.
         if let Some(close) = lower.find("</div>") {
             let body_start = html.find('>').map(|index| index + 1).unwrap_or(0);
-            let body = strip_html_tags(html[body_start..close].trim());
+            let body = strip_html_tags(html.get(body_start..close).unwrap_or("").trim());
             if !body.is_empty() {
                 item.children.push(MarkdownNode {
                     node_type: MarkdownNodeType::Paragraph,
@@ -847,7 +822,7 @@ fn convert_details_blocks(node: &mut MarkdownNode) {
                 .find("</summary>")
                 .map(|index| index + "</summary>".len())
                 .unwrap_or(0);
-            let body = strip_html_tags(open_html[body_start..close].trim());
+            let body = strip_html_tags(open_html.get(body_start..close).unwrap_or("").trim());
             if !body.is_empty() {
                 let child = MarkdownNode {
                     node_type: MarkdownNodeType::Paragraph,
@@ -862,7 +837,10 @@ fn convert_details_blocks(node: &mut MarkdownNode) {
                 };
                 item.children.push(child);
             }
-            item.node_type = MarkdownNodeType::Details { summary, open: is_open };
+            item.node_type = MarkdownNodeType::Details {
+                summary,
+                open: is_open,
+            };
             converted.push(item);
             continue;
         }
@@ -911,13 +889,16 @@ fn convert_details_blocks(node: &mut MarkdownNode) {
         // Summary-only HTML blocks are metadata, not body content.
         body.retain(|child| {
             !matches!(&child.node_type, MarkdownNodeType::HtmlBlock(html)
-                if {
-                    let lower = html.to_ascii_lowercase();
-                    lower.contains("<summary") && !lower.trim_start().starts_with("<details")
-                })
+            if {
+                let lower = html.to_ascii_lowercase();
+                lower.contains("<summary") && !lower.trim_start().starts_with("<details")
+            })
         });
 
-        item.node_type = MarkdownNodeType::Details { summary, open: is_open };
+        item.node_type = MarkdownNodeType::Details {
+            summary,
+            open: is_open,
+        };
         item.children = body;
         item.end_line = closing.end_line;
         // Nested containers in the body still need conversion.
@@ -2375,7 +2356,10 @@ mod tests {
             "Third node should be TIP callout"
         );
         assert!(
-            matches!(doc.root.children[3].node_type, MarkdownNodeType::List { .. }),
+            matches!(
+                doc.root.children[3].node_type,
+                MarkdownNodeType::List { .. }
+            ),
             "Fourth node should be a list"
         );
 
@@ -2582,10 +2566,11 @@ mod tests {
         assert_eq!(details.0, "More");
         assert!(!details.1);
         assert!(
-            details.2.children.iter().any(|child| matches!(
-                child.node_type,
-                MarkdownNodeType::Paragraph
-            )),
+            details
+                .2
+                .children
+                .iter()
+                .any(|child| matches!(child.node_type, MarkdownNodeType::Paragraph)),
             "details body should be parsed as markdown"
         );
     }
@@ -2605,10 +2590,10 @@ mod tests {
             .expect("aligned div node");
         assert_eq!(div.0, DivAlign::Center);
         assert!(
-            div.1.children.iter().any(|child| matches!(
-                child.node_type,
-                MarkdownNodeType::Paragraph
-            )),
+            div.1
+                .children
+                .iter()
+                .any(|child| matches!(child.node_type, MarkdownNodeType::Paragraph)),
             "div body should be parsed as markdown"
         );
     }
@@ -2773,10 +2758,8 @@ mod tests {
 
     #[test]
     fn test_html_img_becomes_image_node_with_width() {
-        let doc = parse_markdown(
-            "Text <img src=\"pic.png\" alt=\"shot\" width=\"320\"> tail\n",
-        )
-        .expect("parse");
+        let doc = parse_markdown("Text <img src=\"pic.png\" alt=\"shot\" width=\"320\"> tail\n")
+            .expect("parse");
         let image = find_image(&doc.root).expect("image node");
         match &image.node_type {
             MarkdownNodeType::Image { url, width, .. } => {
@@ -2800,13 +2783,23 @@ mod tests {
 
     #[test]
     fn test_parse_html_img_attributes() {
-        let parsed = parse_html_img("<img src='a b.png' alt=\"x\" width=\"400px\">")
-            .expect("parsed");
+        let parsed =
+            parse_html_img("<img src='a b.png' alt=\"x\" width=\"400px\">").expect("parsed");
         assert_eq!(parsed.0, "a b.png");
         assert_eq!(parsed.1, "x");
         assert_eq!(parsed.3, Some(400));
         assert!(parse_html_img("<div></div>").is_none());
         assert!(parse_html_img("<img alt=\"no src\">").is_none());
+    }
+
+    #[test]
+    fn test_malformed_aligned_div_and_details_no_panic() {
+        let div_doc = parse_markdown("<div align=\"center\"</div>\n").expect("parse div");
+        assert!(!div_doc.root.children.is_empty());
+
+        let details_doc =
+            parse_markdown("<details></details><summary>x</summary>\n").expect("parse details");
+        assert!(!details_doc.root.children.is_empty());
     }
 }
 

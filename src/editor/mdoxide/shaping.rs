@@ -15,8 +15,11 @@
 //!
 //! Deeper visual validation lives in task **89.6** (`RUST_LOG=mdoxide::shaping`).
 
+use egui::{FontData, FontId};
 use harfrust::{BufferFlags, FontRef, ShaperData, UnicodeBuffer};
+use std::collections::HashMap;
 use std::fmt;
+use std::sync::{Arc, Mutex, OnceLock};
 use unicode_script::UnicodeScript;
 
 /// One glyph after shaping, with advances in **points** (same unit as [`egui::FontId::size`]).
@@ -49,25 +52,56 @@ impl fmt::Display for ShapeError {
 
 impl std::error::Error for ShapeError {}
 
-/// Shape `text` with HarfRust using the given TrueType/OpenType bytes.
-///
-/// Positions are scaled from font units using `font_size_pt / units_per_em`.
-/// On success, each output glyph includes HarfBuzz-style `cluster` byte offsets.
-///
-/// Returns an empty vector for empty `text`. For `font_size_pt <= 0.0`, returns `Ok(vec![])`.
-pub fn shape_text(
+const MAX_CACHED_SHAPER_FACES: usize = 64;
+
+struct CachedShaperFace {
+    font_data: Arc<FontData>,
+    shaper_data: ShaperData,
+}
+
+static SHAPER_FACE_CACHE: OnceLock<Mutex<HashMap<usize, Arc<CachedShaperFace>>>> = OnceLock::new();
+
+fn get_or_insert_shaper_face(
+    font_data: Arc<FontData>,
+) -> Result<Arc<CachedShaperFace>, ShapeError> {
+    let key = Arc::as_ptr(&font_data) as usize;
+    let cache = SHAPER_FACE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+    if let Some(entry) = cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned()
+    {
+        return Ok(entry);
+    }
+
+    let font = FontRef::from_index(font_data.font.as_ref(), font_data.index)
+        .map_err(|e| ShapeError::Font(e.to_string()))?;
+    let shaper_data = ShaperData::new(&font);
+    let entry = Arc::new(CachedShaperFace {
+        font_data,
+        shaper_data,
+    });
+
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() >= MAX_CACHED_SHAPER_FACES && !guard.contains_key(&key) {
+        guard.clear();
+    }
+    Ok(guard.entry(key).or_insert_with(|| entry.clone()).clone())
+}
+
+fn shape_with_font_ref(
     text: &str,
-    font_bytes: &[u8],
+    font: &FontRef<'_>,
+    data: &ShaperData,
     font_size_pt: f32,
 ) -> Result<Vec<ShapedGlyph>, ShapeError> {
     if text.is_empty() || font_size_pt <= 0.0 {
         return Ok(Vec::new());
     }
 
-    let font = FontRef::new(font_bytes).map_err(|e| ShapeError::Font(e.to_string()))?;
-
-    let data = ShaperData::new(&font);
-    let shaper = data.shaper(&font).build();
+    let shaper = data.shaper(font).build();
     let upe = shaper.units_per_em();
     if upe <= 0 {
         return Err(ShapeError::InvalidUnitsPerEm);
@@ -99,6 +133,53 @@ pub fn shape_text(
     Ok(glyphs)
 }
 
+/// Shape `text` with HarfRust using a cached [`Arc<FontData>`] and [`ShaperData`].
+pub fn shape_text_with_font_data(
+    text: &str,
+    font_data: Arc<FontData>,
+    font_size_pt: f32,
+) -> Result<Vec<ShapedGlyph>, ShapeError> {
+    if text.is_empty() || font_size_pt <= 0.0 {
+        return Ok(Vec::new());
+    }
+    let entry = get_or_insert_shaper_face(font_data)?;
+    let font = FontRef::from_index(entry.font_data.font.as_ref(), entry.font_data.index)
+        .map_err(|e| ShapeError::Font(e.to_string()))?;
+    shape_with_font_ref(text, &font, &entry.shaper_data, font_size_pt)
+}
+
+/// Shape `text` with HarfRust by selecting the best loaded font for `text` and `font_id`.
+///
+/// Chooses a loaded complex-script font when the text's first strong script is complex,
+/// falling back to the family font resolved from `font_id`.
+pub fn shape_text_for_font_id(
+    text: &str,
+    font_id: &FontId,
+) -> Result<Vec<ShapedGlyph>, ShapeError> {
+    let font_data = crate::fonts::font_data_for_text_shaping(text, font_id);
+    shape_text_with_font_data(text, font_data, font_id.size)
+}
+
+/// Shape `text` with HarfRust using the given TrueType/OpenType bytes.
+///
+/// Positions are scaled from font units using `font_size_pt / units_per_em`.
+/// On success, each output glyph includes HarfBuzz-style `cluster` byte offsets.
+///
+/// Returns an empty vector for empty `text`. For `font_size_pt <= 0.0`, returns `Ok(vec![])`.
+pub fn shape_text(
+    text: &str,
+    font_bytes: &[u8],
+    font_size_pt: f32,
+) -> Result<Vec<ShapedGlyph>, ShapeError> {
+    if text.is_empty() || font_size_pt <= 0.0 {
+        return Ok(Vec::new());
+    }
+
+    let font = FontRef::new(font_bytes).map_err(|e| ShapeError::Font(e.to_string()))?;
+    let data = ShaperData::new(&font);
+    shape_with_font_ref(text, &font, &data, font_size_pt)
+}
+
 /// Sum of horizontal advances (points), useful for width estimates.
 #[must_use]
 #[allow(dead_code)]
@@ -117,6 +198,15 @@ pub struct ShapedCluster {
     pub advance: f32,
 }
 
+#[inline]
+fn floor_char_boundary(text: &str, mut idx: usize) -> usize {
+    idx = idx.min(text.len());
+    while idx > 0 && !text.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
 /// Group shaped glyphs by cluster ID into visual-order clusters with byte ranges.
 ///
 /// Adjacent glyphs sharing the same `cluster` value are merged.  Byte-range boundaries
@@ -127,19 +217,25 @@ pub fn group_clusters(glyphs: &[ShapedGlyph], text_byte_len: usize) -> Vec<Shape
     }
 
     // Merge consecutive glyphs with the same cluster value (visual order).
-    let mut groups: Vec<(u32, f32)> = Vec::new();
+    let mut groups: Vec<(usize, f32)> = Vec::new();
     for g in glyphs {
+        let cluster_byte = (g.cluster as usize).min(text_byte_len);
+        let advance = if g.x_advance.is_finite() {
+            g.x_advance
+        } else {
+            0.0
+        };
         if let Some(last) = groups.last_mut() {
-            if last.0 == g.cluster {
-                last.1 += g.x_advance;
+            if last.0 == cluster_byte {
+                last.1 += advance;
                 continue;
             }
         }
-        groups.push((g.cluster, g.x_advance));
+        groups.push((cluster_byte, advance));
     }
 
     // Sorted unique byte offsets → byte-range boundaries.
-    let mut offsets: Vec<usize> = groups.iter().map(|(c, _)| *c as usize).collect();
+    let mut offsets: Vec<usize> = groups.iter().map(|(c, _)| *c).collect();
     offsets.sort_unstable();
     offsets.dedup();
 
@@ -153,11 +249,11 @@ pub fn group_clusters(glyphs: &[ShapedGlyph], text_byte_len: usize) -> Vec<Shape
     let mut clusters: Vec<ShapedCluster> = groups
         .iter()
         .map(|(cluster_byte, advance)| {
-            let byte_start = *cluster_byte as usize;
+            let byte_start = *cluster_byte;
             ShapedCluster {
                 byte_start,
-                byte_end: byte_end_for(byte_start),
-                advance: *advance,
+                byte_end: byte_end_for(byte_start).max(byte_start),
+                advance: advance.max(0.0),
             }
         })
         .collect();
@@ -168,6 +264,13 @@ pub fn group_clusters(glyphs: &[ShapedGlyph], text_byte_len: usize) -> Vec<Shape
     clusters
 }
 
+fn snap_clusters_to_char_boundaries(text: &str, clusters: &mut [ShapedCluster]) {
+    for c in clusters.iter_mut() {
+        c.byte_start = floor_char_boundary(text, c.byte_start);
+        c.byte_end = floor_char_boundary(text, c.byte_end).max(c.byte_start);
+    }
+}
+
 /// Force clusters to tile `[0..text_byte_len)` without gaps (HarfRust may omit cluster 0 on ligatures).
 fn normalize_cluster_byte_coverage(text_byte_len: usize, clusters: &mut [ShapedCluster]) {
     if clusters.is_empty() {
@@ -175,11 +278,11 @@ fn normalize_cluster_byte_coverage(text_byte_len: usize, clusters: &mut [ShapedC
     }
     clusters[0].byte_start = 0;
     for i in 0..clusters.len().saturating_sub(1) {
-        let next_start = clusters[i + 1].byte_start;
-        clusters[i].byte_end = next_start;
+        let next_start = clusters[i + 1].byte_start.min(text_byte_len);
+        clusters[i].byte_end = next_start.max(clusters[i].byte_start);
     }
     if let Some(last) = clusters.last_mut() {
-        last.byte_end = text_byte_len;
+        last.byte_end = text_byte_len.max(last.byte_start);
     }
 }
 
@@ -192,7 +295,20 @@ pub fn shape_line_clusters(
     font_size_pt: f32,
 ) -> Result<Vec<ShapedCluster>, ShapeError> {
     let glyphs = shape_text(text, font_bytes, font_size_pt)?;
-    Ok(group_clusters(&glyphs, text.len()))
+    let mut clusters = group_clusters(&glyphs, text.len());
+    snap_clusters_to_char_boundaries(text, &mut clusters);
+    Ok(clusters)
+}
+
+/// Shape `text` using [`shape_text_for_font_id`] and return char-boundary-safe clusters.
+pub fn shape_line_clusters_for_font_id(
+    text: &str,
+    font_id: &FontId,
+) -> Result<Vec<ShapedCluster>, ShapeError> {
+    let glyphs = shape_text_for_font_id(text, font_id)?;
+    let mut clusters = group_clusters(&glyphs, text.len());
+    snap_clusters_to_char_boundaries(text, &mut clusters);
+    Ok(clusters)
 }
 
 /// Returns true when cluster byte ranges are monotonic, non-overlapping, and cover `text`.
@@ -246,14 +362,17 @@ pub fn column_to_x_offset(text: &str, clusters: &[ShapedCluster], char_column: u
 
     let mut x: f32 = 0.0;
     for cluster in clusters {
-        if byte_offset <= cluster.byte_start {
+        let start = floor_char_boundary(text, cluster.byte_start);
+        let end = floor_char_boundary(text, cluster.byte_end).max(start);
+        if byte_offset <= start {
             return x;
         }
-        if byte_offset >= cluster.byte_end {
+        if byte_offset >= end {
             x += cluster.advance;
         } else {
-            let cluster_chars = text[cluster.byte_start..cluster.byte_end].chars().count();
-            let chars_into = text[cluster.byte_start..byte_offset].chars().count();
+            let safe_offset = floor_char_boundary(text, byte_offset).clamp(start, end);
+            let cluster_chars = text[start..end].chars().count();
+            let chars_into = text[start..safe_offset].chars().count();
             if cluster_chars > 0 {
                 x += cluster.advance * (chars_into as f32 / cluster_chars as f32);
             }
@@ -279,20 +398,20 @@ pub fn x_to_column(text: &str, clusters: &[ShapedCluster], x: f32) -> usize {
 
     for cluster in clusters {
         let next_x = cumulative + cluster.advance;
-        let end = cluster.byte_end.min(text.len());
-        let start = cluster.byte_start.min(end);
+        let end = floor_char_boundary(text, cluster.byte_end);
+        let start = floor_char_boundary(text, cluster.byte_start).min(end);
         let cluster_chars = text[start..end].chars().count();
 
         if x < next_x {
-            if cluster_chars <= 1 {
-                let mid = cumulative + cluster.advance / 2.0;
+            if cluster_chars <= 1 || cluster.advance <= f32::EPSILON {
+                let mid = cumulative + cluster.advance * 0.5;
                 return if x < mid {
                     char_col
                 } else {
                     char_col + cluster_chars
                 };
             }
-            let frac = (x - cumulative) / cluster.advance;
+            let frac = ((x - cumulative) / cluster.advance).clamp(0.0, 1.0);
             let chars_in = (frac * cluster_chars as f32).round() as usize;
             return char_col + chars_in.min(cluster_chars);
         }
@@ -681,5 +800,64 @@ mod tests {
         let text = "\u{0939}\u{093F}\u{0928}\u{094D}\u{0926}\u{0940}"; // Hindi "Hindi"
         let cs = shape_line_clusters(text, inter_bytes(), 14.0).unwrap();
         assert!(validate_cluster_byte_ranges(text, &cs));
+    }
+
+    #[test]
+    fn x_to_column_zero_advance_cluster_no_nan_or_panic() {
+        let text = "ab";
+        let clusters = vec![ShapedCluster {
+            byte_start: 0,
+            byte_end: 2,
+            advance: f32::EPSILON * 0.5,
+        }];
+        assert_eq!(x_to_column(text, &clusters, 0.0), 0);
+        assert_eq!(x_to_column(text, &clusters, f32::EPSILON * 0.1), 0);
+        assert_eq!(x_to_column(text, &clusters, f32::EPSILON * 0.4), 2);
+    }
+
+    #[test]
+    fn x_to_column_non_char_boundary_no_panic() {
+        // "中" is 3 UTF-8 bytes; mid-character offsets must clamp safely.
+        let text = "中a";
+        let clusters = vec![
+            ShapedCluster {
+                byte_start: 0,
+                byte_end: 1,
+                advance: 8.0,
+            },
+            ShapedCluster {
+                byte_start: 1,
+                byte_end: 4,
+                advance: 12.0,
+            },
+        ];
+        let col = x_to_column(text, &clusters, 10.0);
+        assert!(col <= text.chars().count());
+    }
+
+    #[test]
+    fn group_clusters_clamps_out_of_bounds_cluster() {
+        let glyphs = vec![ShapedGlyph {
+            glyph_id: 1,
+            cluster: 99,
+            x_advance: 6.0,
+            x_offset: 0.0,
+            y_offset: 0.0,
+        }];
+        let cs = group_clusters(&glyphs, 3);
+        assert_eq!(cs.len(), 1);
+        assert_eq!(cs[0].byte_start, 0);
+        assert_eq!(cs[0].byte_end, 3);
+    }
+
+    #[test]
+    fn shape_text_for_font_id_caches_shaper_face() {
+        let font_id = FontId::proportional(14.0);
+        let first = shape_text_for_font_id("Hello", &font_id).expect("first shape");
+        let second = shape_text_for_font_id("World", &font_id).expect("cached shape");
+        assert!(!first.is_empty());
+        assert!(!second.is_empty());
+        let cache = SHAPER_FACE_CACHE.get().expect("cache initialized");
+        assert!(!cache.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
     }
 }

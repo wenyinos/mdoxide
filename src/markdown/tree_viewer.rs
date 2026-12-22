@@ -29,10 +29,13 @@ use crate::ui::phosphor_icons::{
     phosphor_rich_text, CARET_DOWN, CARET_RIGHT, CHECK, CLIPBOARD, WARNING,
 };
 
-/// Blake3 digest of UTF-8 tab content — single hash compare per frame when caches are warm.
+/// Maximum nesting depth for tree parsing and traversal to prevent stack overflow.
+const MAX_TREE_DEPTH: usize = 128;
+
+/// FNV-1a 64-bit digest of UTF-8 tab content — single fast hash compare per frame when caches are warm.
 #[inline]
-fn blake3_content_hash(content: &str) -> [u8; 32] {
-    *blake3::hash(content.as_bytes()).as_bytes()
+fn fnv1a_content_hash(content: &str) -> u64 {
+    crate::string_utils::fnv1a_64(content.as_bytes())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -250,6 +253,13 @@ fn parse_json(content: &str) -> Result<TreeNode, ParseError> {
 }
 
 fn json_to_tree(value: &serde_json::Value) -> TreeNode {
+    json_to_tree_depth(value, 0)
+}
+
+fn json_to_tree_depth(value: &serde_json::Value, depth: usize) -> TreeNode {
+    if depth >= MAX_TREE_DEPTH {
+        return TreeNode::String(format!("<max depth {} reached>", MAX_TREE_DEPTH));
+    }
     match value {
         serde_json::Value::Null => TreeNode::Null,
         serde_json::Value::Bool(b) => TreeNode::Bool(*b),
@@ -263,10 +273,14 @@ fn json_to_tree(value: &serde_json::Value) -> TreeNode {
             }
         }
         serde_json::Value::String(s) => TreeNode::String(s.clone()),
-        serde_json::Value::Array(arr) => TreeNode::Array(arr.iter().map(json_to_tree).collect()),
+        serde_json::Value::Array(arr) => TreeNode::Array(
+            arr.iter()
+                .map(|v| json_to_tree_depth(v, depth + 1))
+                .collect(),
+        ),
         serde_json::Value::Object(obj) => TreeNode::Object(
             obj.iter()
-                .map(|(k, v)| (k.clone(), json_to_tree(v)))
+                .map(|(k, v)| (k.clone(), json_to_tree_depth(v, depth + 1)))
                 .collect(),
         ),
     }
@@ -285,6 +299,13 @@ fn parse_yaml(content: &str) -> Result<TreeNode, ParseError> {
 }
 
 fn yaml_to_tree(value: &serde_yaml::Value) -> TreeNode {
+    yaml_to_tree_depth(value, 0)
+}
+
+fn yaml_to_tree_depth(value: &serde_yaml::Value, depth: usize) -> TreeNode {
+    if depth >= MAX_TREE_DEPTH {
+        return TreeNode::String(format!("<max depth {} reached>", MAX_TREE_DEPTH));
+    }
     match value {
         serde_yaml::Value::Null => TreeNode::Null,
         serde_yaml::Value::Bool(b) => TreeNode::Bool(*b),
@@ -298,7 +319,11 @@ fn yaml_to_tree(value: &serde_yaml::Value) -> TreeNode {
             }
         }
         serde_yaml::Value::String(s) => TreeNode::String(s.clone()),
-        serde_yaml::Value::Sequence(seq) => TreeNode::Array(seq.iter().map(yaml_to_tree).collect()),
+        serde_yaml::Value::Sequence(seq) => TreeNode::Array(
+            seq.iter()
+                .map(|v| yaml_to_tree_depth(v, depth + 1))
+                .collect(),
+        ),
         serde_yaml::Value::Mapping(map) => TreeNode::Object(
             map.iter()
                 .map(|(k, v)| {
@@ -306,13 +331,13 @@ fn yaml_to_tree(value: &serde_yaml::Value) -> TreeNode {
                         serde_yaml::Value::String(s) => s.clone(),
                         _ => format!("{:?}", k),
                     };
-                    (key, yaml_to_tree(v))
+                    (key, yaml_to_tree_depth(v, depth + 1))
                 })
                 .collect(),
         ),
         serde_yaml::Value::Tagged(tagged) => {
             // Handle tagged values by just using the value
-            yaml_to_tree(&tagged.value)
+            yaml_to_tree_depth(&tagged.value, depth + 1)
         }
     }
 }
@@ -330,17 +355,28 @@ fn parse_toml(content: &str) -> Result<TreeNode, ParseError> {
 }
 
 fn toml_to_tree(value: &toml::Value) -> TreeNode {
+    toml_to_tree_depth(value, 0)
+}
+
+fn toml_to_tree_depth(value: &toml::Value, depth: usize) -> TreeNode {
+    if depth >= MAX_TREE_DEPTH {
+        return TreeNode::String(format!("<max depth {} reached>", MAX_TREE_DEPTH));
+    }
     match value {
         toml::Value::String(s) => TreeNode::String(s.clone()),
         toml::Value::Integer(i) => TreeNode::Integer(*i),
         toml::Value::Float(f) => TreeNode::Float(*f),
         toml::Value::Boolean(b) => TreeNode::Bool(*b),
         toml::Value::Datetime(dt) => TreeNode::String(dt.to_string()),
-        toml::Value::Array(arr) => TreeNode::Array(arr.iter().map(toml_to_tree).collect()),
+        toml::Value::Array(arr) => TreeNode::Array(
+            arr.iter()
+                .map(|v| toml_to_tree_depth(v, depth + 1))
+                .collect(),
+        ),
         toml::Value::Table(table) => TreeNode::Object(
             table
                 .iter()
-                .map(|(k, v)| (k.clone(), toml_to_tree(v)))
+                .map(|(k, v)| (k.clone(), toml_to_tree_depth(v, depth + 1)))
                 .collect(),
         ),
     }
@@ -464,16 +500,19 @@ pub struct TreeViewerState {
     pub show_raw: bool,
     /// Large file warning dismissed
     large_file_warning_dismissed: bool,
+    /// Default max expanded depth when no explicit entry exists in `expanded`
+    /// (used to keep large files collapsed beyond depth 2 on initial load).
+    default_expand_max_depth: Option<usize>,
     /// Cached raw view buffer — rebuilt only when `raw_view_text_hash` mismatches content.
     raw_view_text: Option<String>,
-    /// Blake3 hash of tab content when `raw_view_text` was last built.
-    raw_view_text_hash: [u8; 32],
+    /// FNV-1a hash of tab content when `raw_view_text` was last built.
+    raw_view_text_hash: u64,
     /// Parsed tree for the current content + file type.
     cached_tree: Option<TreeNode>,
     /// Last parse error when structured parse failed.
     cached_parse_error: Option<ParseError>,
-    /// Blake3 hash when parse cache was last filled.
-    parsed_content_hash: [u8; 32],
+    /// FNV-1a hash when parse cache was last filled.
+    parsed_content_hash: u64,
     /// File type used for `cached_tree` / `cached_parse_error`.
     parsed_file_type: Option<StructuredFileType>,
 }
@@ -485,38 +524,58 @@ impl TreeViewerState {
 
     /// Check if a path is expanded.
     pub fn is_expanded(&self, path: &str) -> bool {
-        *self.expanded.get(path).unwrap_or(&true) // Default to expanded
+        self.is_expanded_at_depth(path, 0)
+    }
+
+    /// Check if a path is expanded at `depth`.
+    pub fn is_expanded_at_depth(&self, path: &str, depth: usize) -> bool {
+        if let Some(&explicit) = self.expanded.get(path) {
+            return explicit;
+        }
+        match self.default_expand_max_depth {
+            Some(max_d) => depth <= max_d,
+            None => true,
+        }
     }
 
     /// Toggle expansion state.
     pub fn toggle_expanded(&mut self, path: &str) {
-        let current = self.is_expanded(path);
+        self.toggle_expanded_at_depth(path, 0);
+    }
+
+    /// Toggle expansion state at `depth`.
+    pub fn toggle_expanded_at_depth(&mut self, path: &str, depth: usize) {
+        let current = self.is_expanded_at_depth(path, depth);
         self.expanded.insert(path.to_string(), !current);
     }
 
     /// Expand all nodes.
     pub fn expand_all(&mut self) {
+        self.default_expand_max_depth = None;
         self.expanded.clear(); // Will use default (expanded)
     }
 
     /// Collapse all nodes.
     pub fn collapse_all(&mut self, root: &TreeNode) {
         self.expanded.clear();
-        self.collapse_recursive(root, "root");
+        self.collapse_recursive(root, "root", 0);
     }
 
-    fn collapse_recursive(&mut self, node: &TreeNode, path: &str) {
+    fn collapse_recursive(&mut self, node: &TreeNode, path: &str, depth: usize) {
+        if depth >= MAX_TREE_DEPTH {
+            return;
+        }
         match node {
             TreeNode::Array(arr) => {
                 self.expanded.insert(path.to_string(), false);
                 for (i, child) in arr.iter().enumerate() {
-                    self.collapse_recursive(child, &format!("{}.{}", path, i));
+                    self.collapse_recursive(child, &format!("{}.{}", path, i), depth + 1);
                 }
             }
             TreeNode::Object(obj) => {
                 self.expanded.insert(path.to_string(), false);
                 for (key, child) in obj {
-                    self.collapse_recursive(child, &format!("{}.{}", path, key));
+                    self.collapse_recursive(child, &format!("{}.{}", path, key), depth + 1);
                 }
             }
             _ => {}
@@ -659,7 +718,7 @@ impl<'a> TreeViewer<'a> {
             scroll_offset: 0.0,
         };
 
-        let content_hash = blake3_content_hash(self.content);
+        let content_hash = fnv1a_content_hash(self.content);
         self.ensure_parse_cache(content_hash);
 
         // Large file warning
@@ -751,17 +810,21 @@ impl<'a> TreeViewer<'a> {
     }
 
     /// Refresh structured parse cache when content or file type changes.
-    fn ensure_parse_cache(&mut self, content_hash: [u8; 32]) {
+    fn ensure_parse_cache(&mut self, content_hash: u64) {
         if content_hash == self.state.parsed_content_hash
             && self.state.parsed_file_type == Some(self.file_type)
         {
             return;
         }
+        let is_initial_load = self.state.parsed_file_type.is_none();
         self.state.cached_tree = None;
         self.state.cached_parse_error = None;
         match parse_structured_content(self.content, self.file_type) {
             Ok(tree) => self.state.cached_tree = Some(tree),
             Err(e) => self.state.cached_parse_error = Some(e),
+        }
+        if is_initial_load && self.content.len() > LARGE_FILE_THRESHOLD {
+            self.state.default_expand_max_depth = Some(2);
         }
         self.state.parsed_content_hash = content_hash;
         self.state.parsed_file_type = Some(self.file_type);
@@ -775,12 +838,7 @@ impl<'a> TreeViewer<'a> {
         ui.separator();
     }
 
-    fn show_raw_view(
-        &mut self,
-        ui: &mut Ui,
-        _colors: &TreeViewerColors,
-        content_hash: [u8; 32],
-    ) -> f32 {
+    fn show_raw_view(&mut self, ui: &mut Ui, _colors: &TreeViewerColors, content_hash: u64) -> f32 {
         if content_hash != self.state.raw_view_text_hash {
             self.state.raw_view_text = Some(self.content.clone());
             self.state.raw_view_text_hash = content_hash;
@@ -818,12 +876,78 @@ impl<'a> TreeViewer<'a> {
             scroll_offset: 0.0,
         };
 
+        let mut visible_rows = Vec::new();
+        collect_visible_rows(
+            tree,
+            "root",
+            "",
+            0,
+            &mut Vec::new(),
+            self.state,
+            &mut visible_rows,
+        );
+
+        let row_height = ui.text_style_height(&egui::TextStyle::Body).max(18.0) + 4.0;
         let scroll_output = ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
+            .show_rows(ui, row_height, visible_rows.len(), |ui, row_range| {
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
 
-                let changed = self.render_node(ui, tree, "root", "", colors, 0);
+                let mut changed = false;
+                for row_idx in row_range {
+                    let row = &visible_rows[row_idx];
+                    let indent = row.depth as f32 * 16.0;
+                    match row.kind {
+                        VisibleRowKind::Array { count, expanded } => {
+                            ui.horizontal(|ui| {
+                                ui.add_space(indent);
+                                if ui
+                                    .small_button(phosphor_rich_text(
+                                        if expanded { CARET_DOWN } else { CARET_RIGHT },
+                                        10.0,
+                                    ))
+                                    .clicked()
+                                {
+                                    self.state.toggle_expanded_at_depth(&row.path, row.depth);
+                                }
+                                if !row.key.is_empty() {
+                                    ui.colored_label(colors.key, format!("{}:", row.key));
+                                }
+                                ui.colored_label(colors.bracket, format!("[{} items]", count));
+                                self.add_context_menu(ui, &row.path, colors);
+                            });
+                        }
+                        VisibleRowKind::Object { count, expanded } => {
+                            ui.horizontal(|ui| {
+                                ui.add_space(indent);
+                                if ui
+                                    .small_button(phosphor_rich_text(
+                                        if expanded { CARET_DOWN } else { CARET_RIGHT },
+                                        10.0,
+                                    ))
+                                    .clicked()
+                                {
+                                    self.state.toggle_expanded_at_depth(&row.path, row.depth);
+                                }
+                                if !row.key.is_empty() {
+                                    ui.colored_label(colors.key, format!("{}:", row.key));
+                                }
+                                ui.colored_label(
+                                    colors.bracket,
+                                    format!("{{...}} ({} keys)", count),
+                                );
+                                self.add_context_menu(ui, &row.path, colors);
+                            });
+                        }
+                        VisibleRowKind::Leaf => {
+                            if let Some(leaf) = find_node_mut(tree, &row.indices) {
+                                if self.render_leaf(ui, leaf, &row.path, &row.key, colors, indent) {
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
                 output.changed = changed;
             });
 
@@ -831,7 +955,119 @@ impl<'a> TreeViewer<'a> {
 
         output
     }
+}
 
+#[derive(Debug, Clone, Copy)]
+enum VisibleRowKind {
+    Array { count: usize, expanded: bool },
+    Object { count: usize, expanded: bool },
+    Leaf,
+}
+
+struct VisibleTreeRow {
+    path: String,
+    key: String,
+    depth: usize,
+    indices: Vec<usize>,
+    kind: VisibleRowKind,
+}
+
+fn collect_visible_rows(
+    node: &TreeNode,
+    path: &str,
+    key: &str,
+    depth: usize,
+    indices: &mut Vec<usize>,
+    state: &TreeViewerState,
+    out: &mut Vec<VisibleTreeRow>,
+) {
+    if depth >= MAX_TREE_DEPTH {
+        return;
+    }
+    match node {
+        TreeNode::Array(arr) => {
+            let expanded = state.is_expanded_at_depth(path, depth);
+            out.push(VisibleTreeRow {
+                path: path.to_string(),
+                key: key.to_string(),
+                depth,
+                indices: indices.clone(),
+                kind: VisibleRowKind::Array {
+                    count: arr.len(),
+                    expanded,
+                },
+            });
+            if expanded {
+                for (i, child) in arr.iter().enumerate() {
+                    indices.push(i);
+                    let child_path = format!("{}.{}", path, i);
+                    let child_key = format!("[{}]", i);
+                    collect_visible_rows(
+                        child,
+                        &child_path,
+                        &child_key,
+                        depth + 1,
+                        indices,
+                        state,
+                        out,
+                    );
+                    indices.pop();
+                }
+            }
+        }
+        TreeNode::Object(obj) => {
+            let expanded = state.is_expanded_at_depth(path, depth);
+            out.push(VisibleTreeRow {
+                path: path.to_string(),
+                key: key.to_string(),
+                depth,
+                indices: indices.clone(),
+                kind: VisibleRowKind::Object {
+                    count: obj.len(),
+                    expanded,
+                },
+            });
+            if expanded {
+                for (i, (child_key, child_node)) in obj.iter().enumerate() {
+                    indices.push(i);
+                    let child_path = format!("{}.{}", path, child_key);
+                    collect_visible_rows(
+                        child_node,
+                        &child_path,
+                        child_key,
+                        depth + 1,
+                        indices,
+                        state,
+                        out,
+                    );
+                    indices.pop();
+                }
+            }
+        }
+        _ => {
+            out.push(VisibleTreeRow {
+                path: path.to_string(),
+                key: key.to_string(),
+                depth,
+                indices: indices.clone(),
+                kind: VisibleRowKind::Leaf,
+            });
+        }
+    }
+}
+
+fn find_node_mut<'a>(mut current: &'a mut TreeNode, indices: &[usize]) -> Option<&'a mut TreeNode> {
+    for &idx in indices {
+        current = match current {
+            TreeNode::Array(arr) => arr.get_mut(idx)?,
+            TreeNode::Object(obj) => &mut obj.get_mut(idx)?.1,
+            _ => return None,
+        };
+    }
+    Some(current)
+}
+
+impl<'a> TreeViewer<'a> {
     /// Render a single tree node recursively.
     /// Returns true if the node was modified.
     fn render_node(
@@ -1276,9 +1512,56 @@ enabled = true
     }
 
     #[test]
-    fn test_blake3_content_hash_stable_and_sensitive() {
-        let a = blake3_content_hash("{\"x\":1}");
-        assert_eq!(a, blake3_content_hash("{\"x\":1}"));
-        assert_ne!(a, blake3_content_hash("{\"x\":2}"));
+    fn test_fnv1a_content_hash_stable_and_sensitive() {
+        let a = fnv1a_content_hash("{\"x\":1}");
+        assert_eq!(a, fnv1a_content_hash("{\"x\":1}"));
+        assert_ne!(a, fnv1a_content_hash("{\"x\":2}"));
+    }
+
+    #[test]
+    fn test_tree_max_depth_guard() {
+        // 1. Deep JSON exceeding serde_json's recursion limit must fail cleanly without stack overflow.
+        let depth = MAX_TREE_DEPTH + 16;
+        let mut json = String::new();
+        for _ in 0..depth {
+            json.push_str("{\"a\":");
+        }
+        json.push('1');
+        for _ in 0..depth {
+            json.push('}');
+        }
+        assert!(
+            parse_json(&json).is_err(),
+            "JSON deeper than MAX_TREE_DEPTH should be rejected safely"
+        );
+
+        // 2. json_to_tree_depth itself must truncate nesting at MAX_TREE_DEPTH.
+        let mut value = serde_json::json!(1);
+        for _ in 0..(MAX_TREE_DEPTH + 8) {
+            value = serde_json::json!({ "a": value });
+        }
+        let tree = json_to_tree(&value);
+        let mut cur = &tree;
+        let mut observed_depth = 0usize;
+        while let TreeNode::Object(obj) = cur {
+            observed_depth += 1;
+            cur = &obj[0].1;
+        }
+        assert_eq!(observed_depth, MAX_TREE_DEPTH);
+        assert!(matches!(cur, TreeNode::String(_)));
+    }
+
+    #[test]
+    fn test_collect_visible_rows_respects_default_expand_max_depth() {
+        let json = r#"{"a":{"b":{"c":{"d":1}}}}"#;
+        let tree = parse_json(json).unwrap();
+        let mut state = TreeViewerState::new();
+        state.default_expand_max_depth = Some(2);
+
+        let mut rows = Vec::new();
+        collect_visible_rows(&tree, "root", "", 0, &mut Vec::new(), &state, &mut rows);
+        // Depth 0 (root), 1 (a), 2 (b), 3 (c, collapsed) -> 4 visible rows; d is hidden.
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.last().unwrap().key, "c");
     }
 }

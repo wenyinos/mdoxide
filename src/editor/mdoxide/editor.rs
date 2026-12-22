@@ -25,20 +25,19 @@
 
 use std::sync::Arc;
 
-use egui::{Color32, Context, EventFilter, FontId, ImeEvent, Response, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, Context, EventFilter, FontId, Response, Sense, Stroke, Ui, Vec2};
 
 use super::buffer::TextBuffer;
 use super::cursor::{Cursor, Selection};
 use super::grapheme;
 use super::input::{InputHandler, InputResult};
-use super::line_cache::{HighlightedSegment, LineCache};
+use super::line_cache::LineCache;
 use super::rendering::{cursor as cursor_render, gutter, text as text_render};
 use super::view::ViewState;
 
 // Import syntax highlighting, font utilities, fold state, and nav buttons
 use crate::config::EditorFont;
 use crate::fonts;
-use crate::markdown::syntax::{highlight_code, highlight_code_with_theme};
 use crate::state::{FoldState, LineEnding};
 use crate::ui::{render_nav_buttons, NavAction};
 use rust_i18n::t;
@@ -90,9 +89,13 @@ pub struct MDOxideEditor {
     /// Linux middle-click primary-selection paste.
     pub(crate) middle_click_paste_enabled: bool,
     /// Last primary selection text published from this editor.
-    primary_last_published: Option<String>,
+    pub(super) primary_last_published: Option<String>,
+    /// Last primary selection character range `(start, end)` published or checked.
+    pub(super) primary_last_range: Option<(usize, usize)>,
+    /// Buffer content version when primary selection was last published.
+    pub(super) primary_last_content_version: u64,
     /// When the last primary selection publish was attempted.
-    primary_last_publish: Option<std::time::Instant>,
+    pub(super) primary_last_publish: Option<std::time::Instant>,
     /// Viewport state for virtual scrolling.
     pub(crate) view: ViewState,
     /// Galley cache for efficient rendering.
@@ -247,6 +250,8 @@ impl MDOxideEditor {
             use_spaces_for_tab: true,
             middle_click_paste_enabled: true,
             primary_last_published: None,
+            primary_last_range: None,
+            primary_last_content_version: 0,
             primary_last_publish: None,
             view: ViewState::new(),
             line_cache: LineCache::new(),
@@ -324,6 +329,8 @@ impl MDOxideEditor {
             use_spaces_for_tab: true,
             middle_click_paste_enabled: true,
             primary_last_published: None,
+            primary_last_range: None,
+            primary_last_content_version: 0,
             primary_last_publish: None,
             view: ViewState::new(),
             line_cache: LineCache::new(),
@@ -548,7 +555,7 @@ impl MDOxideEditor {
     }
 
     /// Returns a mutable reference to the primary selection.
-    fn primary_selection_mut(&mut self) -> &mut Selection {
+    pub(super) fn primary_selection_mut(&mut self) -> &mut Selection {
         // Ensure primary_selection_index is valid
         if self.primary_selection_index >= self.selections.len() {
             self.primary_selection_index = self.selections.len().saturating_sub(1);
@@ -612,7 +619,7 @@ impl MDOxideEditor {
     }
 
     /// Sorts selections by position and merges overlapping ones.
-    fn merge_overlapping_selections(&mut self) {
+    pub(super) fn merge_overlapping_selections(&mut self) {
         if self.selections.len() <= 1 {
             return;
         }
@@ -656,18 +663,6 @@ impl MDOxideEditor {
         }
 
         self.selections = merged;
-    }
-
-    /// Clamps a cursor position to valid bounds.
-    fn clamp_cursor(&self, cursor: Cursor) -> Cursor {
-        let line = cursor.line.min(self.buffer.line_count().saturating_sub(1));
-        let line_len = self
-            .buffer
-            .get_line(line)
-            .map(|l| l.trim_end_matches(['\r', '\n']).chars().count())
-            .unwrap_or(0);
-        let column = cursor.column.min(line_len);
-        Cursor::new(line, column)
     }
 
     /// Returns selected text. With a single range, returns that range's text.
@@ -757,669 +752,21 @@ impl MDOxideEditor {
         result
     }
 
-    /// Deletes text from all selections that have a range.
-    /// Returns true if any text was deleted.
-    ///
-    /// For multi-cursor: processes selections in reverse order (highest position first)
-    /// to avoid invalidating earlier positions when deleting.
-    pub fn delete_selection(&mut self) -> bool {
-        // Check if any selection has a range
-        if !self.has_any_selection() {
-            return false;
-        }
-
-        // Collect all selections with ranges, sorted by start position (descending)
-        let mut selections_to_delete: Vec<(usize, Selection)> = self
-            .selections
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.is_range())
-            .map(|(i, s)| (i, *s))
-            .collect();
-
-        if selections_to_delete.is_empty() {
-            return false;
-        }
-
-        // Sort by start position descending (delete from end first to preserve positions)
-        selections_to_delete.sort_by(|a, b| {
-            let (a_start, _) = a.1.ordered();
-            let (b_start, _) = b.1.ordered();
-            b_start.cmp(&a_start)
-        });
-
-        // Delete each selection (from end to beginning)
-        for (_, selection) in &selections_to_delete {
-            let (start, end) = selection.ordered();
-            let start_pos = InputHandler::cursor_to_char_pos(&self.buffer, &start);
-            let end_pos = InputHandler::cursor_to_char_pos(&self.buffer, &end);
-            let len = end_pos.saturating_sub(start_pos);
-
-            if len > 0 {
-                self.buffer.remove(start_pos, len);
-            }
-        }
-
-        // Update all selections to collapsed at their start positions
-        // Need to recalculate positions after deletions
-        let mut new_selections = Vec::with_capacity(self.selections.len());
-        let mut offset_adjustment: isize = 0;
-
-        // Sort original selections by start position (ascending) for offset calculation
-        let mut indexed_selections: Vec<(usize, Selection)> = self
-            .selections
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (i, *s))
-            .collect();
-        indexed_selections.sort_by(|a, b| {
-            let (a_start, _) = a.1.ordered();
-            let (b_start, _) = b.1.ordered();
-            a_start.cmp(&b_start)
-        });
-
-        for (_, selection) in indexed_selections {
-            let (start, end) = selection.ordered();
-            if selection.is_range() {
-                // This selection was deleted - collapse to start with offset adjustment
-                let adjusted_line = start.line;
-                let adjusted_col = if offset_adjustment >= 0 {
-                    start.column
-                } else {
-                    start.column.saturating_sub((-offset_adjustment) as usize)
-                };
-                new_selections.push(Selection::collapsed(Cursor::new(
-                    adjusted_line,
-                    adjusted_col,
-                )));
-
-                // Calculate how many characters were deleted
-                let start_pos = InputHandler::cursor_to_char_pos(&self.buffer, &start);
-                let end_pos_original = InputHandler::cursor_to_char_pos(&self.buffer, &end);
-                offset_adjustment -= end_pos_original as isize - start_pos as isize;
-            } else {
-                // No range - just adjust position based on prior deletions
-                new_selections.push(selection);
-            }
-        }
-
-        self.selections = if new_selections.is_empty() {
-            vec![Selection::start()]
-        } else {
-            new_selections
-        };
-
-        // Clamp primary index
-        if self.primary_selection_index >= self.selections.len() {
-            self.primary_selection_index = self.selections.len().saturating_sub(1);
-        }
-
-        self.merge_overlapping_selections();
-        self.content_dirty = true;
-        true
-    }
-
-    /// Applies a markdown formatting command to the current selection or cursor position.
-    ///
-    /// This method integrates with the markdown formatting module to apply formatting
-    /// like bold, italic, headings, lists, etc. It handles:
-    /// - Selection wrapping (e.g., selecting "text" and pressing Bold → "**text**")
-    /// - Cursor insertion (e.g., no selection + heading → adds "# " at line start)
-    /// - Toggle behavior (e.g., selecting "**text**" and pressing Bold → "text")
-    ///
-    /// # Arguments
-    /// * `cmd` - The markdown formatting command to apply
-    ///
-    /// # Returns
-    /// `true` if the formatting was applied, `false` if not (e.g., no selection for inline formats)
-    ///
-    /// # Example
-    /// ```rust,ignore
-    /// use crate::markdown::formatting::MarkdownFormatCommand;
-    ///
-    /// // Apply bold formatting to selected text
-    /// editor.set_selection(Selection::new(Cursor::new(0, 0), Cursor::new(0, 5)));
-    /// editor.apply_markdown_format(MarkdownFormatCommand::Bold);
-    /// ```
-    pub fn apply_markdown_format(
-        &mut self,
-        cmd: crate::markdown::formatting::MarkdownFormatCommand,
-    ) -> bool {
-        use crate::markdown::formatting::apply_raw_format;
-
-        // Get the full text content
-        let content = self.buffer.to_string();
-
-        // Get selection as character indices, then convert to byte indices
-        // (apply_raw_format works with byte indices for string slicing)
-        let selection = self.primary_selection();
-        let (start_cursor, end_cursor) = selection.ordered();
-        let start_char = InputHandler::cursor_to_char_pos(&self.buffer, &start_cursor);
-        let end_char = InputHandler::cursor_to_char_pos(&self.buffer, &end_cursor);
-
-        // Convert character indices to byte indices for the formatting function
-        let start_byte = crate::string_utils::char_index_to_byte_index(&content, start_char);
-        let end_byte = crate::string_utils::char_index_to_byte_index(&content, end_char);
-
-        // Apply the formatting (uses byte indices)
-        let result = apply_raw_format(&content, Some((start_byte, end_byte)), cmd);
-
-        // If formatting was not applied (e.g., no selection for inline format), return early
-        if !result.applied && result.text == content {
-            return false;
-        }
-
-        // Replace buffer content
-        let old_len = self.buffer.len();
-        if old_len > 0 {
-            self.buffer.remove(0, old_len);
-        }
-        self.buffer.insert(0, &result.text);
-
-        // Update cursor/selection based on result
-        // IMPORTANT: result.cursor and result.selection are in BYTE positions,
-        // but char_pos_to_cursor expects CHARACTER positions. Convert first!
-        if let Some((sel_start_byte, sel_end_byte)) = result.selection {
-            // Convert byte positions to character positions
-            let sel_start_char =
-                crate::string_utils::byte_index_to_char_index(&result.text, sel_start_byte);
-            let sel_end_char =
-                crate::string_utils::byte_index_to_char_index(&result.text, sel_end_byte);
-            let start_cursor = self.char_pos_to_cursor(sel_start_char);
-            let end_cursor = self.char_pos_to_cursor(sel_end_char);
-            self.set_selection(Selection::new(start_cursor, end_cursor));
-        } else {
-            // Convert byte position to character position
-            let cursor_char =
-                crate::string_utils::byte_index_to_char_index(&result.text, result.cursor);
-            let new_cursor = self.char_pos_to_cursor(cursor_char);
-            self.set_cursor(new_cursor);
-        }
-
-        // Ensure the cursor is visible
-        self.view
-            .ensure_line_visible(self.primary_selection().head.line, self.buffer.line_count());
-
-        self.content_dirty = true;
-        true
-    }
-
-    /// Applies a markdown formatting command using a pre-captured selection.
-    ///
-    /// This variant is used when the selection was captured earlier (e.g., at button click time)
-    /// to avoid issues where the selection might have changed by the time formatting is applied.
-    ///
-    /// # Arguments
-    /// * `cmd` - The markdown formatting command to apply
-    /// * `captured_selection` - Pre-captured selection as (start_char, end_char)
-    ///
-    /// # Returns
-    /// `true` if the formatting was applied, `false` if not
-    pub fn apply_markdown_format_with_selection(
-        &mut self,
-        cmd: crate::markdown::formatting::MarkdownFormatCommand,
-        captured_selection: (usize, usize),
-    ) -> bool {
-        use crate::markdown::formatting::apply_raw_format;
-
-        // Get the full text content
-        let content = self.buffer.to_string();
-
-        // Use the pre-captured selection (in BYTE indices)
-        let (start_byte, end_byte) = captured_selection;
-
-        // Debug: show what we're formatting (using safe slicing)
-        let selected_preview =
-            if start_byte < content.len() && end_byte <= content.len() && start_byte <= end_byte {
-                crate::string_utils::safe_slice(&content, start_byte, end_byte.min(start_byte + 30))
-            } else {
-                "<invalid range>"
-            };
-        log::debug!(
-            "apply_markdown_format_with_selection: cmd={:?}, bytes={}..{}, preview='{}', content_len={}",
-            cmd, start_byte, end_byte, selected_preview, content.len()
-        );
-
-        // Apply the formatting (uses byte indices)
-        let result = apply_raw_format(&content, Some((start_byte, end_byte)), cmd);
-
-        log::debug!(
-            "Format result: applied={}, result_len={}, cursor={}, result_preview='{}'",
-            result.applied,
-            result.text.len(),
-            result.cursor,
-            &result.text[..result.text.len().min(50)]
-        );
-
-        // If formatting was not applied (e.g., no selection for inline format), return early
-        if !result.applied && result.text == content {
-            return false;
-        }
-
-        // Replace buffer content
-        let old_len = self.buffer.len();
-        if old_len > 0 {
-            self.buffer.remove(0, old_len);
-        }
-        self.buffer.insert(0, &result.text);
-
-        // Update cursor/selection based on result
-        // IMPORTANT: result.cursor and result.selection are in BYTE positions,
-        // but char_pos_to_cursor expects CHARACTER positions. Convert first!
-        if let Some((sel_start_byte, sel_end_byte)) = result.selection {
-            // Convert byte positions to character positions
-            let sel_start_char =
-                crate::string_utils::byte_index_to_char_index(&result.text, sel_start_byte);
-            let sel_end_char =
-                crate::string_utils::byte_index_to_char_index(&result.text, sel_end_byte);
-            let start_cursor = self.char_pos_to_cursor(sel_start_char);
-            let end_cursor = self.char_pos_to_cursor(sel_end_char);
-            self.set_selection(Selection::new(start_cursor, end_cursor));
-        } else {
-            // Convert byte position to character position
-            let cursor_char =
-                crate::string_utils::byte_index_to_char_index(&result.text, result.cursor);
-            let new_cursor = self.char_pos_to_cursor(cursor_char);
-            self.set_cursor(new_cursor);
-        }
-
-        self.view
-            .ensure_line_visible(self.primary_selection().head.line, self.buffer.line_count());
-
-        self.content_dirty = true;
-        true
+    /// Clamps a cursor to the current buffer's valid line and column bounds.
+    pub(super) fn clamp_cursor(&self, cursor: Cursor) -> Cursor {
+        let line_count = self.buffer.line_count().max(1);
+        let line = cursor.line.min(line_count - 1);
+        let max_col = self
+            .buffer
+            .get_line(line)
+            .map(|l| l.trim_end_matches(['\r', '\n']).chars().count())
+            .unwrap_or(0);
+        Cursor::new(line, cursor.column.min(max_col))
     }
 
     /// Drain operations recorded by local buffer edits (insert/remove).
     pub fn take_pending_ops(&mut self) -> Vec<super::history::EditOperation> {
         self.buffer.take_ops()
-    }
-
-    /// Paste text at all cursors (used by the context menu).
-    pub fn paste_text(&mut self, text: &str) {
-        self.insert_text_at_all_cursors(text);
-    }
-
-    /// Inserts text at all cursor positions with proper offset adjustment.
-    ///
-    /// Handles multi-cursor editing by processing cursors from end to start,
-    /// ensuring that earlier cursor positions remain valid after each insertion.
-    fn insert_text_at_all_cursors(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-
-        // First delete any selections
-        self.delete_selection();
-
-        // Get all cursor positions and sort by char position (descending)
-        let mut cursor_positions: Vec<(usize, usize)> = self
-            .selections
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let char_pos = InputHandler::cursor_to_char_pos(&self.buffer, &s.head);
-                (i, char_pos)
-            })
-            .collect();
-
-        // Sort by position descending (insert from end first)
-        cursor_positions.sort_by(|a, b| b.1.cmp(&a.1));
-
-        let text_chars = text.chars().count();
-        let mut new_cursors: Vec<(usize, Cursor)> = Vec::with_capacity(self.selections.len());
-
-        for (sel_idx, char_pos) in cursor_positions {
-            // Insert text at this position
-            self.buffer.insert(char_pos, text);
-
-            // Calculate new cursor position after insertion
-            let new_char_pos = char_pos + text_chars;
-            let new_cursor = self.char_pos_to_cursor(new_char_pos);
-            new_cursors.push((sel_idx, new_cursor));
-        }
-
-        // Update selections with new cursor positions
-        for (sel_idx, new_cursor) in new_cursors {
-            if let Some(sel) = self.selections.get_mut(sel_idx) {
-                *sel = Selection::collapsed(new_cursor);
-            }
-        }
-
-        self.merge_overlapping_selections();
-        self.content_dirty = true;
-        self.view
-            .ensure_line_visible(self.primary_selection().head.line, self.buffer.line_count());
-    }
-
-    /// Indent (Tab) or outdent (Shift+Tab) the selected lines / current lines.
-    ///
-    /// - Any non-empty selection indents whole lines without replacing text.
-    /// - Shift+Tab removes one leading hard tab, else up to `tab_size` spaces.
-    /// - A collapsed caret with Tab inserts the configured indent unit at the caret.
-    fn handle_tab_key(&mut self, outdent: bool) {
-        if !outdent && !self.selections.iter().any(|sel| sel.is_range()) {
-            let unit = if self.use_spaces_for_tab {
-                " ".repeat(self.tab_size.max(1))
-            } else {
-                "\t".to_string()
-            };
-            self.insert_text_at_all_cursors(&unit);
-            return;
-        }
-
-        // Collect every line touched by a selection or caret.
-        let mut lines: Vec<usize> = Vec::new();
-        for sel in &self.selections {
-            let (start, end) = sel.ordered();
-            let start_line = start.line;
-            let end_line = if sel.is_range() && end.column == 0 && end.line > start.line {
-                end.line - 1
-            } else {
-                end.line
-            };
-            for line in start_line..=end_line {
-                if !lines.contains(&line) {
-                    lines.push(line);
-                }
-            }
-        }
-        lines.sort_unstable();
-
-        let line_starts: Vec<(usize, usize)> = lines
-            .iter()
-            .filter_map(|&line| self.buffer.try_line_to_char(line).map(|start| (line, start)))
-            .collect();
-
-        // Measure removals before mutating.
-        let mut removed: Vec<(usize, usize)> = Vec::new();
-        if outdent {
-            let tab_size = self.tab_size.max(1);
-            for &(line, start) in &line_starts {
-                let end = (start + tab_size + 1).min(self.buffer.len());
-                let text = self.buffer.slice(start, end);
-                let count = if text.starts_with('\t') {
-                    1
-                } else {
-                    text.chars().take_while(|ch| *ch == ' ').take(tab_size).count()
-                };
-                if count > 0 {
-                    removed.push((line, count));
-                }
-            }
-        }
-
-        // Mutate bottom-up so earlier line offsets stay valid.
-        for &(line, start) in line_starts.iter().rev() {
-            if outdent {
-                let count = removed
-                    .iter()
-                    .find(|(removed_line, _)| *removed_line == line)
-                    .map(|(_, count)| *count)
-                    .unwrap_or(0);
-                if count > 0 {
-                    self.buffer.remove(start, count);
-                }
-            } else {
-                let unit = if self.use_spaces_for_tab {
-                    " ".repeat(self.tab_size.max(1))
-                } else {
-                    "\t".to_string()
-                };
-                self.buffer.insert(start, &unit);
-            }
-        }
-
-        let indent_len = if self.use_spaces_for_tab {
-            self.tab_size.max(1)
-        } else {
-            1
-        };
-        let adjust = |cursor: Cursor| -> Cursor {
-            let column = if outdent {
-                let count = removed
-                    .iter()
-                    .find(|(line, _)| *line == cursor.line)
-                    .map(|(_, count)| *count)
-                    .unwrap_or(0);
-                cursor.column.saturating_sub(count)
-            } else {
-                cursor.column
-                    + if line_starts.iter().any(|(line, _)| *line == cursor.line) {
-                        indent_len
-                    } else {
-                        0
-                    }
-            };
-            Cursor {
-                line: cursor.line,
-                column,
-            }
-        };
-
-        self.selections = self
-            .selections
-            .iter()
-            .map(|sel| Selection {
-                anchor: adjust(sel.anchor),
-                head: adjust(sel.head),
-            })
-            .collect();
-        self.merge_overlapping_selections();
-        self.content_dirty = true;
-        self.view
-            .ensure_line_visible(self.primary_selection().head.line, self.buffer.line_count());
-    }
-
-    /// Publish the current primary selection on Linux (150 ms debounce).
-    #[cfg(target_os = "linux")]
-    pub fn publish_primary_selection_if_due(&mut self) {
-        let Some(selection) = self.selections.iter().find(|selection| selection.is_range()) else {
-            return;
-        };
-        let (start, end) = selection.ordered();
-        let start = InputHandler::cursor_to_char_pos(&self.buffer, &start);
-        let end = InputHandler::cursor_to_char_pos(&self.buffer, &end);
-        if start >= end || end > self.buffer.len() {
-            return;
-        }
-        let text = self.buffer.slice(start, end);
-        if !should_publish_primary(
-            self.primary_last_published.as_deref(),
-            &text,
-            self.primary_last_publish.map(|instant| instant.elapsed()),
-        ) {
-            return;
-        }
-
-        use arboard::{Clipboard, LinuxClipboardKind, SetExtLinux};
-        let Ok(mut clipboard) = Clipboard::new() else {
-            return;
-        };
-        if clipboard
-            .set()
-            .clipboard(LinuxClipboardKind::Primary)
-            .text(text.clone())
-            .is_ok()
-        {
-            self.primary_last_published = Some(text);
-            self.primary_last_publish = Some(std::time::Instant::now());
-        }
-    }
-
-    /// Performs backspace at all cursor positions with proper offset adjustment.
-    ///
-    /// Deletes the full grapheme cluster before each cursor, correctly handling
-    /// multi-char clusters (emoji ZWJ, Bengali conjuncts, combining marks, etc.).
-    fn backspace_at_all_cursors(&mut self) {
-        if self.selections.iter().any(|s| s.is_range()) {
-            self.delete_selection();
-            return;
-        }
-
-        // Capture original char positions BEFORE any modifications.
-        let original_positions: Vec<(usize, usize)> = self
-            .selections
-            .iter()
-            .enumerate()
-            .map(|(idx, s)| (idx, InputHandler::cursor_to_char_pos(&self.buffer, &s.head)))
-            .collect();
-
-        // For each cursor compute the grapheme-aware deletion range:
-        //   (delete_start_char_pos, delete_length)
-        let mut delete_ranges: Vec<(usize, usize)> = Vec::new();
-        for (_, char_pos) in &original_positions {
-            if *char_pos == 0 {
-                continue;
-            }
-            let cursor = self.char_pos_to_cursor(*char_pos);
-            let grapheme_chars = if cursor.column > 0 {
-                if let Some(line) = self.buffer.get_line(cursor.line) {
-                    let stripped = grapheme::line_text_stripped(&line);
-                    let prev = grapheme::prev_grapheme_boundary(stripped, cursor.column);
-                    cursor.column - prev
-                } else {
-                    1
-                }
-            } else {
-                // Join a full CRLF pair, not just the LF half.
-                if *char_pos >= 2 && self.buffer.slice(*char_pos - 2, *char_pos) == "\r\n" {
-                    2
-                } else {
-                    1
-                }
-            };
-            let start = char_pos.saturating_sub(grapheme_chars);
-            delete_ranges.push((start, grapheme_chars));
-        }
-
-        // Deduplicate overlapping ranges, sort descending to delete end-first.
-        delete_ranges.sort_by(|a, b| b.0.cmp(&a.0));
-        delete_ranges.dedup();
-
-        for &(start, len) in &delete_ranges {
-            let end = (start + len).min(self.buffer.len());
-            if start < end {
-                self.buffer.remove(start, end - start);
-            }
-        }
-
-        // Sort ascending for offset calculation.
-        delete_ranges.sort_by_key(|&(start, _)| start);
-
-        let new_selections: Vec<Selection> = original_positions
-            .iter()
-            .map(|(_idx, original_pos)| {
-                let total_deleted_before: usize = delete_ranges
-                    .iter()
-                    .filter(|(del_start, _)| *del_start < *original_pos)
-                    .map(|(_, del_len)| del_len)
-                    .sum();
-                let new_char_pos = original_pos
-                    .saturating_sub(total_deleted_before)
-                    .min(self.buffer.len());
-                Selection::collapsed(self.char_pos_to_cursor(new_char_pos))
-            })
-            .collect();
-
-        self.selections = new_selections;
-        self.merge_overlapping_selections();
-        self.content_dirty = true;
-
-        if !self.selections.is_empty() {
-            let line = self
-                .primary_selection()
-                .head
-                .line
-                .min(self.buffer.line_count().saturating_sub(1));
-            self.view
-                .ensure_line_visible(line, self.buffer.line_count());
-        }
-    }
-
-    /// Performs forward-delete at all cursor positions with proper offset adjustment.
-    ///
-    /// Deletes the full grapheme cluster at each cursor position.
-    fn delete_at_all_cursors(&mut self) {
-        if self.selections.iter().any(|s| s.is_range()) {
-            self.delete_selection();
-            return;
-        }
-
-        let original_positions: Vec<(usize, usize)> = self
-            .selections
-            .iter()
-            .enumerate()
-            .map(|(idx, s)| (idx, InputHandler::cursor_to_char_pos(&self.buffer, &s.head)))
-            .collect();
-
-        // For each cursor compute the grapheme-aware deletion range at the cursor.
-        let mut delete_ranges: Vec<(usize, usize)> = Vec::new();
-        for (_, char_pos) in &original_positions {
-            if *char_pos >= self.buffer.len() {
-                continue;
-            }
-            let cursor = self.char_pos_to_cursor(*char_pos);
-            let line_len = InputHandler::line_length(&self.buffer, cursor.line);
-            let del_len = if cursor.column < line_len {
-                if let Some(line) = self.buffer.get_line(cursor.line) {
-                    let stripped = grapheme::line_text_stripped(&line);
-                    grapheme::next_grapheme_boundary(stripped, cursor.column) - cursor.column
-                } else {
-                    1
-                }
-            } else if *char_pos + 2 <= self.buffer.len()
-                && self.buffer.slice(*char_pos, *char_pos + 2) == "\r\n"
-            {
-                2
-            } else {
-                1
-            };
-            delete_ranges.push((*char_pos, del_len));
-        }
-
-        delete_ranges.sort_by(|a, b| b.0.cmp(&a.0));
-        delete_ranges.dedup();
-
-        for &(start, len) in &delete_ranges {
-            let end = (start + len).min(self.buffer.len());
-            if start < end {
-                self.buffer.remove(start, end - start);
-            }
-        }
-
-        delete_ranges.sort_by_key(|&(start, _)| start);
-
-        // Forward delete: cursor stays at same logical position, adjusted only
-        // by deletions that occurred before it in the buffer.
-        let new_selections: Vec<Selection> = original_positions
-            .iter()
-            .map(|(_idx, original_pos)| {
-                let total_deleted_before: usize = delete_ranges
-                    .iter()
-                    .filter(|(del_start, _)| *del_start < *original_pos)
-                    .map(|(_, del_len)| del_len)
-                    .sum();
-                let new_char_pos = original_pos
-                    .saturating_sub(total_deleted_before)
-                    .min(self.buffer.len());
-                Selection::collapsed(self.char_pos_to_cursor(new_char_pos))
-            })
-            .collect();
-
-        self.selections = new_selections;
-        self.merge_overlapping_selections();
-        self.content_dirty = true;
-
-        if !self.selections.is_empty() {
-            let line = self
-                .primary_selection()
-                .head
-                .line
-                .min(self.buffer.line_count().saturating_sub(1));
-            self.view
-                .ensure_line_visible(line, self.buffer.line_count());
-        }
     }
 
     /// Moves all cursors in the specified direction.
@@ -1530,7 +877,7 @@ impl MDOxideEditor {
     /// Converts a character position to a cursor (line, column).
     ///
     /// Handles out-of-bounds positions gracefully by clamping to valid ranges.
-    fn char_pos_to_cursor(&self, char_pos: usize) -> Cursor {
+    pub(super) fn char_pos_to_cursor(&self, char_pos: usize) -> Cursor {
         // Clamp char_pos to valid range to prevent panics
         let clamped_pos = char_pos.min(self.buffer.len());
 
@@ -1589,16 +936,10 @@ impl MDOxideEditor {
             self.last_zoom_factor = current_zoom;
         }
 
-        // Handle content changes with targeted cache invalidation.
-        // We use invalidate_range (not full invalidate) to preserve cached
-        // galleys for unchanged lines — only the edited line range is evicted.
-        // CacheKey is content-hash-based, so unchanged text at any position
-        // will still produce cache hits even after line-index shifts.
+        // Handle content changes: content-addressed LineCache preserves unchanged
+        // lines automatically; only full mark_dirty() clears the entire cache.
         if self.content_dirty {
-            if let Some((dirty_start, dirty_end)) = self.dirty_range.take() {
-                self.line_cache.invalidate_range(dirty_start, dirty_end);
-            } else {
-                // No specific range known (e.g. mark_dirty() was called) — full clear
+            if self.dirty_range.take().is_none() {
                 self.line_cache.invalidate();
             }
             let current_lines = self.buffer.line_count();
@@ -1706,8 +1047,9 @@ impl MDOxideEditor {
             let time_until_toggle = blink_interval.saturating_sub(elapsed);
             _ctx.request_repaint_after(time_until_toggle);
         } else {
-            // Not focused - hide cursor (don't show blinking cursor in unfocused editor)
+            // Not focused - hide cursor and reset IME state
             self.cursor_visible = false;
+            self.reset_ime_state();
         }
 
         // Get colors from the UI style
@@ -1847,10 +1189,6 @@ impl MDOxideEditor {
             // Render line content
             if let Some(line_content) = self.buffer.get_line(line_idx) {
                 let display_content = line_content.trim_end_matches(['\r', '\n']);
-
-                // Track this line's key so invalidate_range can evict it later.
-                self.line_cache
-                    .register_line(line_idx, display_content, &font_id, text_color);
 
                 // Check if syntax highlighting is enabled for this line
                 let use_syntax = self.syntax_enabled && self.syntax_language.is_some();
@@ -2097,12 +1435,19 @@ impl MDOxideEditor {
 
                 // Calculate cursor position for IME (use primary cursor only)
                 if idx == self.primary_selection_index {
-                    let cursor_x =
-                        self.calculate_cursor_x(&cursor, &font_id, text_start_x, &painter);
-                    let line_height = self.view.get_line_height(cursor.line);
+                    let (ime_x, ime_y, ime_h) = cursor_render::get_cursor_position(
+                        &painter,
+                        &self.buffer,
+                        &cursor,
+                        &self.view,
+                        &font_id,
+                        text_start_x,
+                        cursor_y,
+                        effective_wrap_width,
+                    );
                     cursor_rect_for_ime = Some(egui::Rect::from_min_size(
-                        egui::Pos2::new(cursor_x, cursor_y),
-                        egui::Vec2::new(2.0, line_height),
+                        egui::Pos2::new(ime_x, ime_y),
+                        egui::Vec2::new(2.0, ime_h),
                     ));
                 }
             }
@@ -2114,8 +1459,17 @@ impl MDOxideEditor {
         // Render IME preedit (composition) text
         if let Some(ref preedit_text) = self.ime_preedit {
             if cursor.line >= start_line && cursor.line < end_line && !preedit_text.is_empty() {
-                let cursor_y = line_y_positions[cursor.line - start_line];
-                let cursor_x = self.calculate_cursor_x(&cursor, &font_id, text_start_x, &painter);
+                let line_top_y = line_y_positions[cursor.line - start_line];
+                let (cursor_x, cursor_y, _) = cursor_render::get_cursor_position(
+                    &painter,
+                    &self.buffer,
+                    &cursor,
+                    &self.view,
+                    &font_id,
+                    text_start_x,
+                    line_top_y,
+                    effective_wrap_width,
+                );
 
                 // Create a galley for the preedit text
                 let preedit_galley =
@@ -2169,17 +1523,19 @@ impl MDOxideEditor {
         // Set IME cursor area for candidate window positioning (screen space for the OS).
         // Same as egui TextEdit: apply the layer's TSTransform so IME works with scaled layers
         // and custom chrome (local widget coords are not sufficient on Windows).
-        if let Some(cursor_rect) = cursor_rect_for_ime {
-            let layer_transform = ui
-                .ctx()
-                .layer_transform_to_global(ui.layer_id())
-                .unwrap_or_default();
-            ui.ctx().output_mut(|o| {
-                o.ime = Some(egui::output::IMEOutput {
-                    rect: layer_transform * rect,
-                    cursor_rect: layer_transform * cursor_rect,
+        if response.has_focus() {
+            if let Some(cursor_rect) = cursor_rect_for_ime {
+                let layer_transform = ui
+                    .ctx()
+                    .layer_transform_to_global(ui.layer_id())
+                    .unwrap_or_default();
+                ui.ctx().output_mut(|o| {
+                    o.ime = Some(egui::output::IMEOutput {
+                        rect: layer_transform * rect,
+                        cursor_rect: layer_transform * cursor_rect,
+                    });
                 });
-            });
+            }
         }
 
         // Handle mouse interactions for cursor and selection
@@ -2473,7 +1829,7 @@ impl MDOxideEditor {
                 } else {
                     egui::gui_zoom::zoom_out(ui.ctx());
                 }
-            } else {
+            } else if !ui.input(|i| i.modifiers.shift) {
                 let scroll_delta = ui.input(|i| i.smooth_scroll_delta);
                 if scroll_delta.y.abs() > 0.01 {
                     // smooth_scroll_delta is already in points (pixel-equivalent units)
@@ -2518,7 +1874,7 @@ impl MDOxideEditor {
                 // Skip keyboard and text events during active IME composition.
                 // When composing (e.g., Chinese pinyin), keys like Backspace modify the
                 // composition buffer inside the IME — they must not also modify editor text.
-                if self.ime_enabled {
+                if self.ime_enabled && self.ime_preedit.as_ref().is_some_and(|p| !p.is_empty()) {
                     if matches!(event, egui::Event::Key { .. } | egui::Event::Text(_)) {
                         continue;
                     }
@@ -2838,7 +2194,7 @@ impl MDOxideEditor {
 
         // Only show vertical scrollbar if content exceeds viewport
         if scrollbar_height > viewport_height && viewport_height > 0.0 {
-            Self::render_scrollbar(
+            super::rendering::scrollbar::render_scrollbar(
                 ui,
                 &painter,
                 response.id.with("v_scrollbar"),
@@ -2861,7 +2217,7 @@ impl MDOxideEditor {
             && max_line_width > text_viewport_width
             && text_viewport_width > 0.0
         {
-            Self::render_scrollbar(
+            super::rendering::scrollbar::render_scrollbar(
                 ui,
                 &painter,
                 response.id.with("h_scrollbar"),
@@ -2956,8 +2312,6 @@ impl MDOxideEditor {
     /// Prefer [`mark_lines_dirty`] when the affected line range is known.
     pub fn mark_dirty(&mut self) {
         self.content_dirty = true;
-        // Full invalidation — clear line_keys so next frame rebuilds them
-        self.line_cache.clear_line_keys();
         self.dirty_range = None;
     }
 
@@ -2965,7 +2319,7 @@ impl MDOxideEditor {
     ///
     /// Accumulates into a single `(start, end)` range across multiple
     /// edits within the same frame; consumed by the next `ui()` call.
-    fn mark_lines_dirty(&mut self, start_line: usize, end_line: usize) {
+    pub(super) fn mark_lines_dirty(&mut self, start_line: usize, end_line: usize) {
         self.content_dirty = true;
         if let Some((ref mut s, ref mut e)) = self.dirty_range {
             *s = (*s).min(start_line);
@@ -3081,358 +2435,6 @@ impl MDOxideEditor {
 
     // ─────────────────────────────────────────────────────────────────────────────
     // Syntax Highlighting (Phase 2)
-    // ─────────────────────────────────────────────────────────────────────────────
-
-    /// Returns whether syntax highlighting is enabled.
-    #[must_use]
-    pub fn is_syntax_enabled(&self) -> bool {
-        self.syntax_enabled
-    }
-
-    /// Sets whether syntax highlighting is enabled.
-    ///
-    /// When enabled and a language is set, the editor will apply syntax-aware
-    /// coloring to the text. This only affects visible lines for performance.
-    ///
-    /// # Note
-    /// Changing this invalidates the line cache.
-    pub fn set_syntax_enabled(&mut self, enabled: bool) {
-        if self.syntax_enabled != enabled {
-            self.syntax_enabled = enabled;
-            self.line_cache.invalidate();
-        }
-    }
-
-    /// Returns the current syntax language.
-    #[must_use]
-    pub fn syntax_language(&self) -> Option<&str> {
-        self.syntax_language.as_deref()
-    }
-
-    /// Sets the syntax highlighting language.
-    ///
-    /// # Arguments
-    /// * `language` - Language identifier (e.g., "rust", "python", "js")
-    ///
-    /// # Note
-    /// Changing the language invalidates the line cache.
-    pub fn set_syntax_language(&mut self, language: Option<String>) {
-        if self.syntax_language != language {
-            self.syntax_language = language;
-            if self.syntax_enabled {
-                self.line_cache.invalidate();
-            }
-        }
-    }
-
-    /// Returns whether dark mode syntax theme is active.
-    #[must_use]
-    pub fn is_syntax_dark_mode(&self) -> bool {
-        self.syntax_dark_mode
-    }
-
-    /// Sets whether to use dark mode syntax theme.
-    ///
-    /// # Note
-    /// Changing the theme invalidates the line cache.
-    /// Only affects theme selection when no specific theme name is set.
-    pub fn set_syntax_dark_mode(&mut self, dark_mode: bool) {
-        if self.syntax_dark_mode != dark_mode {
-            self.syntax_dark_mode = dark_mode;
-            // Update theme hash when dark mode changes
-            // (only affects theme selection when no specific theme name is set)
-            self.syntax_theme_hash = Self::compute_theme_hash(&self.syntax_theme_name, dark_mode);
-            if self.syntax_enabled {
-                self.line_cache.invalidate();
-            }
-        }
-    }
-
-    /// Returns the current syntax theme hash (for cache key).
-    #[must_use]
-    pub fn syntax_theme_hash(&self) -> u64 {
-        self.syntax_theme_hash
-    }
-
-    /// Sets the syntax theme hash directly.
-    ///
-    /// This is used when the syntax theme is specified by name
-    /// (e.g., "Dracula", "Nord") rather than just dark/light mode.
-    ///
-    /// # Note
-    /// Changing the theme hash invalidates the line cache.
-    pub fn set_syntax_theme_hash(&mut self, hash: u64) {
-        if self.syntax_theme_hash != hash {
-            self.syntax_theme_hash = hash;
-            if self.syntax_enabled {
-                self.line_cache.invalidate();
-            }
-        }
-    }
-
-    /// Configures syntax highlighting settings at once.
-    ///
-    /// This is a convenience method for setting all syntax options together.
-    ///
-    /// # Arguments
-    /// * `enabled` - Whether syntax highlighting is enabled
-    /// * `language` - Language identifier (e.g., "rust", "python")
-    /// * `dark_mode` - Whether to use dark mode syntax theme
-    /// * `theme_name` - Optional theme name (e.g., "Dracula", "Nord"). If None, uses dark/light default.
-    pub fn configure_syntax(
-        &mut self,
-        enabled: bool,
-        language: Option<String>,
-        dark_mode: bool,
-        theme_name: Option<String>,
-    ) {
-        // Compute the new theme hash based on theme name or dark/light mode
-        let new_theme_hash = Self::compute_theme_hash(&theme_name, dark_mode);
-
-        let needs_invalidation = enabled != self.syntax_enabled
-            || language != self.syntax_language
-            || dark_mode != self.syntax_dark_mode
-            || theme_name != self.syntax_theme_name
-            || new_theme_hash != self.syntax_theme_hash;
-
-        self.syntax_enabled = enabled;
-        self.syntax_language = language;
-        self.syntax_dark_mode = dark_mode;
-        self.syntax_theme_name = theme_name;
-        self.syntax_theme_hash = new_theme_hash;
-
-        if needs_invalidation {
-            self.line_cache.invalidate();
-        }
-    }
-
-    /// Computes a hash for the syntax theme based on theme name or dark/light mode.
-    fn compute_theme_hash(theme_name: &Option<String>, dark_mode: bool) -> u64 {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-
-        let mut hasher = DefaultHasher::new();
-        match theme_name {
-            Some(name) if !name.is_empty() => {
-                // Hash the theme name for specific themes
-                name.hash(&mut hasher);
-            }
-            _ => {
-                // Use dark/light mode marker for auto-selection
-                if dark_mode { 1u8 } else { 2u8 }.hash(&mut hasher);
-            }
-        }
-        hasher.finish()
-    }
-
-    /// Highlights a single line of text for rendering.
-    ///
-    /// This method uses the syntax highlighter to colorize a single line,
-    /// converting the output to the `HighlightedSegment` format used by the cache.
-    ///
-    /// # Arguments
-    /// * `line_content` - The text content to highlight (without trailing newline)
-    /// * `language` - Language identifier for syntax highlighting
-    ///
-    /// # Returns
-    /// A vector of `HighlightedSegment` for the line.
-    fn highlight_line(&self, line_content: &str, language: &str) -> Vec<HighlightedSegment> {
-        // Add newline for proper syntax parsing (syntect expects it)
-        let content_with_newline = format!("{}\n", line_content);
-
-        // Use the syntax highlighter with the configured theme
-        let highlighted_lines = match &self.syntax_theme_name {
-            Some(theme_name) if !theme_name.is_empty() => {
-                // Use the specific theme name
-                highlight_code_with_theme(
-                    &content_with_newline,
-                    language,
-                    theme_name,
-                    self.syntax_dark_mode,
-                )
-            }
-            _ => {
-                // Fall back to dark/light mode auto-selection
-                highlight_code(&content_with_newline, language, self.syntax_dark_mode)
-            }
-        };
-
-        // Convert to HighlightedSegment format
-        // The highlighter returns one HighlightedLine per input line
-        if let Some(first_line) = highlighted_lines.first() {
-            first_line
-                .segments
-                .iter()
-                .map(|seg| {
-                    // Strip trailing newline from the last segment if present
-                    let text = seg.text.trim_end_matches(['\r', '\n']).to_string();
-                    HighlightedSegment {
-                        text,
-                        color: seg.foreground,
-                    }
-                })
-                .filter(|seg| !seg.text.is_empty() || highlighted_lines.len() == 1)
-                .collect()
-        } else {
-            // Empty line - return empty segments
-            vec![]
-        }
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────────
-    // IME/CJK Support Helpers (Phase 3)
-    // ─────────────────────────────────────────────────────────────────────────────
-
-    /// Calculates the X coordinate of the cursor position.
-    ///
-    /// This is used for IME preedit rendering and candidate window positioning.
-    /// Handles both wrapped and non-wrapped text modes.
-    ///
-    /// # Arguments
-    /// * `cursor` - The cursor position to calculate X for
-    /// * `font_id` - Font used for text measurement
-    /// * `text_start_x` - X coordinate where text area begins (after gutter)
-    /// * `painter` - Painter for layout calculations
-    fn calculate_cursor_x(
-        &self,
-        cursor: &Cursor,
-        font_id: &FontId,
-        text_start_x: f32,
-        painter: &egui::Painter,
-    ) -> f32 {
-        // Use the view's wrap state which accounts for uniform-height override
-        let wrap_active = self.view.is_wrap_enabled();
-
-        if cursor.column == 0 {
-            if wrap_active {
-                text_start_x
-            } else {
-                text_start_x - self.view.horizontal_scroll()
-            }
-        } else if let Some(line_content) = self.buffer.get_line(cursor.line) {
-            let display_content = line_content.trim_end_matches(['\r', '\n']);
-
-            if wrap_active {
-                let effective_wrap_width = self.max_wrap_width.unwrap_or(f32::INFINITY);
-                let galley = painter.layout(
-                    display_content.to_string(),
-                    font_id.clone(),
-                    Color32::WHITE,
-                    effective_wrap_width,
-                );
-                let char_count = display_content.chars().count();
-                let cursor_col = cursor.column.min(char_count);
-                let ccursor = egui::text::CCursor::new(cursor_col);
-                let cursor_rect = galley.pos_from_cursor(ccursor);
-                text_start_x + cursor_rect.min.x
-            } else if crate::fonts::needs_complex_script_fonts(display_content) {
-                let font_bytes = crate::fonts::ttf_bytes_for_font_id_shaping(font_id);
-                if let Some(x) = super::shaping::shaped_column_to_x(
-                    display_content,
-                    font_bytes,
-                    font_id.size,
-                    cursor.column,
-                ) {
-                    text_start_x + x - self.view.horizontal_scroll()
-                } else {
-                    let chars_before: String =
-                        display_content.chars().take(cursor.column).collect();
-                    let galley =
-                        painter.layout_no_wrap(chars_before, font_id.clone(), Color32::WHITE);
-                    text_start_x + galley.size().x - self.view.horizontal_scroll()
-                }
-            } else {
-                let chars_before: String = display_content.chars().take(cursor.column).collect();
-                let galley = painter.layout_no_wrap(chars_before, font_id.clone(), Color32::WHITE);
-                text_start_x + galley.size().x - self.view.horizontal_scroll()
-            }
-        } else if wrap_active {
-            text_start_x
-        } else {
-            text_start_x - self.view.horizontal_scroll()
-        }
-    }
-
-    /// Applies one IME event to the editor state.
-    ///
-    /// Preedit text is only drawn over the buffer, not inserted into it; the
-    /// committed text is what eventually lands in the document.
-    fn handle_ime_event(&mut self, ime_event: &ImeEvent) {
-        match ime_event {
-            ImeEvent::Enabled => {
-                self.ime_enabled = true;
-                self.ime_cursor_range = Some(self.primary_selection());
-            }
-            ImeEvent::Preedit(text_mark) => {
-                if text_mark == "\n" || text_mark == "\r" {
-                    return;
-                }
-
-                if text_mark.is_empty() {
-                    // Empty preedit = composition cancelled (backspace/escape during IME)
-                    self.ime_preedit = None;
-                } else {
-                    // Store preedit text for rendering
-                    self.ime_preedit = Some(text_mark.clone());
-                }
-            }
-            ImeEvent::Commit(prediction) => {
-                if prediction == "\n" || prediction == "\r" {
-                    return;
-                }
-
-                self.ime_enabled = false;
-                self.ime_preedit = None;
-
-                if !prediction.is_empty() {
-                    // Store committed text for CJK font loading check
-                    self.ime_committed_text = Some(prediction.clone());
-
-                    // Delete selection first if any
-                    self.delete_selection();
-
-                    // Insert committed text at primary cursor
-                    let mut cursor = self.primary_selection().head;
-                    let start_line = cursor.line;
-                    super::input::keyboard::insert_text(
-                        &mut self.buffer,
-                        &mut cursor,
-                        prediction,
-                    );
-                    *self.primary_selection_mut() = Selection::collapsed(cursor);
-                    self.mark_lines_dirty(start_line, cursor.line);
-                    self.reset_cursor_blink();
-                    self.view
-                        .ensure_line_visible(cursor.line, self.buffer.line_count());
-                }
-            }
-            ImeEvent::Disabled => {
-                self.ime_enabled = false;
-                self.ime_preedit = None;
-            }
-        }
-    }
-
-    /// Returns whether IME composition is currently active.
-    #[must_use]
-    pub fn is_ime_active(&self) -> bool {
-        self.ime_enabled && self.ime_preedit.is_some()
-    }
-
-    /// Returns the current IME preedit text, if any.
-    #[must_use]
-    pub fn ime_preedit_text(&self) -> Option<&str> {
-        self.ime_preedit.as_deref()
-    }
-
-    /// Takes the last IME committed text, clearing it after retrieval.
-    ///
-    /// This is used by the caller to check if CJK fonts need to be loaded.
-    /// Returns `None` if no text was recently committed via IME.
-    pub fn take_ime_committed_text(&mut self) -> Option<String> {
-        self.ime_committed_text.take()
-    }
-
     // ─────────────────────────────────────────────────────────────────────────────
     // Code Folding API (Phase 3)
     // ─────────────────────────────────────────────────────────────────────────────
@@ -3642,359 +2644,13 @@ impl MDOxideEditor {
             prev -= 1;
         }
     }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Auto-Close Brackets
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /// Gets the closing bracket/quote for an opening character.
-    /// Returns None if the character is not an opener.
-    #[must_use]
-    fn get_closing_bracket(ch: char) -> Option<char> {
-        match ch {
-            '(' => Some(')'),
-            '[' => Some(']'),
-            '{' => Some('}'),
-            '"' => Some('"'),
-            '\'' => Some('\''),
-            '`' => Some('`'),
-            _ => None,
-        }
-    }
-
-    /// Checks if a character is a closing bracket/quote.
-    #[must_use]
-    fn is_closing_bracket(ch: char) -> bool {
-        matches!(ch, ')' | ']' | '}' | '"' | '\'' | '`')
-    }
-
-    /// Gets the character at the cursor position (if any).
-    #[must_use]
-    fn char_at_cursor(&self) -> Option<char> {
-        let cursor = self.primary_selection().head;
-        let line_content = self.buffer.get_line(cursor.line)?;
-        line_content.chars().nth(cursor.column)
-    }
-
-    /// Gets the character before the cursor position (if any).
-    #[must_use]
-    fn char_before_cursor(&self) -> Option<char> {
-        let cursor = self.primary_selection().head;
-        if cursor.column == 0 {
-            return None;
-        }
-        let line_content = self.buffer.get_line(cursor.line)?;
-        line_content.chars().nth(cursor.column - 1)
-    }
-
-    /// Handles auto-close bracket insertion for a single character.
-    ///
-    /// Returns true if the character was handled (auto-close or skip-over),
-    /// false if normal insertion should proceed.
-    fn handle_auto_close(&mut self, ch: char) -> bool {
-        if !self.auto_close_brackets {
-            return false;
-        }
-
-        // Case 1: Skip-over - typing a closer when next char is the same closer
-        if Self::is_closing_bracket(ch) {
-            if let Some(next_char) = self.char_at_cursor() {
-                if next_char == ch {
-                    // Just move cursor forward, don't insert
-                    self.move_all_cursors_right();
-                    return true;
-                }
-            }
-        }
-
-        // Case 2: Auto-pair insertion - typing an opener
-        if let Some(closer) = Self::get_closing_bracket(ch) {
-            // Smart handling for quotes: don't auto-close after alphanumeric
-            // (to avoid interfering with contractions like "don't")
-            if matches!(ch, '"' | '\'' | '`') {
-                if let Some(prev_char) = self.char_before_cursor() {
-                    if prev_char.is_alphanumeric() {
-                        return false; // Let normal insertion handle it
-                    }
-                }
-            }
-
-            // Insert opener + closer, position cursor between them
-            self.insert_text_with_cursor_position(&format!("{}{}", ch, closer), 1);
-            return true;
-        }
-
-        false
-    }
-
-    /// Inserts text and positions cursor at an offset from the start.
-    ///
-    /// Used for auto-close to insert "()" with cursor between the brackets.
-    fn insert_text_with_cursor_position(&mut self, text: &str, cursor_offset: usize) {
-        if text.is_empty() {
-            return;
-        }
-
-        // First delete any selections
-        self.delete_selection();
-
-        // Get all cursor positions and sort by char position (descending)
-        let mut cursor_positions: Vec<(usize, usize)> = self
-            .selections
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let char_pos = InputHandler::cursor_to_char_pos(&self.buffer, &s.head);
-                (i, char_pos)
-            })
-            .collect();
-
-        // Sort by position descending (insert from end first)
-        cursor_positions.sort_by(|a, b| b.1.cmp(&a.1));
-
-        let mut new_cursors: Vec<(usize, Cursor)> = Vec::with_capacity(self.selections.len());
-
-        for (sel_idx, char_pos) in cursor_positions {
-            // Insert text at this position
-            self.buffer.insert(char_pos, text);
-
-            // Calculate new cursor position (at offset from start of insertion)
-            let new_char_pos = char_pos + cursor_offset;
-            let new_cursor = self.char_pos_to_cursor(new_char_pos);
-            new_cursors.push((sel_idx, new_cursor));
-        }
-
-        // Update selections with new cursor positions
-        for (sel_idx, new_cursor) in new_cursors {
-            if let Some(sel) = self.selections.get_mut(sel_idx) {
-                *sel = Selection::collapsed(new_cursor);
-            }
-        }
-
-        self.merge_overlapping_selections();
-        self.content_dirty = true;
-        self.view
-            .ensure_line_visible(self.primary_selection().head.line, self.buffer.line_count());
-    }
-
-    /// Moves all cursors one grapheme cluster to the right (for skip-over).
-    fn move_all_cursors_right(&mut self) {
-        for sel in &mut self.selections {
-            let line_len = self
-                .buffer
-                .get_line(sel.head.line)
-                .map(|l| l.trim_end_matches(['\r', '\n']).chars().count())
-                .unwrap_or(0);
-
-            if sel.head.column < line_len {
-                let new_col = self
-                    .buffer
-                    .get_line(sel.head.line)
-                    .map(|l| {
-                        let stripped = grapheme::line_text_stripped(&l);
-                        grapheme::next_grapheme_boundary(stripped, sel.head.column)
-                    })
-                    .unwrap_or(sel.head.column + 1);
-                sel.head.column = new_col;
-                sel.anchor = sel.head;
-            }
-        }
-        self.view
-            .ensure_line_visible(self.primary_selection().head.line, self.buffer.line_count());
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Scrollbar Rendering (shared between vertical and horizontal)
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /// Renders a scrollbar using egui's animation system for consistent behavior.
-    ///
-    /// This matches the style and behavior of egui's built-in ScrollArea scrollbars:
-    /// - Thin when idle (4px), expands on hover (8px)
-    /// - Smooth fade in/out animations
-    /// - Fades out completely when mouse leaves the editor area
-    /// - Proper colors from theme
-    fn render_scrollbar<F>(
-        ui: &mut egui::Ui,
-        painter: &egui::Painter,
-        id: egui::Id,
-        rect: egui::Rect,
-        vertical: bool,
-        content_offset: f32, // gutter width for horizontal scrollbar
-        viewport_size: f32,
-        content_size: f32,
-        current_scroll: f32,
-        mouse_over_editor: bool,
-        mut on_scroll: F,
-    ) where
-        F: FnMut(f32),
-    {
-        // Scrollbar dimensions - match egui defaults
-        const WIDTH_NARROW: f32 = 4.0;
-        const WIDTH_WIDE: f32 = 8.0;
-        const INTERACT_WIDTH: f32 = 12.0;
-        const MIN_THUMB_SIZE: f32 = 20.0;
-        const MARGIN: f32 = 2.0;
-
-        // Calculate interaction rectangle (larger area for easier grabbing)
-        let interact_rect = if vertical {
-            egui::Rect::from_min_size(
-                egui::pos2(rect.max.x - INTERACT_WIDTH, rect.min.y + MARGIN),
-                egui::vec2(INTERACT_WIDTH, rect.height() - MARGIN * 2.0),
-            )
-        } else {
-            egui::Rect::from_min_size(
-                egui::pos2(
-                    rect.min.x + content_offset + MARGIN,
-                    rect.max.y - INTERACT_WIDTH,
-                ),
-                egui::vec2(viewport_size - MARGIN * 2.0, INTERACT_WIDTH),
-            )
-        };
-
-        // Check direct scrollbar interaction
-        let response = ui.interact(interact_rect, id, Sense::click_and_drag());
-        let scrollbar_hovered = response.hovered();
-        let scrollbar_dragged = response.dragged();
-
-        // Scrollbar visibility: show when mouse is over editor area OR being dragged
-        let should_show = mouse_over_editor || scrollbar_dragged;
-
-        // Use egui's animation for smooth fade in/out (like ScrollArea does)
-        // Fade in fast (0.1s), fade out slower (0.2s)
-        let fade_time = if should_show { 0.1 } else { 0.2 };
-        let visibility_anim =
-            ui.ctx()
-                .animate_bool_with_time(id.with("visible"), should_show, fade_time);
-
-        // Don't render at all if completely faded out
-        if visibility_anim <= 0.001 {
-            return;
-        }
-
-        // Width animation: expand when directly hovering the scrollbar
-        let width_anim = ui.ctx().animate_bool_with_time(
-            id.with("hover"),
-            scrollbar_hovered || scrollbar_dragged,
-            0.1,
-        );
-        let visual_width = egui::lerp(WIDTH_NARROW..=WIDTH_WIDE, width_anim);
-
-        // Calculate visual rectangle based on animated width
-        let visual_rect = if vertical {
-            egui::Rect::from_min_size(
-                egui::pos2(rect.max.x - visual_width - MARGIN, rect.min.y + MARGIN),
-                egui::vec2(visual_width, rect.height() - MARGIN * 2.0),
-            )
-        } else {
-            egui::Rect::from_min_size(
-                egui::pos2(
-                    rect.min.x + content_offset + MARGIN,
-                    rect.max.y - visual_width - MARGIN,
-                ),
-                egui::vec2(viewport_size - MARGIN * 2.0, visual_width),
-            )
-        };
-
-        // Calculate thumb position and size
-        let visible_ratio = (viewport_size / content_size).min(1.0);
-        let track_length = if vertical {
-            visual_rect.height()
-        } else {
-            visual_rect.width()
-        };
-        let thumb_size = (track_length * visible_ratio).max(MIN_THUMB_SIZE);
-
-        let max_scroll = (content_size - viewport_size).max(0.0);
-        let scroll_ratio = if max_scroll > 0.0 {
-            (current_scroll / max_scroll).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-
-        let thumb_travel = track_length - thumb_size;
-        let thumb_offset = thumb_travel * scroll_ratio;
-
-        let thumb_rect = if vertical {
-            egui::Rect::from_min_size(
-                egui::pos2(visual_rect.min.x, visual_rect.min.y + thumb_offset),
-                egui::vec2(visual_width, thumb_size),
-            )
-        } else {
-            egui::Rect::from_min_size(
-                egui::pos2(visual_rect.min.x + thumb_offset, visual_rect.min.y),
-                egui::vec2(thumb_size, visual_width),
-            )
-        };
-
-        // Handle scrollbar interaction
-        if scrollbar_dragged {
-            if let Some(pointer_pos) = ui.input(|i| i.pointer.hover_pos()) {
-                let relative = if vertical {
-                    pointer_pos.y - interact_rect.min.y - thumb_size / 2.0
-                } else {
-                    pointer_pos.x - interact_rect.min.x - thumb_size / 2.0
-                };
-                let drag_ratio = (relative / thumb_travel).clamp(0.0, 1.0);
-                on_scroll(drag_ratio * max_scroll);
-            }
-        }
-
-        // Handle click on track (jump to position)
-        if response.clicked()
-            && !thumb_rect.contains(response.interact_pointer_pos().unwrap_or_default())
-        {
-            if let Some(pointer_pos) = response.interact_pointer_pos() {
-                let relative = if vertical {
-                    pointer_pos.y - interact_rect.min.y - thumb_size / 2.0
-                } else {
-                    pointer_pos.x - interact_rect.min.x - thumb_size / 2.0
-                };
-                let click_ratio = (relative / thumb_travel).clamp(0.0, 1.0);
-                on_scroll(click_ratio * max_scroll);
-            }
-        }
-
-        // Determine thumb color based on interaction state
-        // Base alpha: higher when dragged/hovered, lower when just visible
-        let base_alpha = if scrollbar_dragged {
-            200.0
-        } else if scrollbar_hovered {
-            160.0
-        } else {
-            100.0
-        };
-
-        // Apply visibility animation for fade in/out
-        let alpha = (base_alpha * visibility_anim) as u8;
-
-        let thumb_color = if ui.visuals().dark_mode {
-            egui::Color32::from_white_alpha(alpha)
-        } else {
-            egui::Color32::from_black_alpha(alpha)
-        };
-
-        // Draw the scrollbar thumb with rounded corners
-        painter.rect_filled(thumb_rect, visual_width / 2.0, thumb_color);
-    }
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn should_publish_primary(
-    last_published: Option<&str>,
-    current: &str,
-    elapsed: Option<std::time::Duration>,
-) -> bool {
-    !current.is_empty()
-        && last_published != Some(current)
-        && elapsed.map_or(true, |elapsed| {
-            elapsed >= std::time::Duration::from_millis(150)
-        })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::editing::should_publish_primary;
     use super::*;
+    use egui::ImeEvent;
 
     #[test]
     fn test_ime_preedit_then_commit_inserts_text() {
@@ -4006,7 +2662,11 @@ mod tests {
         editor.handle_ime_event(&ImeEvent::Preedit("ni hao".to_string()));
         assert_eq!(editor.ime_preedit_text(), Some("ni hao"));
         assert!(editor.is_ime_active());
-        assert_eq!(editor.buffer.to_string(), "", "preedit must not enter the buffer");
+        assert_eq!(
+            editor.buffer.to_string(),
+            "",
+            "preedit must not enter the buffer"
+        );
 
         editor.handle_ime_event(&ImeEvent::Commit("你好".to_string()));
         assert!(!editor.ime_enabled);
@@ -4087,23 +2747,22 @@ mod tests {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
         let click_pos = egui::pos2(200.0, 120.0);
 
-        let run_editor = |ctx: &egui::Context,
-                          editor: &mut MDOxideEditor,
-                          events: Vec<egui::Event>| {
-            ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(screen),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    let ctx = ui.ctx().clone();
-                    egui::CentralPanel::default().show_inside(ui, |ui| {
-                        editor.ui(&ctx, ui);
-                    });
-                },
-            )
-        };
+        let run_editor =
+            |ctx: &egui::Context, editor: &mut MDOxideEditor, events: Vec<egui::Event>| {
+                ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let ctx = ui.ctx().clone();
+                        egui::CentralPanel::default().show_inside(ui, |ui| {
+                            editor.ui(&ctx, ui);
+                        });
+                    },
+                )
+            };
 
         // Frame 1: lay the editor out so egui knows its interact rect.
         let _ = run_editor(&ctx, &mut editor, Vec::new());
@@ -4154,9 +2813,9 @@ mod tests {
         fn shape_contains_text(shape: &egui::Shape, needle: &str) -> bool {
             match shape {
                 egui::Shape::Text(text) => text.galley.text().contains(needle),
-                egui::Shape::Vec(shapes) => {
-                    shapes.iter().any(|shape| shape_contains_text(shape, needle))
-                }
+                egui::Shape::Vec(shapes) => shapes
+                    .iter()
+                    .any(|shape| shape_contains_text(shape, needle)),
                 _ => false,
             }
         }
@@ -4475,19 +3134,13 @@ mod tests {
         assert!((editor.view.line_to_pixel(0) - 0.0).abs() < 0.01);
 
         // Line 1 should be at y=FIXED_LINE_HEIGHT
-        assert!(
-            (editor.view.line_to_pixel(1) - FIXED_LINE_HEIGHT).abs() < 0.01
-        );
+        assert!((editor.view.line_to_pixel(1) - FIXED_LINE_HEIGHT).abs() < 0.01);
 
         // Line 2 should be at y=2 * FIXED_LINE_HEIGHT
-        assert!(
-            (editor.view.line_to_pixel(2) - 2.0 * FIXED_LINE_HEIGHT).abs() < 0.01
-        );
+        assert!((editor.view.line_to_pixel(2) - 2.0 * FIXED_LINE_HEIGHT).abs() < 0.01);
 
         // Line 4 should be at y=4 * FIXED_LINE_HEIGHT
-        assert!(
-            (editor.view.line_to_pixel(4) - 4.0 * FIXED_LINE_HEIGHT).abs() < 0.01
-        );
+        assert!((editor.view.line_to_pixel(4) - 4.0 * FIXED_LINE_HEIGHT).abs() < 0.01);
     }
 
     #[test]
@@ -4507,10 +3160,7 @@ mod tests {
         assert_eq!(editor.view.pixel_to_line(FIXED_LINE_HEIGHT), 1);
 
         // Two lines down
-        assert_eq!(
-            editor.view.pixel_to_line(2.0 * FIXED_LINE_HEIGHT),
-            2
-        );
+        assert_eq!(editor.view.pixel_to_line(2.0 * FIXED_LINE_HEIGHT), 2);
     }
 
     #[test]
@@ -4599,14 +3249,8 @@ mod tests {
         let mut editor = MDOxideEditor::from_string("a\nb");
         editor.set_indent_options(4, true);
         editor.selections = vec![Selection::new(
-            Cursor {
-                line: 0,
-                column: 0,
-            },
-            Cursor {
-                line: 1,
-                column: 1,
-            },
+            Cursor { line: 0, column: 0 },
+            Cursor { line: 1, column: 1 },
         )];
 
         editor.handle_tab_key(false);
@@ -4618,14 +3262,8 @@ mod tests {
         let mut editor = MDOxideEditor::from_string("    a\n\tb");
         editor.set_indent_options(4, true);
         editor.selections = vec![Selection::new(
-            Cursor {
-                line: 0,
-                column: 0,
-            },
-            Cursor {
-                line: 1,
-                column: 2,
-            },
+            Cursor { line: 0, column: 0 },
+            Cursor { line: 1, column: 2 },
         )];
 
         editor.handle_tab_key(true);
@@ -4636,12 +3274,93 @@ mod tests {
     fn test_tab_with_collapsed_caret_inserts_indent_unit() {
         let mut editor = MDOxideEditor::from_string("ab");
         editor.set_indent_options(2, true);
-        editor.selections = vec![Selection::collapsed(Cursor {
-            line: 0,
-            column: 1,
-        })];
+        editor.selections = vec![Selection::collapsed(Cursor { line: 0, column: 1 })];
 
         editor.handle_tab_key(false);
         assert_eq!(editor.buffer.slice(0, editor.buffer.len()), "a  b");
+    }
+
+    #[test]
+    fn test_ime_commit_newline_clears_preedit_and_disables_ime() {
+        let mut editor = MDOxideEditor::from_string("abc");
+        editor.handle_ime_event(&ImeEvent::Enabled);
+        editor.handle_ime_event(&ImeEvent::Preedit("ni".to_string()));
+        assert!(editor.is_ime_active());
+
+        editor.handle_ime_event(&ImeEvent::Commit("\n".to_string()));
+        assert!(!editor.ime_enabled);
+        assert_eq!(editor.ime_preedit_text(), None);
+        assert!(!editor.is_ime_active());
+        assert_eq!(editor.buffer.to_string(), "abc");
+
+        editor.handle_ime_event(&ImeEvent::Enabled);
+        editor.handle_ime_event(&ImeEvent::Preedit("hao".to_string()));
+        editor.handle_ime_event(&ImeEvent::Commit("\r".to_string()));
+        assert!(!editor.ime_enabled);
+        assert_eq!(editor.ime_preedit_text(), None);
+    }
+
+    #[test]
+    fn test_ime_reset_on_focus_loss() {
+        let mut editor = MDOxideEditor::from_string("abc");
+        editor.handle_ime_event(&ImeEvent::Enabled);
+        editor.handle_ime_event(&ImeEvent::Preedit("zhong".to_string()));
+        assert!(editor.is_ime_active());
+
+        editor.reset_ime_state();
+        assert!(!editor.ime_enabled);
+        assert_eq!(editor.ime_preedit_text(), None);
+        assert!(!editor.is_ime_active());
+    }
+
+    #[test]
+    fn test_multi_cursor_insert_and_delete_coordinates() {
+        let mut editor = MDOxideEditor::from_string("ab cd\nef gh");
+        editor.selections = vec![
+            Selection::collapsed(Cursor::new(0, 1)),
+            Selection::collapsed(Cursor::new(0, 4)),
+            Selection::collapsed(Cursor::new(1, 2)),
+        ];
+        editor.insert_text_at_all_cursors("XY");
+        assert_eq!(editor.buffer.to_string(), "aXYb cXYd\nefXY gh");
+        assert_eq!(editor.selections[0].head, Cursor::new(0, 3));
+        assert_eq!(editor.selections[1].head, Cursor::new(0, 8));
+        assert_eq!(editor.selections[2].head, Cursor::new(1, 4));
+        assert!(editor.dirty_range.is_some());
+
+        // Cross-line + same-line multi-selection deletion
+        let mut editor2 = MDOxideEditor::from_string("hello\nworld\nabcdef");
+        editor2.selections = vec![
+            Selection::new(Cursor::new(0, 2), Cursor::new(1, 3)),
+            Selection::new(Cursor::new(1, 4), Cursor::new(1, 5)),
+        ];
+        assert!(editor2.delete_selection());
+        assert_eq!(editor2.buffer.to_string(), "hel\nabcdef");
+        assert_eq!(editor2.selections[0].head, Cursor::new(0, 2));
+        assert_eq!(editor2.selections[1].head, Cursor::new(0, 3));
+    }
+
+    #[test]
+    fn test_handle_auto_close_wrap_selection() {
+        let mut editor = MDOxideEditor::from_string("hello world");
+        editor.set_auto_close_brackets(true);
+        editor.selections = vec![Selection::new(Cursor::new(0, 0), Cursor::new(0, 5))];
+
+        assert!(editor.handle_auto_close('*'));
+        assert_eq!(editor.buffer.to_string(), "*hello* world");
+        assert_eq!(
+            editor.selections[0],
+            Selection::new(Cursor::new(0, 1), Cursor::new(0, 6))
+        );
+
+        assert!(editor.handle_auto_close('*'));
+        assert_eq!(editor.buffer.to_string(), "**hello** world");
+        assert_eq!(
+            editor.selections[0],
+            Selection::new(Cursor::new(0, 2), Cursor::new(0, 7))
+        );
+
+        assert!(editor.handle_auto_close('('));
+        assert_eq!(editor.buffer.to_string(), "**(hello)** world");
     }
 }

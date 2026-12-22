@@ -198,6 +198,9 @@ struct Renderer<'a> {
     /// True if the current page has any content yet (used so an empty page
     /// at the start of the document doesn't trigger a spurious page break).
     page_has_content: bool,
+    /// Deferred list item marker `(x, marker_text)` emitted once the first child
+    /// reserves space (after any page break).
+    pending_list_marker: Option<(f32, String)>,
 }
 
 // Sizes/spacings in PDF points. Tuned for a 595 × 842 (A4) layout at the
@@ -234,11 +237,12 @@ impl<'a> Renderer<'a> {
             cursor_y: margins.top,
             pages: vec![PageBuf::default()],
             page_has_content: false,
+            pending_list_marker: None,
         }
     }
 
     fn content_width(&self) -> f32 {
-        self.page_w - self.margin_l - self.margin_r
+        (self.page_w - self.margin_l - self.margin_r).max(40.0)
     }
 
     fn content_bottom(&self) -> f32 {
@@ -256,6 +260,23 @@ impl<'a> Renderer<'a> {
         self.page_has_content = false;
     }
 
+    /// Emit any deferred list item marker at the final reserved `y_top`.
+    fn flush_pending_list_marker(&mut self, y_top: f32) {
+        if let Some((marker_x, marker_text)) = self.pending_list_marker.take() {
+            let marker_baseline = y_top + BODY_FONT_SIZE * 0.85;
+            self.push_op(DrawOp::Text {
+                x: marker_x,
+                y: marker_baseline,
+                size: BODY_FONT_SIZE,
+                style: FontStyle::Regular,
+                mono: false,
+                text: marker_text,
+                color: self.theme.body,
+                strike: false,
+            });
+        }
+    }
+
     /// Reserve `height` PDF points for the next block, paginating if needed.
     /// Returns the y at which to begin drawing.
     fn reserve(&mut self, height: f32) -> f32 {
@@ -266,6 +287,7 @@ impl<'a> Renderer<'a> {
         let y = self.cursor_y;
         self.cursor_y += height;
         self.page_has_content = true;
+        self.flush_pending_list_marker(y);
         y
     }
 
@@ -370,8 +392,11 @@ impl<'a> Renderer<'a> {
                 surface.finish();
             }
 
-            // Link annotations.
+            // Link annotations (only allow safe URI schemes and fragment links).
             for (rect, url) in page_buf.links {
+                if !is_safe_pdf_link(&url) {
+                    continue;
+                }
                 let link = LinkAnnotation::new(
                     rect,
                     Target::Action(Action::Link(LinkAction::new(url.clone()))),
@@ -630,17 +655,8 @@ impl<'a> Renderer<'a> {
         };
 
         let marker_x = saved_left + 4.0;
-        let marker_baseline = self.cursor_y + BODY_FONT_SIZE * 0.85;
-        self.push_op(DrawOp::Text {
-            x: marker_x,
-            y: marker_baseline,
-            size: BODY_FONT_SIZE,
-            style: FontStyle::Regular,
-            mono: false,
-            text: marker_text,
-            color: self.theme.body,
-            strike: false,
-        });
+        // Defer marker drawing until the first child reserves space (after any page break).
+        self.pending_list_marker = Some((marker_x, marker_text));
 
         for child in item.children() {
             match child.data.borrow().value.clone() {
@@ -653,23 +669,37 @@ impl<'a> Renderer<'a> {
             }
         }
 
+        self.pending_list_marker = None;
         self.margin_l = saved_left;
     }
 
     // ─── Block: Code block ──────────────────────────────────────────────────
 
     fn render_code_block(&mut self, source: &str, _info: &str) {
-        let lines: Vec<&str> = if source.is_empty() {
-            vec![""]
+        let left = self.margin_l;
+        let right = self.page_w - self.margin_r;
+        let code_max_w = (right - left - CODE_BLOCK_PADDING * 2.0).max(40.0);
+
+        let mut lines: Vec<String> = Vec::new();
+        if source.is_empty() {
+            lines.push(String::new());
         } else {
-            source.lines().collect()
-        };
+            for raw_line in source.lines() {
+                if raw_line.is_empty() {
+                    lines.push(String::new());
+                } else {
+                    lines.extend(wrap_plain_text(raw_line, code_max_w, CODE_FONT_SIZE, true));
+                }
+            }
+        }
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+
         let line_height = CODE_FONT_SIZE * LINE_HEIGHT_FACTOR;
         let bg = self.theme.code_block_bg;
         let border = self.theme.muted;
         let text_color = self.theme.body;
-        let left = self.margin_l;
-        let right = self.page_w - self.margin_r;
 
         let mut line_idx = 0usize;
         while line_idx < lines.len() {
@@ -691,6 +721,7 @@ impl<'a> Renderer<'a> {
             let take = lines_on_page.min(lines.len() - line_idx).max(1);
             let block_height = take as f32 * line_height + CODE_BLOCK_PADDING * 2.0;
             let y_top = self.cursor_y;
+            self.flush_pending_list_marker(y_top);
 
             if let Some(rect) = Rect::from_xywh(left, y_top, right - left, block_height) {
                 self.push_op(DrawOp::FilledRect { rect, color: bg });
@@ -709,7 +740,7 @@ impl<'a> Renderer<'a> {
                     size: CODE_FONT_SIZE,
                     style: FontStyle::Regular,
                     mono: true,
-                    text: (*line).to_string(),
+                    text: line.clone(),
                     color: text_color,
                     strike: false,
                 });
@@ -757,7 +788,7 @@ impl<'a> Renderer<'a> {
         if rows.is_empty() {
             return;
         }
-        let num_cols = rows.iter().map(|(_, c)| c.len()).max().unwrap_or(1);
+        let num_cols = rows.iter().map(|(_, c)| c.len()).max().unwrap_or(1).max(1);
         let content_w = self.content_width();
         let col_w = content_w / num_cols as f32;
         let line_height = BODY_FONT_SIZE * LINE_HEIGHT_FACTOR;
@@ -1356,14 +1387,13 @@ fn split_long_token(token: &str, max_width: f32, font_size: f32, mono: bool) -> 
     for ch in token.chars() {
         let ch_w = char_width(ch, font_size, mono);
         if !current.is_empty() && width + ch_w > max_width {
-            if is_line_start_forbidden(ch) {
+            if is_line_start_forbidden(ch) && current.chars().count() > 1 {
                 // Carry the preceding character down with the punctuation so
                 // the new line does not start with a comma/period.
                 if let Some(prev) = current.pop() {
-                    width -= char_width(prev, font_size, mono);
                     chunks.push(std::mem::take(&mut current));
                     current.push(prev);
-                    width += char_width(prev, font_size, mono);
+                    width = char_width(prev, font_size, mono);
                 } else {
                     chunks.push(std::mem::take(&mut current));
                     width = 0.0;
@@ -1383,6 +1413,15 @@ fn split_long_token(token: &str, max_width: f32, font_size: f32, mono: bool) -> 
         chunks.push(String::new());
     }
     chunks
+}
+
+/// Only allow safe URI schemes (`http://`, `https://`, `mailto:`) or fragment links (`#`).
+fn is_safe_pdf_link(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with('#')
 }
 
 fn wrap_plain_text(text: &str, max_width: f32, font_size: f32, mono: bool) -> Vec<String> {
@@ -1608,8 +1647,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let plain =
-            render_markdown_to_pdf("Inline math.\n", &opts, &theme, None).unwrap();
+        let plain = render_markdown_to_pdf("Inline math.\n", &opts, &theme, None).unwrap();
         assert!(
             with_math.len() > plain.len() + 500,
             "formula images should add bytes: {} vs {}",
@@ -1622,11 +1660,8 @@ mod tests {
     fn long_code_block_paginates_within_content_bounds() {
         let opts = PdfExportOptions::default();
         let theme = PdfTheme::print_default();
-        let mut renderer = Renderer::new(
-            &opts,
-            &theme,
-            load_bundled_fonts().expect("bundled fonts"),
-        );
+        let mut renderer =
+            Renderer::new(&opts, &theme, load_bundled_fonts().expect("bundled fonts"));
         let long = (0..120)
             .map(|i| format!("line {i}"))
             .collect::<Vec<_>>()
@@ -1657,22 +1692,37 @@ mod tests {
                 }
             }
         }
-        assert!(saw_last_line, "last code line must be emitted inside the page bounds");
-
-        let mut short = Renderer::new(
-            &opts,
-            &theme,
-            load_bundled_fonts().expect("bundled fonts"),
+        assert!(
+            saw_last_line,
+            "last code line must be emitted inside the page bounds"
         );
+
+        let mut short = Renderer::new(&opts, &theme, load_bundled_fonts().expect("bundled fonts"));
         short.render_code_block("a\nb", "");
         assert_eq!(short.pages.len(), 1, "short block must not add a page");
     }
 
     #[test]
-    #[ignore = "manual walkthrough; writes a sample PDF to the temp dir"]
+    fn test_is_safe_pdf_link() {
+        assert!(is_safe_pdf_link("https://example.com"));
+        assert!(is_safe_pdf_link("HTTP://example.com"));
+        assert!(is_safe_pdf_link("mailto:user@example.com"));
+        assert!(is_safe_pdf_link("#section-1"));
+        assert!(!is_safe_pdf_link("javascript:alert(1)"));
+        assert!(!is_safe_pdf_link("file:///etc/passwd"));
+    }
+
+    #[test]
+    fn test_split_long_token_kinsoku_width_reset() {
+        // Ensure carrying `prev` resets width rather than accumulating prior line width
+        let chunks = split_long_token("abcdef，ghijkl", 30.0, 11.0, false);
+        assert!(chunks.iter().all(|c| !c.is_empty()));
+        assert!(!chunks.iter().skip(1).any(|c| c.starts_with('，')));
+    }
+
+    #[test]
     fn walkthrough_render_sample() {
-        let dir = std::env::temp_dir().join("mdoxide-export-walkthrough");
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let pdf = render_markdown_to_pdf(
             crate::export::WALKTHROUGH_MARKDOWN,
             &PdfExportOptions::default(),
@@ -1680,8 +1730,58 @@ mod tests {
             None,
         )
         .expect("walkthrough render must succeed");
-        let path = dir.join("walkthrough.pdf");
+        let path = dir.path().join("walkthrough.pdf");
         std::fs::write(&path, &pdf).unwrap();
-        println!("wrote {} ({} bytes)", path.display(), pdf.len());
+        assert!(path.exists());
+        assert!(pdf.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn render_table_empty_rows_and_empty_cells_do_not_divide_by_zero() {
+        let opts = PdfExportOptions::default();
+        let theme = PdfTheme::print_default();
+        let mut renderer =
+            Renderer::new(&opts, &theme, load_bundled_fonts().expect("bundled fonts"));
+        let arena = Arena::new();
+        let empty_root = parse_document(&arena, "", &Options::default());
+        renderer.render_table(empty_root);
+        assert_eq!(renderer.pages.len(), 1);
+
+        let pdf =
+            render_markdown_to_pdf("| |\n|---|\n\n| A | B |\n|---|---|\n", &opts, &theme, None)
+                .expect("empty-cell and header-only tables must render");
+        assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn split_long_token_kinsoku_width_reset_prevents_single_char_cascade() {
+        let chunks = split_long_token("abcdef，ghijklmno", 45.0, 11.0, false);
+        assert!(chunks.len() >= 2);
+        assert!(!chunks.iter().skip(1).any(|c| c.starts_with('，')));
+        assert!(
+            chunks.iter().any(|c| c.len() >= 4),
+            "subsequent chunks should use full max_width instead of collapsing to 1-char slices: {chunks:?}"
+        );
+    }
+
+    #[test]
+    fn is_safe_pdf_link_blocks_mixed_case_and_whitespace_schemes() {
+        assert!(!is_safe_pdf_link("  JaVaScRiPt:alert(1)"));
+        assert!(!is_safe_pdf_link("  FILE:///etc/passwd"));
+        assert!(!is_safe_pdf_link(
+            "data:text/html,<script>alert(1)</script>"
+        ));
+        assert!(!is_safe_pdf_link("vbscript:msgbox(1)"));
+
+        let opts = PdfExportOptions::default();
+        let theme = PdfTheme::print_default();
+        let pdf = render_markdown_to_pdf(
+            "[bad1](javascript:alert(1)) [bad2](file:///etc/passwd) [ok](https://example.com)",
+            &opts,
+            &theme,
+            None,
+        )
+        .expect("document with unsafe links must render safely");
+        assert!(pdf.starts_with(b"%PDF-"));
     }
 }

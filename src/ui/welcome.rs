@@ -96,7 +96,11 @@ impl WelcomePanel {
                     );
 
                     // ── Theme ─────────────────────────────────────────
-                    Self::section_heading(ui, &t!("welcome.section.appearance").to_string(), text_color);
+                    Self::section_heading(
+                        ui,
+                        &t!("welcome.section.appearance").to_string(),
+                        text_color,
+                    );
 
                     ui.horizontal(|ui| {
                         ui.label(
@@ -113,13 +117,19 @@ impl WelcomePanel {
                         ] {
                             let label = match theme {
                                 Theme::Light => {
-                                    format!("  {}  ", t!("settings.general.theme_light").to_string())
+                                    format!(
+                                        "  {}  ",
+                                        t!("settings.general.theme_light").to_string()
+                                    )
                                 }
                                 Theme::Dark => {
                                     format!("  {}  ", t!("settings.general.theme_dark").to_string())
                                 }
                                 Theme::System => {
-                                    format!("  {}  ", t!("settings.general.theme_system").to_string())
+                                    format!(
+                                        "  {}  ",
+                                        t!("settings.general.theme_system").to_string()
+                                    )
                                 }
                                 Theme::DuskfoxBlurred => {
                                     format!(
@@ -155,7 +165,10 @@ impl WelcomePanel {
                             changed = true;
                         }
                         ui.add_space(8.0);
-                        if ui.small_button(t!("settings.appearance.accent_reset")).clicked() {
+                        if ui
+                            .small_button(t!("settings.appearance.accent_reset"))
+                            .clicked()
+                        {
                             settings.accent_color = crate::theme::accent::DEFAULT_ACCENT_RGB;
                             changed = true;
                         }
@@ -199,7 +212,11 @@ impl WelcomePanel {
                     });
 
                     // ── Editor ─────────────────────────────────────────
-                    Self::section_heading(ui, &t!("welcome.section.editor").to_string(), text_color);
+                    Self::section_heading(
+                        ui,
+                        &t!("welcome.section.editor").to_string(),
+                        text_color,
+                    );
 
                     if Self::setting_toggle(
                         ui,
@@ -308,7 +325,11 @@ impl WelcomePanel {
                     );
 
                     // ── Line Width ─────────────────────────────────────
-                    Self::section_heading(ui, &t!("settings.editor.max_line_width").to_string(), text_color);
+                    Self::section_heading(
+                        ui,
+                        &t!("settings.editor.max_line_width").to_string(),
+                        text_color,
+                    );
 
                     ui.label(
                         RichText::new(t!("welcome.line_width_hint").to_string())
@@ -343,9 +364,7 @@ impl WelcomePanel {
                                 }
                                 let is_custom = settings.max_line_width.is_custom();
                                 let custom_label = t!("settings.editor.custom_width").to_string();
-                                if ui
-                                    .selectable_label(is_custom, custom_label)
-                                    .clicked()
+                                if ui.selectable_label(is_custom, custom_label).clicked()
                                     && !is_custom
                                 {
                                     settings.max_line_width = MaxLineWidth::Custom(800);
@@ -373,11 +392,7 @@ impl WelcomePanel {
                     });
 
                     // ── CJK Font Preference ───────────────────────────
-                    Self::section_heading(
-                        ui,
-                        &t!("welcome.section.cjk").to_string(),
-                        text_color,
-                    );
+                    Self::section_heading(ui, &t!("welcome.section.cjk").to_string(), text_color);
 
                     ui.label(
                         RichText::new(t!("settings.editor.cjk_preference_hint").to_string())
@@ -424,19 +439,29 @@ impl WelcomePanel {
                         );
                         ui.add_space(8.0);
 
-                        let current_binding = settings.keyboard_shortcuts.get(ShortcutCommand::CommandPalette);
+                        let current_binding = settings
+                            .keyboard_shortcuts
+                            .get(ShortcutCommand::CommandPalette);
                         let binding_str = current_binding.display_string();
 
                         // Show preset options
                         let presets: &[(&str, KeyBinding)] = &[
-                            ("Alt+Space", KeyBinding::new(KeyModifiers::alt(), KeyCode::Space)),
-                            ("Ctrl+Shift+P", KeyBinding::new(KeyModifiers::ctrl_shift(), KeyCode::P)),
+                            (
+                                "Alt+Space",
+                                KeyBinding::new(KeyModifiers::alt(), KeyCode::Space),
+                            ),
+                            (
+                                "Ctrl+Shift+P",
+                                KeyBinding::new(KeyModifiers::ctrl_shift(), KeyCode::P),
+                            ),
                         ];
 
                         for (label, binding) in presets {
                             let is_current = current_binding == *binding;
                             if ui.selectable_label(is_current, *label).clicked() && !is_current {
-                                settings.keyboard_shortcuts.set(ShortcutCommand::CommandPalette, *binding);
+                                settings
+                                    .keyboard_shortcuts
+                                    .set(ShortcutCommand::CommandPalette, *binding);
                                 changed = true;
                             }
                         }
@@ -447,10 +472,11 @@ impl WelcomePanel {
                             ui.add_space(8.0);
                             ui.label(
                                 RichText::new(
-                                    t!("welcome.custom_shortcut", binding = binding_str).to_string(),
+                                    t!("welcome.custom_shortcut", binding = binding_str)
+                                        .to_string(),
                                 )
-                                    .color(weak_color)
-                                    .small(),
+                                .color(weak_color)
+                                .small(),
                             );
                         }
                     });

@@ -100,6 +100,8 @@ pub struct PdfViewerState {
     pub file_size: u64,
     /// Error message if PDF failed to load
     pub error: Option<String>,
+    /// True while background thread is reading/parsing the PDF
+    pub loading: bool,
     /// Overrides the tab label (used for print preview).
     pub display_title: Option<String>,
     /// When true, the file at [`Tab::path`] is deleted when this tab closes and the tab is not saved in session snapshots.
@@ -115,6 +117,7 @@ impl Default for PdfViewerState {
             fitted: false,
             file_size: 0,
             error: None,
+            loading: false,
             display_title: None,
             ephemeral_temp_file: false,
         }
@@ -366,9 +369,34 @@ impl std::ops::Deref for Tab {
     }
 }
 
-impl std::ops::DerefMut for Tab {
-    fn deref_mut(&mut self) -> &mut Document {
-        &mut self.document
+fn apply_edit_ops_to_string(s: &mut String, ops: &[EditOperation]) {
+    for op in ops {
+        match op {
+            EditOperation::Insert { pos, text } => {
+                let byte_pos = s
+                    .char_indices()
+                    .nth(*pos)
+                    .map(|(i, _)| i)
+                    .unwrap_or(s.len());
+                s.insert_str(byte_pos, text);
+            }
+            EditOperation::Delete { pos, text } => {
+                let start_byte = s
+                    .char_indices()
+                    .nth(*pos)
+                    .map(|(i, _)| i)
+                    .unwrap_or(s.len());
+                let char_len = text.chars().count();
+                let end_byte = s[start_byte..]
+                    .char_indices()
+                    .nth(char_len)
+                    .map(|(i, _)| start_byte + i)
+                    .unwrap_or(s.len());
+                if start_byte < end_byte {
+                    s.replace_range(start_byte..end_byte, "");
+                }
+            }
+        }
     }
 }
 
@@ -381,13 +409,9 @@ impl Tab {
         self.pending_scroll_to_line = None;
     }
 
-    /// Compute a 64-bit hash of content for modification detection.
+    /// Compute a stable 64-bit hash (truncated BLAKE3) of content for modification detection.
     pub(crate) fn compute_content_hash(content: &str) -> u64 {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-        let mut hasher = DefaultHasher::new();
-        content.hash(&mut hasher);
-        hasher.finish()
+        crate::config::hash_content(content)
     }
 
     /// Create a new empty tab.
@@ -396,40 +420,40 @@ impl Tab {
     /// The editor will automatically receive focus on the next frame.
     pub fn new(id: usize) -> Self {
         Self {
-        document: Document {
-            path: None,
-            content: String::new(),
-            line_ending: LineEnding::Lf,
-            preview_locked: false,
-            original_content: String::new(),
-            original_content_hash: None,
-            is_large_file: false,
-            edit_history: EditHistory::new(),
-            content_version: 0,
-            source_epoch: 0,
-            file_type: FileType::Markdown, // New tabs default to markdown
-            last_auto_save_content_hash: None,
-            detected_encoding: None, // New documents have no detected encoding
-            original_bytes: Vec::new(), // No original bytes for new docs
-            current_encoding: "utf-8", // Default to UTF-8 for new documents
-            had_bom: false,          // New documents don't have a BOM
-            pending_undo_snapshot: None,
-            undo_snapshot_version: 0,
-            cached_text_stats: TextStats::default(),
-            cached_text_stats_version: u64::MAX,
-            cached_is_modified: false,
-            cached_is_modified_version: u64::MAX,
-            save_version: 0,
-            cached_is_modified_save_version: u64::MAX,
-            cached_needs_cjk: false,
-            cached_needs_cjk_version: u64::MAX,
-            cached_needs_complex_script: false,
-            cached_needs_complex_script_version: u64::MAX,
-            last_auto_save_content_version: None,
-            last_recovery_version: None,
-            cached_content_hash: std::cell::Cell::new(None),
-            disk_baseline_hash: None,
-        },
+            document: Document {
+                path: None,
+                content: String::new(),
+                line_ending: LineEnding::Lf,
+                preview_locked: false,
+                original_content: String::new(),
+                original_content_hash: None,
+                is_large_file: false,
+                edit_history: EditHistory::new(),
+                content_version: 0,
+                source_epoch: 0,
+                file_type: FileType::Markdown, // New tabs default to markdown
+                last_auto_save_content_hash: None,
+                detected_encoding: None, // New documents have no detected encoding
+                original_bytes: Vec::new(), // No original bytes for new docs
+                current_encoding: "utf-8", // Default to UTF-8 for new documents
+                had_bom: false,          // New documents don't have a BOM
+                pending_undo_snapshot: None,
+                undo_snapshot_version: 0,
+                cached_text_stats: TextStats::default(),
+                cached_text_stats_version: u64::MAX,
+                cached_is_modified: false,
+                cached_is_modified_version: u64::MAX,
+                save_version: 0,
+                cached_is_modified_save_version: u64::MAX,
+                cached_needs_cjk: false,
+                cached_needs_cjk_version: u64::MAX,
+                cached_needs_complex_script: false,
+                cached_needs_complex_script_version: u64::MAX,
+                last_auto_save_content_version: None,
+                last_recovery_version: None,
+                cached_content_hash: std::cell::Cell::new(None),
+                disk_baseline_hash: None,
+            },
             id,
             kind: TabKind::Document,
             tab_content: TabContent::Ready,
@@ -449,7 +473,7 @@ impl Tab {
             pending_scroll_anchor: None,
             skip_cursor_sync: false,
             view_mode: ViewMode::Raw, // New documents default to raw mode
-            needs_focus: true,             // Auto-focus new tabs
+            needs_focus: true,        // Auto-focus new tabs
             transient_highlight: TransientHighlight::new(),
             auto_save_enabled: false, // Will be set from settings by caller
             last_edit_time: None,
@@ -504,40 +528,40 @@ impl Tab {
         };
 
         Self {
-        document: Document {
-            path: Some(path),
-            content_version: 0,
-            source_epoch: 0,
-            last_auto_save_content_hash: None,
-            detected_encoding: Some("utf-8"),
-            original_bytes: Vec::new(),
-            current_encoding: "utf-8",
-            had_bom: false,
-            pending_undo_snapshot: None,
-            undo_snapshot_version: 0,
-            cached_text_stats: TextStats::default(),
-            cached_text_stats_version: u64::MAX,
-            cached_is_modified: false,
-            cached_is_modified_version: u64::MAX,
-            save_version: 0,
-            cached_is_modified_save_version: u64::MAX,
-            cached_needs_cjk: false,
-            cached_needs_cjk_version: u64::MAX,
-            cached_needs_complex_script: false,
-            cached_needs_complex_script_version: u64::MAX,
-            last_auto_save_content_version: None,
-            last_recovery_version: None,
-            cached_content_hash: std::cell::Cell::new(None),
-            disk_baseline_hash,
-            line_ending: LineEnding::detect(&content),
-            preview_locked: false,
-            content,
-            original_content,
-            original_content_hash,
-            is_large_file,
-            edit_history,
-            file_type,
-        },
+            document: Document {
+                path: Some(path),
+                content_version: 0,
+                source_epoch: 0,
+                last_auto_save_content_hash: None,
+                detected_encoding: Some("utf-8"),
+                original_bytes: Vec::new(),
+                current_encoding: "utf-8",
+                had_bom: false,
+                pending_undo_snapshot: None,
+                undo_snapshot_version: 0,
+                cached_text_stats: TextStats::default(),
+                cached_text_stats_version: u64::MAX,
+                cached_is_modified: false,
+                cached_is_modified_version: u64::MAX,
+                save_version: 0,
+                cached_is_modified_save_version: u64::MAX,
+                cached_needs_cjk: false,
+                cached_needs_cjk_version: u64::MAX,
+                cached_needs_complex_script: false,
+                cached_needs_complex_script_version: u64::MAX,
+                last_auto_save_content_version: None,
+                last_recovery_version: None,
+                cached_content_hash: std::cell::Cell::new(None),
+                disk_baseline_hash,
+                line_ending: LineEnding::detect(&content),
+                preview_locked: false,
+                content,
+                original_content,
+                original_content_hash,
+                is_large_file,
+                edit_history,
+                file_type,
+            },
             id,
             kind: TabKind::Document,
             tab_content: TabContent::Ready,
@@ -620,40 +644,40 @@ impl Tab {
         };
 
         Self {
-        document: Document {
-            path: Some(path),
-            content_version: 0,
-            source_epoch: 0,
-            last_auto_save_content_hash: None,
-            detected_encoding: Some(actual_encoding),
-            current_encoding: actual_encoding,
-            pending_undo_snapshot: None,
-            undo_snapshot_version: 0,
-            cached_text_stats: TextStats::default(),
-            cached_text_stats_version: u64::MAX,
-            cached_is_modified: false,
-            cached_is_modified_version: u64::MAX,
-            save_version: 0,
-            cached_is_modified_save_version: u64::MAX,
-            cached_needs_cjk: false,
-            cached_needs_cjk_version: u64::MAX,
-            cached_needs_complex_script: false,
-            cached_needs_complex_script_version: u64::MAX,
-            last_auto_save_content_version: None,
-            last_recovery_version: None,
-            cached_content_hash: std::cell::Cell::new(None),
-            disk_baseline_hash,
-            had_bom,
-            original_bytes,
-            line_ending: LineEnding::detect(&content),
-            preview_locked: false,
-            content,
-            original_content,
-            original_content_hash,
-            is_large_file,
-            edit_history,
-            file_type,
-        },
+            document: Document {
+                path: Some(path),
+                content_version: 0,
+                source_epoch: 0,
+                last_auto_save_content_hash: None,
+                detected_encoding: Some(actual_encoding),
+                current_encoding: actual_encoding,
+                pending_undo_snapshot: None,
+                undo_snapshot_version: 0,
+                cached_text_stats: TextStats::default(),
+                cached_text_stats_version: u64::MAX,
+                cached_is_modified: false,
+                cached_is_modified_version: u64::MAX,
+                save_version: 0,
+                cached_is_modified_save_version: u64::MAX,
+                cached_needs_cjk: false,
+                cached_needs_cjk_version: u64::MAX,
+                cached_needs_complex_script: false,
+                cached_needs_complex_script_version: u64::MAX,
+                last_auto_save_content_version: None,
+                last_recovery_version: None,
+                cached_content_hash: std::cell::Cell::new(None),
+                disk_baseline_hash,
+                had_bom,
+                original_bytes,
+                line_ending: LineEnding::detect(&content),
+                preview_locked: false,
+                content,
+                original_content,
+                original_content_hash,
+                is_large_file,
+                edit_history,
+                file_type,
+            },
             id,
             kind: TabKind::Document,
             tab_content: TabContent::Ready,
@@ -759,40 +783,40 @@ impl Tab {
         };
 
         Self {
-        document: Document {
-            path: info.path.clone(),
-            content_version: 0,
-            source_epoch: 0,
-            last_auto_save_content_hash: None,
-            detected_encoding: Some("utf-8"),
-            original_bytes: Vec::new(),
-            current_encoding: "utf-8",
-            had_bom: false,
-            pending_undo_snapshot: None,
-            undo_snapshot_version: 0,
-            cached_text_stats: TextStats::default(),
-            cached_text_stats_version: u64::MAX,
-            cached_is_modified: false,
-            cached_is_modified_version: u64::MAX,
-            save_version: 0,
-            cached_is_modified_save_version: u64::MAX,
-            cached_needs_cjk: false,
-            cached_needs_cjk_version: u64::MAX,
-            cached_needs_complex_script: false,
-            cached_needs_complex_script_version: u64::MAX,
-            last_auto_save_content_version: None,
-            last_recovery_version: None,
-            cached_content_hash: std::cell::Cell::new(None),
-            disk_baseline_hash,
-            line_ending: LineEnding::detect(&content),
-            preview_locked: false,
-            content,
-            original_content,
-            original_content_hash,
-            is_large_file,
-            edit_history,
-            file_type,
-        },
+            document: Document {
+                path: info.path.clone(),
+                content_version: 0,
+                source_epoch: 0,
+                last_auto_save_content_hash: None,
+                detected_encoding: Some("utf-8"),
+                original_bytes: Vec::new(),
+                current_encoding: "utf-8",
+                had_bom: false,
+                pending_undo_snapshot: None,
+                undo_snapshot_version: 0,
+                cached_text_stats: TextStats::default(),
+                cached_text_stats_version: u64::MAX,
+                cached_is_modified: false,
+                cached_is_modified_version: u64::MAX,
+                save_version: 0,
+                cached_is_modified_save_version: u64::MAX,
+                cached_needs_cjk: false,
+                cached_needs_cjk_version: u64::MAX,
+                cached_needs_complex_script: false,
+                cached_needs_complex_script_version: u64::MAX,
+                last_auto_save_content_version: None,
+                last_recovery_version: None,
+                cached_content_hash: std::cell::Cell::new(None),
+                disk_baseline_hash,
+                line_ending: LineEnding::detect(&content),
+                preview_locked: false,
+                content,
+                original_content,
+                original_content_hash,
+                is_large_file,
+                edit_history,
+                file_type,
+            },
             id,
             kind: TabKind::Document,
             tab_content: TabContent::Ready,
@@ -899,40 +923,40 @@ impl Tab {
         };
 
         Self {
-        document: Document {
-            path: info.path.clone(),
-            content_version: 0,
-            source_epoch: 0,
-            last_auto_save_content_hash: None,
-            detected_encoding: Some(actual_encoding),
-            current_encoding: actual_encoding,
-            pending_undo_snapshot: None,
-            undo_snapshot_version: 0,
-            cached_text_stats: TextStats::default(),
-            cached_text_stats_version: u64::MAX,
-            cached_is_modified: false,
-            cached_is_modified_version: u64::MAX,
-            save_version: 0,
-            cached_is_modified_save_version: u64::MAX,
-            cached_needs_cjk: false,
-            cached_needs_cjk_version: u64::MAX,
-            cached_needs_complex_script: false,
-            cached_needs_complex_script_version: u64::MAX,
-            last_auto_save_content_version: None,
-            last_recovery_version: None,
-            cached_content_hash: std::cell::Cell::new(None),
-            disk_baseline_hash,
-            had_bom,
-            original_bytes,
-            line_ending: LineEnding::detect(&content),
-            preview_locked: false,
-            content,
-            original_content,
-            original_content_hash,
-            is_large_file,
-            edit_history,
-            file_type,
-        },
+            document: Document {
+                path: info.path.clone(),
+                content_version: 0,
+                source_epoch: 0,
+                last_auto_save_content_hash: None,
+                detected_encoding: Some(actual_encoding),
+                current_encoding: actual_encoding,
+                pending_undo_snapshot: None,
+                undo_snapshot_version: 0,
+                cached_text_stats: TextStats::default(),
+                cached_text_stats_version: u64::MAX,
+                cached_is_modified: false,
+                cached_is_modified_version: u64::MAX,
+                save_version: 0,
+                cached_is_modified_save_version: u64::MAX,
+                cached_needs_cjk: false,
+                cached_needs_cjk_version: u64::MAX,
+                cached_needs_complex_script: false,
+                cached_needs_complex_script_version: u64::MAX,
+                last_auto_save_content_version: None,
+                last_recovery_version: None,
+                cached_content_hash: std::cell::Cell::new(None),
+                disk_baseline_hash,
+                had_bom,
+                original_bytes,
+                line_ending: LineEnding::detect(&content),
+                preview_locked: false,
+                content,
+                original_content,
+                original_content_hash,
+                is_large_file,
+                edit_history,
+                file_type,
+            },
             id,
             kind: TabKind::Document,
             tab_content: TabContent::Ready,
@@ -974,8 +998,8 @@ impl Tab {
             bytes_loaded: 0,
             total_size,
         });
-        tab.path = Some(path);
-        tab.file_type = file_type;
+        tab.document.path = Some(path);
+        tab.document.file_type = file_type;
         tab.needs_focus = true;
         tab
     }
@@ -1022,25 +1046,26 @@ impl Tab {
         } else {
             (content.clone(), None, bytes)
         };
-        self.disk_baseline_hash = disk_baseline_hash;
+        self.document.disk_baseline_hash = disk_baseline_hash;
 
-        self.content = content;
-        self.original_content = original_content;
-        self.original_content_hash = original_content_hash;
-        self.is_large_file = is_large_file;
-        self.original_bytes = original_bytes;
-        self.detected_encoding = Some(actual_encoding);
-        self.current_encoding = actual_encoding;
-        self.had_bom = had_bom;
+        self.document.content = content;
+        self.document.line_ending = LineEnding::detect(&self.document.content);
+        self.document.original_content = original_content;
+        self.document.original_content_hash = original_content_hash;
+        self.document.is_large_file = is_large_file;
+        self.document.original_bytes = original_bytes;
+        self.document.detected_encoding = Some(actual_encoding);
+        self.document.current_encoding = actual_encoding;
+        self.document.had_bom = had_bom;
         self.auto_save_enabled = auto_save_default;
         self.view_mode = default_view_mode;
-        self.edit_history = if is_large_file {
+        self.document.edit_history = if is_large_file {
             EditHistory::with_max_groups(LARGE_FILE_MAX_UNDO_GROUPS)
         } else {
             EditHistory::new()
         };
         self.tab_content = TabContent::Ready;
-        self.content_version = self.content_version.wrapping_add(1);
+        self.document.content_version = self.document.content_version.wrapping_add(1);
         self.bump_source_epoch();
     }
 
@@ -1071,9 +1096,9 @@ impl Tab {
             return self.cached_is_modified;
         }
         let result = self.is_modified_uncached();
-        self.cached_is_modified = result;
-        self.cached_is_modified_version = self.content_version;
-        self.cached_is_modified_save_version = self.save_version;
+        self.document.cached_is_modified = result;
+        self.document.cached_is_modified_version = self.document.content_version;
+        self.document.cached_is_modified_save_version = self.document.save_version;
         result
     }
 
@@ -1090,32 +1115,47 @@ impl Tab {
 
     /// Cached text statistics (word/char/line counts), recomputed only when content changes.
     pub fn text_stats(&mut self) -> TextStats {
-        if self.cached_text_stats_version == self.content_version {
-            return self.cached_text_stats;
+        if self.document.cached_text_stats_version == self.document.content_version {
+            return self.document.cached_text_stats;
         }
-        self.cached_text_stats = TextStats::from_text(&self.content);
-        self.cached_text_stats_version = self.content_version;
-        self.cached_text_stats
+        self.document.cached_text_stats = TextStats::from_text(&self.document.content);
+        self.document.cached_text_stats_version = self.document.content_version;
+        self.document.cached_text_stats
+    }
+
+    /// Borrow the document text as a string slice without going through `Deref`.
+    pub fn content_str(&self) -> &str {
+        &self.document.content
+    }
+
+    /// Return the cached line count if up-to-date, otherwise compute it without mutating state.
+    pub fn line_count_cached(&self) -> usize {
+        if self.document.cached_text_stats_version == self.document.content_version {
+            self.document.cached_text_stats.lines
+        } else {
+            TextStats::from_text(&self.document.content).lines
+        }
     }
 
     /// Whether content contains CJK characters (cached via content_version).
     pub fn needs_cjk_cached(&mut self) -> bool {
-        if self.cached_needs_cjk_version == self.content_version {
-            return self.cached_needs_cjk;
+        if self.document.cached_needs_cjk_version == self.document.content_version {
+            return self.document.cached_needs_cjk;
         }
-        self.cached_needs_cjk = crate::fonts::needs_cjk(&self.content);
-        self.cached_needs_cjk_version = self.content_version;
-        self.cached_needs_cjk
+        self.document.cached_needs_cjk = crate::fonts::needs_cjk(&self.document.content);
+        self.document.cached_needs_cjk_version = self.document.content_version;
+        self.document.cached_needs_cjk
     }
 
     /// Whether content contains complex script characters (cached via content_version).
     pub fn needs_complex_script_cached(&mut self) -> bool {
-        if self.cached_needs_complex_script_version == self.content_version {
-            return self.cached_needs_complex_script;
+        if self.document.cached_needs_complex_script_version == self.document.content_version {
+            return self.document.cached_needs_complex_script;
         }
-        self.cached_needs_complex_script = crate::fonts::needs_complex_script_fonts(&self.content);
-        self.cached_needs_complex_script_version = self.content_version;
-        self.cached_needs_complex_script
+        self.document.cached_needs_complex_script =
+            crate::fonts::needs_complex_script_fonts(&self.document.content);
+        self.document.cached_needs_complex_script_version = self.document.content_version;
+        self.document.cached_needs_complex_script
     }
 
     /// Check if this is a large file that uses memory-optimized storage.
@@ -1145,6 +1185,37 @@ impl Tab {
             return None;
         }
         Some(Self::compute_content_hash(&self.original_content))
+    }
+
+    /// Check whether the given raw disk `bytes` match this tab's last known
+    /// on-disk baseline (loaded or last saved content).
+    ///
+    /// Used by the file watcher handler to filter out self-triggered write echoes.
+    pub fn matches_disk_baseline(&self, bytes: &[u8]) -> bool {
+        let Some(baseline_hash) = self.disk_content_hash() else {
+            return false;
+        };
+
+        let decoded: std::borrow::Cow<'_, str> =
+            if let Some((bom_encoding, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
+                let (text, _) = bom_encoding.decode_without_bom_handling(&bytes[bom_len..]);
+                text
+            } else if self.is_utf8() {
+                match std::str::from_utf8(bytes) {
+                    Ok(s) => std::borrow::Cow::Borrowed(s),
+                    Err(_) => return false,
+                }
+            } else {
+                let encoding = encoding_rs::Encoding::for_label(self.current_encoding.as_bytes())
+                    .unwrap_or(encoding_rs::UTF_8);
+                let (text, _, had_errors) = encoding.decode(bytes);
+                if had_errors {
+                    return false;
+                }
+                text
+            };
+
+        Self::compute_content_hash(&decoded) == baseline_hash
     }
 
     /// Check if this is a new/untitled file (not yet saved to disk).
@@ -1333,20 +1404,32 @@ impl Tab {
     /// Mark the current content as saved (updates original_content or hash).
     /// Also clears auto-save state since content is now persisted.
     pub fn mark_saved(&mut self) {
-        if self.is_large_file {
-            self.original_content_hash = Some(Self::compute_content_hash(&self.content));
+        if self.document.is_large_file {
+            self.document.original_content_hash =
+                Some(Self::compute_content_hash(&self.document.content));
         } else {
-            self.original_content = self.content.clone();
+            self.document.original_content = self.document.content.clone();
         }
-        self.last_auto_save_content_hash = None;
+        self.document.last_auto_save_content_hash = None;
         self.last_edit_time = None;
-        self.save_version = self.save_version.wrapping_add(1);
-        self.cached_is_modified = false;
-        self.cached_is_modified_version = self.content_version;
-        self.cached_is_modified_save_version = self.save_version;
-        if self.path.is_some() {
+        self.document.save_version = self.document.save_version.wrapping_add(1);
+        self.document.cached_is_modified = false;
+        self.document.cached_is_modified_version = self.document.content_version;
+        self.document.cached_is_modified_save_version = self.document.save_version;
+        if self.document.path.is_some() {
             self.untitled_display_name = None;
         }
+    }
+
+    /// Mark the current content as saved and update disk baseline hash and cached raw bytes.
+    pub fn mark_saved_with_encoded_bytes(&mut self, encoded_bytes: Vec<u8>) {
+        self.document.disk_baseline_hash = Some(hash_bytes(&encoded_bytes));
+        if !self.document.is_large_file {
+            self.document.original_bytes = encoded_bytes;
+        } else {
+            self.document.original_bytes.clear();
+        }
+        self.mark_saved();
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1397,32 +1480,32 @@ impl Tab {
             }
 
             // Update content (preserve cursor position as best we can)
-            let old_len = self.content.len();
-            self.content = decoded.into_owned();
-            self.line_ending = LineEnding::detect(&self.content);
-            self.original_content = self.content.clone();
-            self.content_version = self.content_version.wrapping_add(1);
+            let old_len = self.document.content.len();
+            self.document.content = decoded.into_owned();
+            self.document.line_ending = LineEnding::detect(&self.document.content);
+            self.document.original_content = self.document.content.clone();
+            self.document.content_version = self.document.content_version.wrapping_add(1);
             self.bump_source_epoch();
-            self.undo_snapshot_version = u64::MAX;
+            self.document.undo_snapshot_version = u64::MAX;
             // Re-decoding replaces the text, so old edit operations (character
             // coordinates) are no longer valid against the new buffer.
-            self.pending_undo_snapshot = None;
-            self.edit_history = if self.is_large_file {
+            self.document.pending_undo_snapshot = None;
+            self.document.edit_history = if self.document.is_large_file {
                 EditHistory::with_max_groups(LARGE_FILE_MAX_UNDO_GROUPS)
             } else {
                 EditHistory::new()
             };
 
             // If content length changed significantly, reset cursor
-            if ((self.content.len() as isize) - (old_len as isize)).abs() > 100 {
+            if ((self.document.content.len() as isize) - (old_len as isize)).abs() > 100 {
                 self.cursors = MultiCursor::new();
                 self.cursor_position = (0, 0);
             }
         }
 
         // Update the encoding label for future saves
-        self.current_encoding = new_encoding;
-        self.detected_encoding = Some(new_encoding);
+        self.document.current_encoding = new_encoding;
+        self.document.detected_encoding = Some(new_encoding);
 
         log::info!("Changed encoding to: {}", new_encoding);
         Ok(())
@@ -1432,8 +1515,14 @@ impl Tab {
     /// the current buffer. Used by the "Save as UTF-8" recovery path when the
     /// previous encoding could not represent every character.
     pub fn set_save_encoding(&mut self, encoding: &'static str) {
-        self.current_encoding = encoding;
-        self.detected_encoding = Some(encoding);
+        self.document.current_encoding = encoding;
+        self.document.detected_encoding = Some(encoding);
+    }
+
+    /// Set detected and current encoding metadata without re-decoding content.
+    pub fn set_encoding_metadata(&mut self, detected: Option<&'static str>, current: &'static str) {
+        self.document.detected_encoding = detected;
+        self.document.current_encoding = current;
     }
 
     /// Replace the whole document from bytes read from disk.
@@ -1444,19 +1533,25 @@ impl Tab {
     pub fn replace_from_disk(&mut self, bytes: Vec<u8>) {
         use chardetng::EncodingDetector;
 
-        self.disk_baseline_hash = Some(hash_bytes(&bytes));
+        self.document.disk_baseline_hash = Some(hash_bytes(&bytes));
         let is_large_file = bytes.len() >= LARGE_FILE_THRESHOLD;
-        let (content, encoding_name, had_bom) = if let Some((bom_encoding, bom_len)) =
-            encoding_rs::Encoding::for_bom(&bytes)
-        {
-            let (decoded, _) = bom_encoding.decode_without_bom_handling(&bytes[bom_len..]);
-            (decoded.into_owned(), bom_encoding.name(), true)
-        } else {
-            let preferred = encoding_rs::Encoding::for_label(self.current_encoding.as_bytes());
-            if let Some(encoding) = preferred.filter(|e| *e != encoding_rs::UTF_8) {
-                let (decoded, _, had_errors) = encoding.decode(&bytes);
-                if !had_errors {
-                    (decoded.into_owned(), encoding.name(), false)
+        let (content, encoding_name, had_bom) =
+            if let Some((bom_encoding, bom_len)) = encoding_rs::Encoding::for_bom(&bytes) {
+                let (decoded, _) = bom_encoding.decode_without_bom_handling(&bytes[bom_len..]);
+                (decoded.into_owned(), bom_encoding.name(), true)
+            } else {
+                let preferred = encoding_rs::Encoding::for_label(self.current_encoding.as_bytes());
+                if let Some(encoding) = preferred.filter(|e| *e != encoding_rs::UTF_8) {
+                    let (decoded, _, had_errors) = encoding.decode(&bytes);
+                    if !had_errors {
+                        (decoded.into_owned(), encoding.name(), false)
+                    } else {
+                        let mut detector = EncodingDetector::new();
+                        detector.feed(&bytes, true);
+                        let detected = detector.guess(None, true);
+                        let (decoded, _, _) = detected.decode(&bytes);
+                        (decoded.into_owned(), detected.name(), false)
+                    }
                 } else {
                     let mut detector = EncodingDetector::new();
                     detector.feed(&bytes, true);
@@ -1464,37 +1559,31 @@ impl Tab {
                     let (decoded, _, _) = detected.decode(&bytes);
                     (decoded.into_owned(), detected.name(), false)
                 }
-            } else {
-                let mut detector = EncodingDetector::new();
-                detector.feed(&bytes, true);
-                let detected = detector.guess(None, true);
-                let (decoded, _, _) = detected.decode(&bytes);
-                (decoded.into_owned(), detected.name(), false)
-            }
-        };
+            };
 
-        self.content = content;
-        self.line_ending = LineEnding::detect(&self.content);
-        self.is_large_file = is_large_file;
+        self.document.content = content;
+        self.document.line_ending = LineEnding::detect(&self.document.content);
+        self.document.is_large_file = is_large_file;
         if is_large_file {
-            self.original_content.clear();
-            self.original_content_hash = Some(Self::compute_content_hash(&self.content));
-            self.original_bytes.clear();
+            self.document.original_content.clear();
+            self.document.original_content_hash =
+                Some(Self::compute_content_hash(&self.document.content));
+            self.document.original_bytes.clear();
         } else {
-            self.original_content = self.content.clone();
-            self.original_content_hash = None;
-            self.original_bytes = bytes;
+            self.document.original_content = self.document.content.clone();
+            self.document.original_content_hash = None;
+            self.document.original_bytes = bytes;
         }
-        self.detected_encoding = Some(encoding_name);
-        self.current_encoding = encoding_name;
-        self.had_bom = had_bom;
+        self.document.detected_encoding = Some(encoding_name);
+        self.document.current_encoding = encoding_name;
+        self.document.had_bom = had_bom;
 
         // Invalidate every revision-keyed cache and the Raw editor buffer.
-        self.content_version = self.content_version.wrapping_add(1);
+        self.document.content_version = self.document.content_version.wrapping_add(1);
         self.bump_source_epoch();
-        self.pending_undo_snapshot = None;
-        self.undo_snapshot_version = u64::MAX;
-        self.edit_history = if is_large_file {
+        self.document.pending_undo_snapshot = None;
+        self.document.undo_snapshot_version = u64::MAX;
+        self.document.edit_history = if is_large_file {
             EditHistory::with_max_groups(LARGE_FILE_MAX_UNDO_GROUPS)
         } else {
             EditHistory::new()
@@ -1631,8 +1720,13 @@ impl Tab {
 
     /// Mark that auto-save was performed (stores content_version to avoid O(N) re-hash).
     pub fn mark_auto_saved(&mut self) {
-        self.last_auto_save_content_hash = Some(hash_content(&self.content));
-        self.last_auto_save_content_version = Some(self.content_version);
+        self.document.last_auto_save_content_hash = Some(hash_content(&self.document.content));
+        self.document.last_auto_save_content_version = Some(self.document.content_version);
+    }
+
+    /// Record the document revision last confirmed written to crash recovery.
+    pub fn set_last_recovery_version(&mut self, version: Option<u64>) {
+        self.document.last_recovery_version = version;
     }
 
     /// Get the content hash for change detection.
@@ -1650,61 +1744,184 @@ impl Tab {
 
     /// Set new content and record diff-based undo operation.
     pub fn set_content(&mut self, new_content: String) {
-        if new_content != self.content {
-            let ops = compute_edit_ops(&self.content, &new_content);
-            self.edit_history.record_operations(ops);
-            self.content = new_content;
-            self.line_ending = LineEnding::detect(&self.content);
-            self.content_version = self.content_version.wrapping_add(1);
+        if new_content != self.document.content {
+            let ops = compute_edit_ops(&self.document.content, &new_content);
+            self.document.edit_history.record_operations(ops);
+            self.document.content = new_content;
+            self.document.line_ending = LineEnding::detect(&self.document.content);
+            self.document.content_version = self.document.content_version.wrapping_add(1);
             self.bump_source_epoch();
             // The pending snapshot is stale; the next prepare refreshes it.
-            self.undo_snapshot_version = u64::MAX;
+            self.document.undo_snapshot_version = u64::MAX;
             self.mark_content_edited();
         }
+    }
+
+    /// Replace a byte range in the document buffer without recording undo.
+    ///
+    /// Callers should pair with `record_edit` if undo tracking is required.
+    pub fn apply_edit_range(&mut self, byte_range: std::ops::Range<usize>, replacement: &str) {
+        self.document.content.replace_range(byte_range, replacement);
+        self.document.line_ending = LineEnding::detect(&self.document.content);
+    }
+
+    /// Insert text at `byte_pos` and record an undo entry against the previous content.
+    pub fn insert_str_at_with_undo(&mut self, byte_pos: usize, text: &str, old_cursor: usize) {
+        let old_content = self.document.content.clone();
+        self.document.content.insert_str(byte_pos, text);
+        self.document.line_ending = LineEnding::detect(&self.document.content);
+        self.record_edit(old_content, old_cursor);
+    }
+
+    /// Replace the document content and record an undo entry against the previous content.
+    pub fn replace_content_with_undo(&mut self, new_content: String, old_cursor: usize) {
+        let old_content = std::mem::replace(&mut self.document.content, new_content);
+        self.document.line_ending = LineEnding::detect(&self.document.content);
+        self.record_edit(old_content, old_cursor);
+    }
+
+    /// Replace document content without recording an undo entry (e.g. untitled copy or recovery).
+    pub fn replace_content_from_recovery(&mut self, content: String) {
+        self.document.content = content;
+        self.document.line_ending = LineEnding::detect(&self.document.content);
+        self.document.content_version = self.document.content_version.wrapping_add(1);
+    }
+
+    /// Execute an in-place edit closure against the underlying document buffer.
+    ///
+    /// Used by UI widgets (`MarkdownEditor`, `CsvViewer`, `TreeViewer`) that
+    /// require `&mut String` during rendering.
+    pub fn edit_content_in_place<R>(&mut self, f: impl FnOnce(&mut String) -> R) -> R {
+        f(&mut self.document.content)
+    }
+
+    /// Toggle whether rendered preview blocks are locked against editing, returning the new state.
+    pub fn toggle_preview_locked(&mut self) -> bool {
+        self.document.preview_locked = !self.document.preview_locked;
+        self.document.preview_locked
+    }
+
+    /// Apply raw editor operations directly to the document buffer and record undo.
+    pub fn apply_raw_ops(&mut self, ops: Vec<EditOperation>) {
+        if ops.is_empty() {
+            return;
+        }
+        for op in &ops {
+            op.apply_to_string(&mut self.document.content);
+        }
+        self.record_operations_external(ops);
+    }
+
+    /// Replace document content from the raw editor buffer as a fallback when no
+    /// incremental ops were recorded, and record an external snapshot edit.
+    pub fn replace_from_raw_buffer(&mut self, new_content: String) {
+        self.document.content = new_content;
+        self.record_external_edit_from_snapshot();
+    }
+
+    /// Reload document state from on-disk content when resolving a recovery conflict.
+    pub fn reload_from_conflict(&mut self, on_disk_content: String) {
+        self.document.content = on_disk_content;
+        self.document.edit_history.clear();
+        self.document.line_ending = LineEnding::detect(&self.document.content);
+        if let Some(ref path) = self.document.path {
+            if let Ok(disk_bytes) = std::fs::read(path) {
+                self.document.disk_baseline_hash = Some(hash_bytes(&disk_bytes));
+                self.document.had_bom = encoding_rs::Encoding::for_bom(&disk_bytes).is_some();
+                if !self.document.is_large_file {
+                    self.document.original_bytes = disk_bytes;
+                } else {
+                    self.document.original_bytes.clear();
+                }
+            } else if let Ok(encoded) = self.encode_content() {
+                self.document.disk_baseline_hash = Some(hash_bytes(&encoded));
+                self.document.had_bom = false;
+                if !self.document.is_large_file {
+                    self.document.original_bytes = encoded;
+                } else {
+                    self.document.original_bytes.clear();
+                }
+            }
+        }
+        self.notify_external_content_change();
+        self.mark_saved();
     }
 
     /// Undo the last edit group.
     ///
     /// Applies inverse operations to `self.content` and bumps `content_version`
-    /// to signal UI widgets to re-sync. Updates the undo snapshot in-place
-    /// (reusing buffer) and refreshes the blake3 hash to avoid a re-clone
-    /// on the next frame. Returns cursor char position from the first
-    /// operation in the group, or `None` if the undo stack was empty.
+    /// to signal UI widgets to re-sync. Invalidates `pending_undo_snapshot`
+    /// without cloning the full document buffer. Returns cursor char position
+    /// from the first operation in the group, or `None` if the undo stack was empty.
     pub fn undo(&mut self) -> Option<usize> {
-        let cursor = self.document.edit_history.undo_string(&mut self.document.content);
+        let cursor = self
+            .document
+            .edit_history
+            .undo_string(&mut self.document.content);
         if cursor.is_some() {
-            self.content_version = self.content_version.wrapping_add(1);
+            self.document.content_version = self.document.content_version.wrapping_add(1);
             self.bump_source_epoch();
-            match self.document.pending_undo_snapshot.as_mut() {
-                Some(snap) => snap.clone_from(&self.document.content),
-                None => {
-                    self.document.pending_undo_snapshot = Some(self.document.content.clone());
-                }
-            }
-            self.undo_snapshot_version = self.content_version;
+            self.document.pending_undo_snapshot = None;
+            self.document.undo_snapshot_version = u64::MAX;
         }
         cursor
+    }
+
+    /// Undo the last edit group and return `(cursor_char_pos, inverse_ops)` so
+    /// callers in Raw/Split mode can replay operations directly into `MDOxideEditor`'s Rope.
+    pub fn undo_with_ops(&mut self) -> Option<(usize, Vec<EditOperation>)> {
+        let ops = self.document.edit_history.undo_ops()?;
+        let cursor = ops
+            .last()
+            .map(|op| match op {
+                EditOperation::Delete { pos, .. } => *pos,
+                EditOperation::Insert { pos, text } => *pos + text.chars().count(),
+            })
+            .unwrap_or(0);
+        apply_edit_ops_to_string(&mut self.document.content, &ops);
+        self.document.content_version = self.document.content_version.wrapping_add(1);
+        self.bump_source_epoch();
+        self.document.pending_undo_snapshot = None;
+        self.document.undo_snapshot_version = u64::MAX;
+        Some((cursor, ops))
     }
 
     /// Redo the last undone edit group.
     ///
     /// Reapplies operations to `self.content` and bumps `content_version`.
-    /// Updates the undo snapshot in-place.
+    /// Invalidates `pending_undo_snapshot` without cloning the full document buffer.
     /// Returns cursor char position, or `None` if the redo stack was empty.
     pub fn redo(&mut self) -> Option<usize> {
-        let cursor = self.document.edit_history.redo_string(&mut self.document.content);
+        let cursor = self
+            .document
+            .edit_history
+            .redo_string(&mut self.document.content);
         if cursor.is_some() {
-            self.content_version = self.content_version.wrapping_add(1);
+            self.document.content_version = self.document.content_version.wrapping_add(1);
             self.bump_source_epoch();
-            match self.document.pending_undo_snapshot.as_mut() {
-                Some(snap) => snap.clone_from(&self.document.content),
-                None => {
-                    self.document.pending_undo_snapshot = Some(self.document.content.clone());
-                }
-            }
-            self.undo_snapshot_version = self.content_version;
+            self.document.pending_undo_snapshot = None;
+            self.document.undo_snapshot_version = u64::MAX;
         }
         cursor
+    }
+
+    /// Redo the last undone edit group and return `(cursor_char_pos, ops)` so
+    /// callers in Raw/Split mode can replay operations directly into `MDOxideEditor`'s Rope.
+    pub fn redo_with_ops(&mut self) -> Option<(usize, Vec<EditOperation>)> {
+        let ops = self.document.edit_history.redo_ops()?;
+        let cursor = ops
+            .last()
+            .map(|op| match op {
+                EditOperation::Insert { pos, text } => *pos + text.chars().count(),
+                EditOperation::Delete { pos, .. } => *pos,
+            })
+            .unwrap_or(0);
+        apply_edit_ops_to_string(&mut self.document.content, &ops);
+        self.document.content_version = self.document.content_version.wrapping_add(1);
+        self.bump_source_epoch();
+        self.document.pending_undo_snapshot = None;
+        self.document.undo_snapshot_version = u64::MAX;
+        Some((cursor, ops))
     }
 
     /// Check if undo is available.
@@ -1730,12 +1947,12 @@ impl Tab {
     /// Break the current undo group so the next edit starts a new one.
     /// Used after formatting operations and other discrete actions.
     pub fn break_undo_group(&mut self) {
-        self.edit_history.break_group();
+        self.document.edit_history.break_group();
     }
 
     /// Get the content version counter.
     pub fn content_version(&self) -> u64 {
-        self.content_version
+        self.document.content_version
     }
 
     /// External-invalidation epoch for stable rendered-mode widget ids.
@@ -1744,17 +1961,29 @@ impl Tab {
     /// content outside the rendered edit session. Rendered WYSIWYG block commits do
     /// not bump this counter.
     pub fn source_epoch(&self) -> u64 {
-        self.source_epoch
+        self.document.source_epoch
     }
 
     /// Bump [`source_epoch`] after external content invalidation.
     pub fn bump_source_epoch(&mut self) {
-        self.source_epoch = self.source_epoch.saturating_add(1);
+        self.document.source_epoch = self.document.source_epoch.saturating_add(1);
         log::trace!(
             "Tab {} source_epoch bumped to {}",
             self.id,
-            self.source_epoch
+            self.document.source_epoch
         );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_source_epoch_for_test(&mut self, epoch: u64) {
+        self.document.source_epoch = epoch;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seed_for_encoding_test(&mut self, original_bytes: Vec<u8>, content: &str) {
+        self.document.original_bytes = original_bytes;
+        self.document.content = content.to_string();
+        self.document.original_content = content.to_string();
     }
 
     /// Signal external content change after assigning to [`Self::content`] directly.
@@ -1762,7 +1991,7 @@ impl Tab {
     /// Bumps [`content_version`] and [`source_epoch`]. Does not record undo — pair with
     /// [`record_edit`](Self::record_edit) when undo support is needed.
     pub fn notify_external_content_change(&mut self) {
-        self.content_version = self.content_version.wrapping_add(1);
+        self.document.content_version = self.document.content_version.wrapping_add(1);
         self.bump_source_epoch();
     }
 
@@ -1771,7 +2000,7 @@ impl Tab {
     /// Call this when content is modified programmatically (e.g., snippet expansion)
     /// to signal to UI widgets that they need to re-read content from the source.
     pub fn increment_content_version(&mut self) {
-        self.content_version = self.content_version.wrapping_add(1);
+        self.document.content_version = self.document.content_version.wrapping_add(1);
     }
 
     /// Prepare an undo snapshot when the document revision changed.
@@ -1781,8 +2010,8 @@ impl Tab {
     /// per revision, and `clone_from` reuses the previous buffer.
     /// Call before non-Raw view widgets that can modify `content`.
     pub fn prepare_undo_snapshot_hashed(&mut self) {
-        if self.undo_snapshot_version != self.content_version
-            || self.pending_undo_snapshot.is_none()
+        if self.document.undo_snapshot_version != self.document.content_version
+            || self.document.pending_undo_snapshot.is_none()
         {
             match self.document.pending_undo_snapshot.as_mut() {
                 Some(snap) => snap.clone_from(&self.document.content),
@@ -1790,7 +2019,7 @@ impl Tab {
                     self.document.pending_undo_snapshot = Some(self.document.content.clone());
                 }
             }
-            self.undo_snapshot_version = self.content_version;
+            self.document.undo_snapshot_version = self.document.content_version;
         }
     }
 
@@ -1808,22 +2037,24 @@ impl Tab {
     /// [`crate::markdown::rendered_commit_undo::take_pending_commits`].
     pub fn apply_rendered_commit_undo_entries(
         &mut self,
-        entries: impl IntoIterator<Item = crate::markdown::rendered_commit_undo::PendingRenderedCommitUndo>,
+        entries: impl IntoIterator<
+            Item = crate::markdown::rendered_commit_undo::PendingRenderedCommitUndo,
+        >,
     ) {
-        let final_content = self.content.clone();
+        let final_content = self.document.content.clone();
         for entry in entries {
             if entry.break_group_before {
                 self.break_undo_group();
             }
-            self.content = entry.post_commit_snapshot;
-            self.pending_undo_snapshot = Some(entry.pre_commit_snapshot);
+            self.document.content = entry.post_commit_snapshot;
+            self.document.pending_undo_snapshot = Some(entry.pre_commit_snapshot);
             self.record_edit_from_snapshot();
         }
-        self.content = final_content;
+        self.document.content = final_content;
         if let Some(snap) = self.document.pending_undo_snapshot.as_mut() {
             snap.clone_from(&self.document.content);
         }
-        self.undo_snapshot_version = self.content_version;
+        self.document.undo_snapshot_version = self.document.content_version;
     }
 
     /// Like [`record_edit_from_snapshot`] but bumps [`source_epoch`] when content changes.
@@ -1832,18 +2063,18 @@ impl Tab {
     }
 
     fn record_edit_from_snapshot_inner(&mut self, bump_epoch: bool) {
-        if let Some(mut old_content) = self.pending_undo_snapshot.take() {
-            if old_content != self.content {
-                let ops = compute_edit_ops(&old_content, &self.content);
-                self.edit_history.record_operations(ops);
-                old_content.clone_from(&self.content);
-                self.content_version = self.content_version.wrapping_add(1);
+        if let Some(mut old_content) = self.document.pending_undo_snapshot.take() {
+            if old_content != self.document.content {
+                let ops = compute_edit_ops(&old_content, &self.document.content);
+                self.document.edit_history.record_operations(ops);
+                old_content.clone_from(&self.document.content);
+                self.document.content_version = self.document.content_version.wrapping_add(1);
                 if bump_epoch {
                     self.bump_source_epoch();
                 }
             }
-            self.pending_undo_snapshot = Some(old_content);
-            self.undo_snapshot_version = self.content_version;
+            self.document.pending_undo_snapshot = Some(old_content);
+            self.document.undo_snapshot_version = self.document.content_version;
         }
     }
 
@@ -1856,22 +2087,22 @@ impl Tab {
         if ops.is_empty() {
             return;
         }
-        self.edit_history.record_typing_operations(ops);
-        self.content_version = self.content_version.wrapping_add(1);
+        self.document.edit_history.record_typing_operations(ops);
+        self.document.content_version = self.document.content_version.wrapping_add(1);
         self.bump_source_epoch();
-        self.pending_undo_snapshot = None;
-        self.undo_snapshot_version = u64::MAX;
+        self.document.pending_undo_snapshot = None;
+        self.document.undo_snapshot_version = u64::MAX;
     }
 
     /// Legacy shim: record edit from explicit old content.
     /// Prefer `prepare_undo_snapshot_hashed` + `record_edit_from_snapshot` for new code.
     pub fn record_edit(&mut self, old_content: String, _old_cursor: usize) {
-        if old_content != self.content {
-            let ops = compute_edit_ops(&old_content, &self.content);
-            self.edit_history.record_operations(ops);
-            self.content_version = self.content_version.wrapping_add(1);
-            self.undo_snapshot_version = u64::MAX;
-            self.pending_undo_snapshot = None;
+        if old_content != self.document.content {
+            let ops = compute_edit_ops(&old_content, &self.document.content);
+            self.document.edit_history.record_operations(ops);
+            self.document.content_version = self.document.content_version.wrapping_add(1);
+            self.document.undo_snapshot_version = u64::MAX;
+            self.document.pending_undo_snapshot = None;
             self.bump_source_epoch();
         }
     }
@@ -1957,8 +2188,8 @@ impl Tab {
     /// This should be called when saving a file with a new path
     /// (e.g., "Save As") to ensure the file type is updated.
     pub fn set_path(&mut self, path: PathBuf) {
-        self.file_type = FileType::from_path(&path);
-        self.path = Some(path);
+        self.document.file_type = FileType::from_path(&path);
+        self.document.path = Some(path);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -2058,17 +2289,26 @@ impl Tab {
             return None;
         }
 
-        // Search from after_pos to end
-        if let Some(rel_pos) = self.content[after_pos..].find(search_text) {
-            let start = after_pos + rel_pos;
-            let end = start + search_text.len();
-            return Some((start, end));
+        let after_byte = crate::string_utils::char_to_byte_index(&self.content, after_pos);
+
+        // Search from after_byte to end
+        if let Some(rel_pos) = self.content[after_byte..].find(search_text) {
+            let start_byte = after_byte + rel_pos;
+            let end_byte = start_byte + search_text.len();
+            return Some((
+                crate::string_utils::byte_to_char_index(&self.content, start_byte),
+                crate::string_utils::byte_to_char_index(&self.content, end_byte),
+            ));
         }
 
-        // Wrap around: search from beginning to after_pos
-        if let Some(rel_pos) = self.content[..after_pos].find(search_text) {
-            let end = rel_pos + search_text.len();
-            return Some((rel_pos, end));
+        // Wrap around: search from beginning to after_byte
+        if let Some(rel_pos) = self.content[..after_byte].find(search_text) {
+            let start_byte = rel_pos;
+            let end_byte = start_byte + search_text.len();
+            return Some((
+                crate::string_utils::byte_to_char_index(&self.content, start_byte),
+                crate::string_utils::byte_to_char_index(&self.content, end_byte),
+            ));
         }
 
         None
@@ -2079,10 +2319,12 @@ impl Tab {
         let primary = self.cursors.primary();
 
         if primary.is_selection() {
-            // Return selected text
+            // Return selected text (Selection ranges are character indices)
             let (start, end) = primary.range();
-            if end <= self.content.len() {
-                return Some(self.content[start..end].to_string());
+            let start_byte = crate::string_utils::char_to_byte_index(&self.content, start);
+            let end_byte = crate::string_utils::char_to_byte_index(&self.content, end);
+            if start_byte < end_byte {
+                return Some(self.content[start_byte..end_byte].to_string());
             }
         } else {
             // No selection: find word at cursor
@@ -2094,47 +2336,22 @@ impl Tab {
 
     /// Get the word at the given character position.
     fn word_at_position(&self, pos: usize) -> Option<String> {
-        if self.content.is_empty() || pos > self.content.len() {
-            return None;
-        }
-
-        let chars: Vec<char> = self.content.chars().collect();
-        let char_pos = pos.min(chars.len().saturating_sub(1));
-
-        // Find word boundaries
-        let is_word_char = |c: char| c.is_alphanumeric() || c == '_';
-
-        // Check if we're on a word character
-        if char_pos < chars.len() && !is_word_char(chars[char_pos]) {
-            return None;
-        }
-
-        // Find start of word
-        let mut start = char_pos;
-        while start > 0 && is_word_char(chars[start - 1]) {
-            start -= 1;
-        }
-
-        // Find end of word
-        let mut end = char_pos;
-        while end < chars.len() && is_word_char(chars[end]) {
-            end += 1;
-        }
-
-        if start < end {
-            Some(chars[start..end].iter().collect())
-        } else {
-            None
-        }
+        let (start, end) = self.word_range_at_position(pos)?;
+        let start_byte = crate::string_utils::char_to_byte_index(&self.content, start);
+        let end_byte = crate::string_utils::char_to_byte_index(&self.content, end);
+        (start_byte < end_byte).then(|| self.content[start_byte..end_byte].to_string())
     }
 
-    /// Get the byte range of the word at the given character position.
+    /// Get the character range of the word at the given character position.
     pub fn word_range_at_position(&self, pos: usize) -> Option<(usize, usize)> {
-        if self.content.is_empty() || pos > self.content.len() {
+        if self.content.is_empty() {
             return None;
         }
 
         let chars: Vec<char> = self.content.chars().collect();
+        if pos > chars.len() {
+            return None;
+        }
         let char_pos = pos.min(chars.len().saturating_sub(1));
 
         let is_word_char = |c: char| c.is_alphanumeric() || c == '_';
@@ -2328,3 +2545,189 @@ impl Default for Tab {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_unicode_find_next_occurrence_and_selection_text() {
+        let mut tab = Tab::new(1);
+        tab.set_content("你好世界 你好Rust 世界".to_string());
+        // Select first "你好" (char indices 0..2)
+        tab.set_selection(0, 2);
+        assert_eq!(tab.get_primary_selection_text().as_deref(), Some("你好"));
+
+        // Find next "你好" after char index 2 -> char indices 5..7
+        assert_eq!(tab.find_next_occurrence("你好", 2), Some((5, 7)));
+        // Wrap around after char index 7 -> char indices 0..2
+        assert_eq!(tab.find_next_occurrence("你好", 7), Some((0, 2)));
+        // Word range at Chinese word
+        assert_eq!(tab.word_range_at_position(1), Some((0, 4)));
+        assert_eq!(tab.word_range_at_position(999), None);
+    }
+
+    #[test]
+    fn test_matches_disk_baseline() {
+        let untitled = Tab::new(1);
+        assert!(!untitled.matches_disk_baseline(b"anything"));
+
+        let mut tab = Tab::new(2);
+        tab.set_path(PathBuf::from("/tmp/sample.md"));
+        tab.set_content("你好，世界\n".to_string());
+        tab.mark_saved();
+
+        assert!(tab.matches_disk_baseline("你好，世界\n".as_bytes()));
+        assert!(!tab.matches_disk_baseline("你好，MDOxide\n".as_bytes()));
+
+        // UTF-8 BOM should also match decoded content
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice("你好，世界\n".as_bytes());
+        assert!(tab.matches_disk_baseline(&with_bom));
+    }
+
+    #[test]
+    fn test_document_transaction_boundaries_and_views() {
+        let mut tab = Tab::new(10);
+        assert_eq!(tab.content_str(), "");
+        assert_eq!(tab.line_count_cached(), 1);
+
+        tab.replace_content_with_undo("hello\nworld".to_string(), 0);
+        assert_eq!(tab.content_str(), "hello\nworld");
+        assert_eq!(tab.line_count_cached(), 2);
+        assert!(tab.can_undo());
+
+        tab.insert_str_at_with_undo(5, " rust", 5);
+        assert_eq!(tab.content_str(), "hello rust\nworld");
+
+        tab.apply_edit_range(0..5, "hi");
+        assert_eq!(tab.content_str(), "hi rust\nworld");
+
+        assert!(tab.toggle_preview_locked());
+        assert!(tab.preview_locked);
+        assert!(!tab.toggle_preview_locked());
+
+        tab.set_last_recovery_version(Some(tab.content_version()));
+        assert_eq!(tab.last_recovery_version, Some(tab.content_version()));
+
+        tab.mark_saved_with_encoded_bytes(b"hi rust\nworld".to_vec());
+        assert!(!tab.is_modified());
+        assert!(tab.matches_disk_baseline(b"hi rust\nworld"));
+    }
+
+    #[test]
+    fn test_apply_edit_range_utf8_and_version_with_record_edit() {
+        let mut tab = Tab::new(11);
+        tab.set_content("前缀你好后缀".to_string());
+        let v0 = tab.content_version();
+
+        // Replace "你好" (bytes 6..12) with "世界和平"
+        let start = "前缀".len();
+        let end = start + "你好".len();
+        let old_content = tab.content_str().to_string();
+        tab.apply_edit_range(start..end, "世界和平");
+        assert_eq!(tab.content_str(), "前缀世界和平后缀");
+        // apply_edit_range alone mutates buffer without bumping version
+        assert_eq!(tab.content_version(), v0);
+
+        // Pairing with record_edit bumps content_version and records undo
+        tab.record_edit(old_content, 2);
+        assert_eq!(tab.content_version(), v0 + 1);
+        assert!(tab.can_undo());
+    }
+
+    #[test]
+    fn test_replace_content_with_undo_and_redo_roundtrip() {
+        let mut tab = Tab::new(12);
+        tab.set_content("v1".to_string());
+        tab.break_undo_group();
+        let v1 = tab.content_version();
+
+        tab.replace_content_with_undo("v2\nline2".to_string(), 0);
+        let v2 = tab.content_version();
+        assert_eq!(v2, v1 + 1);
+        assert_eq!(tab.content_str(), "v2\nline2");
+
+        assert!(tab.undo().is_some());
+        assert_eq!(tab.content_str(), "v1");
+        assert_eq!(tab.content_version(), v2 + 1);
+        assert!(tab.can_redo());
+
+        assert!(tab.redo().is_some());
+        assert_eq!(tab.content_str(), "v2\nline2");
+        assert_eq!(tab.content_version(), v2 + 2);
+    }
+
+    #[test]
+    fn test_edit_content_in_place_noop_vs_modified_version_and_dirty() {
+        let mut tab = Tab::new(13);
+        tab.set_path(PathBuf::from("/tmp/inplace.md"));
+        tab.set_content("baseline".to_string());
+        tab.mark_saved();
+        assert!(!tab.is_modified());
+
+        let v_saved = tab.content_version();
+        tab.prepare_undo_snapshot_hashed();
+        tab.edit_content_in_place(|_| {});
+        tab.record_edit_from_snapshot();
+        assert_eq!(tab.content_version(), v_saved);
+        assert!(!tab.is_modified());
+
+        tab.prepare_undo_snapshot_hashed();
+        tab.edit_content_in_place(|c| c.push_str(" edited"));
+        tab.record_edit_from_snapshot();
+        assert_eq!(tab.content_version(), v_saved + 1);
+        assert!(tab.is_modified());
+        assert_eq!(tab.content_str(), "baseline edited");
+    }
+
+    #[test]
+    fn test_matches_disk_baseline_invalid_utf8_and_crlf_mismatch() {
+        let mut tab = Tab::new(14);
+        tab.set_path(PathBuf::from("/tmp/crlf.md"));
+        tab.set_content("a\nb\n".to_string());
+        tab.mark_saved();
+
+        assert!(tab.matches_disk_baseline(b"a\nb\n"));
+        assert!(!tab.matches_disk_baseline(b"a\r\nb\r\n"));
+        assert!(!tab.matches_disk_baseline(&[0xFF, 0xFE, 0xFD]));
+    }
+
+    #[test]
+    fn test_set_path_updates_path_and_file_type() {
+        let mut tab = Tab::new(15);
+        assert_eq!(tab.file_type, FileType::Markdown);
+        assert!(tab.path.is_none());
+
+        tab.set_path(PathBuf::from("/tmp/config.json"));
+        assert_eq!(
+            tab.path.as_deref(),
+            Some(std::path::Path::new("/tmp/config.json"))
+        );
+        assert_eq!(tab.file_type, FileType::Json);
+
+        tab.set_path(PathBuf::from("/tmp/config.yaml"));
+        assert_eq!(
+            tab.path.as_deref(),
+            Some(std::path::Path::new("/tmp/config.yaml"))
+        );
+        assert_eq!(tab.file_type, FileType::Yaml);
+    }
+
+    #[test]
+    fn test_line_count_cached_consistency() {
+        let mut tab = Tab::new(16);
+        tab.set_content("l1\nl2".to_string());
+        let stats1 = tab.text_stats();
+        assert_eq!(stats1.lines, 2);
+        assert_eq!(tab.line_count_cached(), 2);
+
+        // Mutate content and bump version; cached_text_stats_version is now stale,
+        // but line_count_cached() must still return the accurate line count.
+        tab.replace_content_with_undo("l1\nl2\nl3\nl4".to_string(), 0);
+        assert_eq!(tab.line_count_cached(), 4);
+
+        let stats2 = tab.text_stats();
+        assert_eq!(stats2.lines, 4);
+        assert_eq!(tab.line_count_cached(), 4);
+    }
+}

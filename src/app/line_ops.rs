@@ -82,7 +82,6 @@ impl MDOxideApp {
         };
 
         // Save state for undo
-        let old_content = tab.content.clone();
         let old_cursor = tab.cursors.primary().head;
 
         // Use cursor_position (line, col) which is reliably synced from MDOxideEditor
@@ -90,7 +89,8 @@ impl MDOxideApp {
 
         // Split into lines for manipulation
         let eol = tab.line_ending.as_str();
-        let lines: Vec<&str> = tab.content
+        let lines: Vec<&str> = tab
+            .content
             .split('\n')
             .map(|line| line.strip_suffix('\r').unwrap_or(line))
             .collect();
@@ -135,8 +135,8 @@ impl MDOxideApp {
             .unwrap_or(0);
         let new_cursor_char = new_line_start + cursor_col.min(new_line_len);
 
-        // Apply changes
-        tab.content = new_content;
+        // Apply changes and record the edit for undo support
+        tab.replace_content_with_undo(new_content, old_cursor);
 
         // Use pending_cursor_restore to ensure the cursor position is applied
         tab.pending_cursor_restore = Some(new_cursor_char);
@@ -145,9 +145,6 @@ impl MDOxideApp {
         tab.cursors
             .set_single(crate::state::Selection::cursor(new_cursor_char));
         tab.sync_cursor_from_primary();
-
-        // Record the edit for undo support
-        tab.record_edit(old_content, old_cursor);
 
         debug!(
             "Duplicate line: line {} duplicated, cursor moved to line {} col {}",
@@ -164,7 +161,6 @@ impl MDOxideApp {
         };
 
         // Save state for undo
-        let old_content = tab.content.clone();
         let old_cursor = tab.cursors.primary().head;
 
         // Get cursor position - cursor_position gives (line, column) directly
@@ -181,7 +177,8 @@ impl MDOxideApp {
 
         // Split into lines for manipulation
         let eol = tab.line_ending.as_str();
-        let lines: Vec<&str> = tab.content
+        let lines: Vec<&str> = tab
+            .content
             .split('\n')
             .map(|line| line.strip_suffix('\r').unwrap_or(line))
             .collect();
@@ -226,8 +223,8 @@ impl MDOxideApp {
             new_line_num, new_line_start, new_cursor_char
         );
 
-        // Apply changes
-        tab.content = new_content;
+        // Apply changes and record for undo
+        tab.replace_content_with_undo(new_content, old_cursor);
 
         // Use pending_cursor_restore to ensure the cursor position is applied
         // This is necessary because egui's TextEdit has its own cursor state
@@ -238,9 +235,6 @@ impl MDOxideApp {
         tab.cursors
             .set_single(crate::state::Selection::cursor(new_cursor_char));
         tab.sync_cursor_from_primary();
-
-        // Record for undo
-        tab.record_edit(old_content, old_cursor);
 
         debug!(
             "Move line: direction={}, line {} -> {}",
@@ -270,7 +264,6 @@ impl MDOxideApp {
         };
 
         // Save state for undo
-        let old_content = tab.content.clone();
         let old_cursor = tab.cursors.primary().head;
 
         // Get cursor position - cursor_position gives (line, column) directly
@@ -285,7 +278,8 @@ impl MDOxideApp {
 
         // Split into lines for manipulation
         let eol = tab.line_ending.as_str();
-        let lines: Vec<&str> = tab.content
+        let lines: Vec<&str> = tab
+            .content
             .split('\n')
             .map(|line| line.strip_suffix('\r').unwrap_or(line))
             .collect();
@@ -333,8 +327,8 @@ impl MDOxideApp {
             current_line_num, total_lines, new_line_num, new_cursor_char
         );
 
-        // Apply changes
-        tab.content = new_content;
+        // Apply changes and record for undo
+        tab.replace_content_with_undo(new_content, old_cursor);
 
         // Use pending_cursor_restore to ensure the cursor position is applied
         tab.pending_cursor_restore = Some(new_cursor_char);
@@ -343,9 +337,6 @@ impl MDOxideApp {
         tab.cursors
             .set_single(crate::state::Selection::cursor(new_cursor_char));
         tab.sync_cursor_from_primary();
-
-        // Record for undo
-        tab.record_edit(old_content, old_cursor);
 
         debug!(
             "Delete line: deleted line {} (total was {})",

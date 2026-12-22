@@ -3,10 +3,12 @@
 //! This module contains handlers for HTML export and copy-as-HTML.
 
 use super::MDOxideApp;
+use crate::export::html::generate_html_document_export_with_workspace;
 use crate::export::{
-    copy_html_to_clipboard, generate_html_document_export, render_markdown_to_pdf,
-    resolve_html_theme_for_export, syntax_dark_mode_for_export, PdfTheme,
+    copy_html_to_clipboard, render_markdown_to_pdf, resolve_html_theme_for_export,
+    syntax_dark_mode_for_export, PdfTheme,
 };
+use crate::files::atomic::write_atomic;
 use crate::files::dialogs::detect_linux_desktop;
 use crate::state::TabKind;
 use eframe::egui;
@@ -15,7 +17,7 @@ use rust_i18n::t;
 
 impl MDOxideApp {
     pub(crate) fn handle_open_html_export_dialog(&mut self) {
-        if self.state.active_tab().is_none() {
+        if self.state.active_tab().filter(|t| t.can_save()).is_none() {
             let time = self.get_app_time();
             self.state
                 .show_toast(t!("notification.no_document_export").to_string(), time, 2.0);
@@ -26,7 +28,7 @@ impl MDOxideApp {
 
     /// Run HTML export: save dialog, themed generation, toasts.
     pub(crate) fn handle_perform_html_export(&mut self, ctx: &egui::Context) {
-        let Some(tab) = self.state.active_tab() else {
+        let Some(tab) = self.state.active_tab().filter(|t| t.can_save()) else {
             let time = self.get_app_time();
             self.state
                 .show_toast(t!("notification.no_document_export").to_string(), time, 2.0);
@@ -96,8 +98,9 @@ impl MDOxideApp {
         );
         let syn_dark = syntax_dark_mode_for_export(html_opts.theme, &self.theme_manager, ctx);
         let syn_name = self.state.settings.syntax_theme.clone();
+        let workspace_root = self.state.workspace_root().map(|p| p.as_path());
 
-        match generate_html_document_export(
+        match generate_html_document_export_with_workspace(
             &content,
             Some(title),
             resolution,
@@ -106,8 +109,9 @@ impl MDOxideApp {
             syn_dark,
             &html_opts,
             source_path.as_deref(),
+            workspace_root,
         ) {
-            Ok(html) => match std::fs::write(&path, html) {
+            Ok(html) => match write_atomic(&path, html.as_bytes()) {
                 Ok(()) => {
                     info!("Exported HTML to: {}", path.display());
 
@@ -157,7 +161,7 @@ impl MDOxideApp {
 
     /// Open the PDF export options dialog. Renders inside `render_dialogs`.
     pub(crate) fn handle_open_pdf_export_dialog(&mut self) {
-        if self.state.active_tab().is_none() {
+        if self.state.active_tab().filter(|t| t.can_save()).is_none() {
             let time = self.get_app_time();
             self.state
                 .show_toast(t!("notification.no_document_export").to_string(), time, 2.0);
@@ -167,12 +171,9 @@ impl MDOxideApp {
     }
 
     /// Run the PDF export using the currently saved options. Pops the rfd save
-    /// dialog, renders, writes, and shows toasts.
-    ///
-    /// On any failure after a partial file is created, removes the partial
-    /// file so the user is not left with a corrupt PDF on disk.
+    /// dialog, renders, writes atomically, and shows toasts.
     pub(crate) fn handle_export_pdf(&mut self, ctx: &egui::Context) {
-        let Some(tab) = self.state.active_tab() else {
+        let Some(tab) = self.state.active_tab().filter(|t| t.can_save()) else {
             let time = self.get_app_time();
             self.state
                 .show_toast(t!("notification.no_document_export").to_string(), time, 2.0);
@@ -239,7 +240,7 @@ impl MDOxideApp {
         let base_dir = source_path.as_ref().and_then(|p| p.parent());
 
         match render_markdown_to_pdf(&content, &options, &theme, base_dir) {
-            Ok(bytes) => match std::fs::write(&path, &bytes) {
+            Ok(bytes) => match write_atomic(&path, &bytes) {
                 Ok(()) => {
                     info!(
                         "Exported PDF to: {} ({} bytes)",
@@ -268,8 +269,6 @@ impl MDOxideApp {
                 }
                 Err(e) => {
                     warn!("Failed to write PDF file: {}", e);
-                    // Best-effort cleanup of any partial file.
-                    let _ = std::fs::remove_file(&path);
                     let time = self.get_app_time();
                     self.state.show_toast(
                         t!("notification.export_failed", error = e.to_string()).to_string(),
@@ -293,7 +292,7 @@ impl MDOxideApp {
     /// Render the active tab through the PDF export pipeline and open the result in
     /// PDF viewer tabs (same code path as **Export PDF**; written to a temp file).
     pub(crate) fn handle_print_preview(&mut self, ctx: &egui::Context) {
-        let Some(tab) = self.state.active_tab() else {
+        let Some(tab) = self.state.active_tab().filter(|t| t.can_save()) else {
             let time = self.get_app_time();
             self.state
                 .show_toast(t!("notification.no_document_export").to_string(), time, 2.0);

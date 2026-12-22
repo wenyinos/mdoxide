@@ -24,7 +24,7 @@
 //! ```
 
 use crate::editor::{extract_outline, OutlineItem};
-use slug::slugify;
+use crate::markdown::editor::github_heading_slug;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -128,7 +128,7 @@ impl TocHeading {
             return None; // Not a heading (code block, table, etc.)
         }
 
-        let anchor = slugify(&item.title);
+        let anchor = github_heading_slug(&item.title);
         Some(Self {
             level: item.level,
             text: item.title.clone(),
@@ -343,10 +343,10 @@ mod tests {
 
     #[test]
     fn test_slugify_heading() {
-        assert_eq!(slugify("Hello World"), "hello-world");
-        assert_eq!(slugify("Getting Started"), "getting-started");
-        assert_eq!(slugify("Drag & Drop"), "drag-drop");
-        assert_eq!(slugify("What's New?"), "what-s-new");
+        assert_eq!(github_heading_slug("Hello World"), "hello-world");
+        assert_eq!(github_heading_slug("Getting Started"), "getting-started");
+        assert_eq!(github_heading_slug("Drag & Drop"), "drag--drop");
+        assert_eq!(github_heading_slug("What's New?"), "whats-new");
     }
 
     #[test]
@@ -467,8 +467,8 @@ mod tests {
         let text = "# Hello & Goodbye!\n\n## What's New?";
         let headings = extract_toc_headings(text, &TocOptions::default());
 
-        assert_eq!(headings[0].anchor, "hello-goodbye");
-        assert_eq!(headings[1].anchor, "what-s-new");
+        assert_eq!(headings[0].anchor, "hello--goodbye");
+        assert_eq!(headings[1].anchor, "whats-new");
     }
 
     #[test]

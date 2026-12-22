@@ -6,18 +6,15 @@ use super::super::buffer::TextBuffer;
 use super::super::view::ViewState;
 use super::InputResult;
 
-/// Scroll speed: lines per wheel notch for vertical scrolling.
-const SCROLL_LINES: f32 = 3.0;
-
 /// Scroll speed: pixels per wheel notch for horizontal scrolling.
 const HORIZONTAL_SCROLL_PIXELS: f32 = 40.0;
 
-/// Handles mouse wheel scrolling.
+/// Handles horizontal mouse wheel scrolling (Shift+scroll).
 ///
-/// When Shift is held, scrolls horizontally instead of vertically.
-/// This allows navigation of long lines when word wrap is disabled.
+/// Vertical scrolling is handled exclusively by `MDOxideEditor::ui()` via
+/// `smooth_scroll_delta` to avoid double-accumulating wheel events.
 pub(crate) fn handle_mouse_wheel(
-    buffer: &TextBuffer,
+    _buffer: &TextBuffer,
     view: &mut ViewState,
     delta: egui::Vec2,
     modifiers: &egui::Modifiers,
@@ -46,22 +43,8 @@ pub(crate) fn handle_mouse_wheel(
         return InputResult::NoChange;
     }
 
-    // Normal vertical scrolling
-    // delta.y is positive when scrolling up (toward top of document)
-    // We want to scroll in the opposite direction (scroll up = view moves down in document)
-    let line_height = view.line_height();
-    let total_lines = buffer.line_count();
-
-    // delta.y > 0 means scroll wheel up = scroll content down (show earlier content)
-    // delta.y < 0 means scroll wheel down = scroll content up (show later content)
-    let scroll_amount = -delta.y * SCROLL_LINES * line_height;
-
-    if scroll_amount.abs() > 0.01 {
-        view.scroll_by(scroll_amount, total_lines);
-        InputResult::ViewScrolled
-    } else {
-        InputResult::NoChange
-    }
+    // Normal vertical scrolling is handled once in editor.rs via smooth_scroll_delta.
+    InputResult::NoChange
 }
 
 #[cfg(test)]
@@ -77,15 +60,13 @@ mod tests {
     }
 
     #[test]
-    fn test_mouse_wheel_scroll_down() {
-        // Need enough lines to allow scrolling (more than viewport can show)
+    fn test_mouse_wheel_vertical_deferred_to_smooth_scroll() {
         let content: String = (0..20).map(|i| format!("Line {i}\n")).collect();
         let buffer = TextBuffer::from_string(&content);
         let mut view = ViewState::new();
         view.update_viewport(100.0);
-        view.set_line_height(20.0); // 5 visible lines, 20 total = can scroll
+        view.set_line_height(20.0);
 
-        // Scroll down (delta.y < 0)
         let result = handle_mouse_wheel(
             &buffer,
             &mut view,
@@ -93,32 +74,9 @@ mod tests {
             &no_modifiers(),
         );
 
-        assert_eq!(result, InputResult::ViewScrolled);
-        // View should have scrolled down
-        assert!(view.first_visible_line() > 0 || view.scroll_offset_y() > 0.0);
-    }
-
-    #[test]
-    fn test_mouse_wheel_scroll_up() {
-        // Need enough lines to allow scrolling
-        let content: String = (0..20).map(|i| format!("Line {i}\n")).collect();
-        let buffer = TextBuffer::from_string(&content);
-        let mut view = ViewState::new();
-        view.update_viewport(100.0);
-        view.set_line_height(20.0); // 5 visible lines, 20 total
-        view.scroll_to_line(5); // Start scrolled down
-
-        // Scroll up (delta.y > 0)
-        let result = handle_mouse_wheel(
-            &buffer,
-            &mut view,
-            egui::Vec2::new(0.0, 1.0),
-            &no_modifiers(),
-        );
-
-        assert_eq!(result, InputResult::ViewScrolled);
-        // View should have scrolled up
-        assert!(view.first_visible_line() < 5);
+        assert_eq!(result, InputResult::NoChange);
+        assert_eq!(view.first_visible_line(), 0);
+        assert_eq!(view.scroll_offset_y(), 0.0);
     }
 
     #[test]
@@ -128,7 +86,6 @@ mod tests {
         view.update_viewport(100.0);
         view.set_line_height(20.0);
 
-        // Zero delta should cause no change
         let result = handle_mouse_wheel(
             &buffer,
             &mut view,

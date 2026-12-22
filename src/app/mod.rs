@@ -11,7 +11,7 @@
 #![allow(clippy::option_map_unit_fn)]
 #![allow(clippy::explicit_counter_loop)]
 
-mod central_panel;
+mod central;
 pub(crate) mod commands;
 mod dialogs;
 mod export;
@@ -32,8 +32,7 @@ use crate::config::{apply_snippet, find_trigger_at_cursor, SnippetManager, ViewM
 use crate::editor::{cleanup_mdoxide_editor, DocumentOutline, DocumentStats, FindReplacePanel};
 use crate::fonts;
 use crate::markdown::{
-    cleanup_rendered_editor_memory, delimiter_display_name, drain_code_execution_toasts,
-    CsvViewerState, TreeViewerState,
+    delimiter_display_name, drain_code_execution_toasts, CsvViewerState, TreeViewerState,
 };
 pub use helpers::modifier_symbol;
 use types::*;
@@ -43,10 +42,10 @@ use crate::preview::SyncScrollState;
 use crate::state::{AppState, FileType, Selection};
 use crate::theme::ThemeManager;
 use crate::ui::{
-    consume_clicks_in_resize_zones, handle_window_resize, AboutPanel,
-    BacklinksPanel, CommandPalette, FileOperationDialog, FileTreeContextAction, FileTreePanel,
-    FrontmatterPanel, OutlinePanel, ProductivityPanel, QuickSwitcher, RibbonAction,
-    SearchPanel, SettingsPanel, TerminalPanel, TerminalPanelState, WelcomePanel, WindowResizeState,
+    consume_clicks_in_resize_zones, handle_window_resize, AboutPanel, BacklinksPanel,
+    CommandPalette, FileOperationDialog, FileTreeContextAction, FileTreePanel, FrontmatterPanel,
+    OutlinePanel, ProductivityPanel, QuickSwitcher, RibbonAction, SearchPanel, SettingsPanel,
+    TerminalPanel, TerminalPanelState, WelcomePanel, WindowResizeState,
 };
 
 #[cfg(feature = "async-workers")]
@@ -112,8 +111,21 @@ pub struct MDOxideApp {
     /// Sync scroll states per tab (keyed by tab ID)
     /// Used for bidirectional scroll synchronization in split view
     sync_scroll_states: HashMap<usize, SyncScrollState>,
+    /// Per-tab PDF viewer runtime (background parser + bounded ±2 page GPU textures)
+    pdf_runtimes: HashMap<usize, central::PdfTabRuntime>,
+    /// Background backlink scan / index build receiver
+    backlink_scan_rx: Option<
+        std::sync::mpsc::Receiver<(
+            String,
+            Option<std::path::PathBuf>,
+            Option<Vec<crate::state::BacklinkEntry>>,
+            Option<crate::state::BacklinkIndex>,
+        )>,
+    >,
     /// Track if we should exit (after confirmation)
     should_exit: bool,
+    /// User chose "Don't Save" on exit: skip recovery writes and strip dirty drafts on exit
+    discard_all_on_exit: bool,
     /// Last known window size (for detecting changes)
     last_window_size: Option<egui::Vec2>,
     /// Last known window position (for detecting changes)
@@ -137,6 +149,8 @@ pub struct MDOxideApp {
     lsp_doc_versions: std::collections::HashMap<std::path::PathBuf, i32>,
     /// Per-path `last_edit_time` snapshot — only sync when it changes.
     lsp_last_edit_times: std::collections::HashMap<std::path::PathBuf, std::time::Instant>,
+    /// Per-path `(tab_id, content_version)` synced to LSP `didOpen`/`didChange`.
+    lsp_synced_versions: std::collections::HashMap<std::path::PathBuf, (usize, u64)>,
     /// Per-path debounce: when the last `didChange` was sent.
     lsp_last_change_sent: std::collections::HashMap<std::path::PathBuf, std::time::Instant>,
     /// Tab ID → (normalized_path, server_key) for tabs with an active didOpen.
@@ -224,11 +238,6 @@ impl MDOxideApp {
         info!("Initializing MDOxide");
         crate::diag::event_once("app_new", "MDOxideApp::new started");
         crate::log_memory("App::new() start");
-
-        // Set up custom fonts with lazy CJK loading for faster startup
-        // CJK fonts will be loaded on-demand when CJK text is detected
-        fonts::setup_fonts_lazy(&cc.egui_ctx);
-        crate::log_memory("After fonts setup");
 
         // Set snappy/instant animations (default is ~83ms, we want instant)
         let mut style = (*cc.egui_ctx.global_style()).clone();
@@ -321,6 +330,7 @@ impl MDOxideApp {
             .map(str::to_string);
         let terminal_font = state.settings.terminal_font_family.clone();
         fonts::set_terminal_font_name(terminal_font.as_deref());
+        let lang_cjk = state.settings.language.required_cjk_font();
         if custom_font.is_some() || rendered_custom_font.is_some() || terminal_font.is_some() {
             if let Some(reason) = fonts::reload_fonts(
                 &cc.egui_ctx,
@@ -339,39 +349,37 @@ impl MDOxideApp {
             } else {
                 info!("Loaded custom font: {:?}", state.settings.font_family);
             }
-        } else {
-            // No custom font - check if we should preload CJK font
-            // This loads only ONE CJK font (~20MB) based on preference or OS language
-            if fonts::preload_explicit_cjk_font(&cc.egui_ctx, state.settings.cjk_font_preference) {
-                // User has explicit CJK preference - preload that font so restored tabs render correctly
-                info!(
-                    "Preloaded CJK font for explicit preference: {:?}",
-                    state.settings.cjk_font_preference
-                );
-            } else if fonts::preload_system_locale_cjk_font(
-                &cc.egui_ctx,
-                state.settings.cjk_font_preference,
-            ) {
-                // Auto mode - preload based on system locale detection
-                info!("Preloaded CJK font for system locale");
+            if let Some(lang_cjk) = lang_cjk {
+                if !fonts::are_cjk_fonts_loaded() {
+                    fonts::preload_explicit_cjk_font_with_custom(
+                        &cc.egui_ctx,
+                        lang_cjk,
+                        custom_font.as_deref(),
+                        rendered_custom_font.as_deref(),
+                    );
+                }
             }
-        }
+        } else {
+            // Single-pass startup font setup: avoid calling `ctx.set_fonts` twice.
+            let preloaded =
+                fonts::preload_explicit_cjk_font(&cc.egui_ctx, state.settings.cjk_font_preference)
+                    || fonts::preload_system_locale_cjk_font(
+                        &cc.egui_ctx,
+                        state.settings.cjk_font_preference,
+                    )
+                    || lang_cjk
+                        .map(|cjk| {
+                            fonts::preload_explicit_cjk_font_with_custom(
+                                &cc.egui_ctx,
+                                cjk,
+                                None,
+                                None,
+                            )
+                        })
+                        .unwrap_or(false);
 
-        // If the UI language is CJK, ensure fonts are loaded regardless of the
-        // checks above. This covers the case where a non-CJK-locale user chose
-        // a CJK language — without this, the UI shows squares after restart.
-        if let Some(lang_cjk) = state.settings.language.required_cjk_font() {
-            if !fonts::are_cjk_fonts_loaded() {
-                fonts::preload_explicit_cjk_font_with_custom(
-                    &cc.egui_ctx,
-                    lang_cjk,
-                    custom_font.as_deref(),
-                    rendered_custom_font.as_deref(),
-                );
-                info!(
-                    "Preloaded CJK font for UI language {:?} at startup",
-                    state.settings.language
-                );
+            if !preloaded {
+                fonts::setup_fonts_lazy(&cc.egui_ctx);
             }
         }
         crate::log_memory("After font configuration");
@@ -457,6 +465,7 @@ impl MDOxideApp {
             csv_viewer_states: HashMap::new(),
             sync_scroll_states: HashMap::new(),
             should_exit: false,
+            discard_all_on_exit: false,
             last_window_size: None,
             last_window_pos: None,
             start_time: std::time::Instant::now(),
@@ -468,6 +477,7 @@ impl MDOxideApp {
             lsp_opened_docs: std::collections::HashSet::new(),
             lsp_doc_versions: std::collections::HashMap::new(),
             lsp_last_edit_times: std::collections::HashMap::new(),
+            lsp_synced_versions: std::collections::HashMap::new(),
             lsp_last_change_sent: std::collections::HashMap::new(),
             lsp_tab_server: std::collections::HashMap::new(),
             lsp_open_doc_count: std::collections::HashMap::new(),
@@ -505,6 +515,8 @@ impl MDOxideApp {
             file_load_tx: file_load_tx_init,
             loading_tasks: HashMap::new(),
             workspace_file_index: crate::workspaces::WorkspaceFileIndex::new(),
+            pdf_runtimes: HashMap::new(),
+            backlink_scan_rx: None,
         };
 
         // Restore CSV delimiter overrides from session if available
@@ -606,11 +618,12 @@ impl MDOxideApp {
                 if let Some(tab) = self.state.active_tab() {
                     if tab.path.is_none() && tab.content.is_empty() {
                         // Remove the empty default tab since we're opening specific files
-                        let tab_id = tab.id;
-                        self.state.close_tab(0);
-                        // No ctx available here during startup, skip egui cleanup
-                        // (empty tab has no temp data anyway)
-                        self.cleanup_tab_state(tab_id, None);
+                        let tab_info = (tab.id, tab.path.clone());
+                        if self.state.close_tab(0) {
+                            // No ctx available here during startup, skip egui cleanup
+                            // (empty tab has no temp data anyway)
+                            self.cleanup_tab_state(tab_info.0, tab_info.1.as_deref(), None);
+                        }
                     }
                 }
             }
@@ -814,6 +827,10 @@ impl MDOxideApp {
     /// This checks if enough time has passed since the last session save
     /// and saves a crash recovery snapshot if needed.
     fn update_session_recovery(&mut self) {
+        let acks = self.recovery_writer.poll_acks();
+        if !acks.is_empty() {
+            self.state.apply_recovery_acks(&acks);
+        }
 
         // Don't save crash recovery if we're exiting
         if self.should_exit {
@@ -909,10 +926,17 @@ impl MDOxideApp {
     ///   cleanup is performed (useful during startup when context isn't available).
     ///
     /// Should be called after a tab is closed, using the tab's unique ID.
-    fn cleanup_tab_state(&mut self, tab_id: usize, ctx: Option<&egui::Context>) {
+    fn cleanup_tab_state(
+        &mut self,
+        tab_id: usize,
+        tab_path: Option<&std::path::Path>,
+        ctx: Option<&egui::Context>,
+    ) {
         self.tree_viewer_states.remove(&tab_id);
         self.csv_viewer_states.remove(&tab_id);
         self.sync_scroll_states.remove(&tab_id);
+        self.pdf_runtimes.remove(&tab_id);
+        crate::markdown::cancel_for_tab(tab_id);
 
         // Drop the per-tab crash-recovery file. Recovery files are persistent
         // and keyed by `tab_id`, but tab ids reset every launch — leaving a
@@ -920,8 +944,8 @@ impl MDOxideApp {
         // restore (see `AppState::resolve_tab_content`). Always do this from
         // every close path so it runs whether the tab was discarded or saved.
         crate::config::delete_recovery_content(tab_id);
-        let tab_path = self.state.tab_by_id(tab_id).and_then(|tab| tab.path.clone());
-        crate::config::delete_auto_save(tab_id, tab_path.as_ref());
+        let tab_path_buf = tab_path.map(std::path::Path::to_path_buf);
+        crate::config::delete_auto_save(tab_id, tab_path_buf.as_ref());
 
         // Cancel any in-progress background file loading for this tab.
         // Dropping the JoinHandle detaches the thread; it will notice the
@@ -942,6 +966,7 @@ impl MDOxideApp {
                 self.lsp_opened_docs.remove(&norm_path);
                 self.lsp_doc_versions.remove(&norm_path);
                 self.lsp_last_edit_times.remove(&norm_path);
+                self.lsp_synced_versions.remove(&norm_path);
                 self.lsp_last_change_sent.remove(&norm_path);
                 log::debug!("LSP didClose on tab close: {}", norm_path.display());
             }
@@ -957,7 +982,7 @@ impl MDOxideApp {
 
         // Clean up egui temporary data for rendered editor widgets
         if let Some(ctx) = ctx {
-            cleanup_rendered_editor_memory(ctx);
+            crate::markdown::cleanup_rendered_tab(tab_id, ctx);
             cleanup_mdoxide_editor(ctx, tab_id);
         }
 
@@ -1006,12 +1031,7 @@ impl MDOxideApp {
         let cursor_char = tab.cursors.primary().head;
 
         // Convert to byte position for snippet detection
-        let cursor_byte = tab
-            .content
-            .char_indices()
-            .nth(cursor_char)
-            .map(|(byte_idx, _)| byte_idx)
-            .unwrap_or(tab.content.len());
+        let cursor_byte = crate::string_utils::char_to_byte_index(&tab.content, cursor_char);
 
         // Check if the last character is a space or tab (trigger character)
         let content = &tab.content;
@@ -1052,19 +1072,14 @@ impl MDOxideApp {
 
             // Update the tab content
             if let Some(tab) = self.state.tab_mut(tab_index) {
-                // Record the edit for undo (use old content and old cursor)
-                let old_content = tab.content.clone();
                 let old_cursor = tab.cursors.primary().head;
 
-                // Update content
-                tab.content = final_content;
+                // Update content and record the edit for undo/redo
+                tab.replace_content_with_undo(final_content, old_cursor);
 
                 // Update cursor position
                 tab.cursors.set_single(Selection::cursor(final_cursor_char));
                 tab.sync_cursor_from_primary();
-
-                // Record the edit for undo/redo
-                tab.record_edit(old_content, old_cursor);
 
                 // Mark content version changed
                 tab.increment_content_version();
@@ -1096,11 +1111,6 @@ impl MDOxideApp {
     fn needs_continuous_repaint(&self) -> bool {
         // Pipeline running requires continuous updates for output streaming
         if self.pipeline_panel.is_running() {
-            return true;
-        }
-
-        // Toast message displayed needs checking for expiry
-        if self.state.ui.toast_message.is_some() {
             return true;
         }
 
@@ -1397,7 +1407,7 @@ impl MDOxideApp {
     /// This renders a modal dialog asking the user whether to restore
     /// the previous session with unsaved changes.
     fn show_recovery_dialog_if_needed(&mut self, ctx: &egui::Context) {
-        use crate::config::clear_all_recovery_data;
+        use crate::config::clear_recovery_snapshots;
 
         if !self.show_recovery_dialog {
             return;
@@ -1483,13 +1493,13 @@ impl MDOxideApp {
                     }
                 }
             }
-            // Clear recovery data after successful restore
-            clear_all_recovery_data();
+            // Clear recovery snapshots after successful restore (keep active session.lock)
+            clear_recovery_snapshots();
             self.show_recovery_dialog = false;
             self.open_deferred_startup_paths();
         } else if discard {
             info!("User discarded crash recovery");
-            clear_all_recovery_data();
+            clear_recovery_snapshots();
             self.pending_recovery = None;
             self.show_recovery_dialog = false;
             self.open_deferred_startup_paths();
@@ -1675,8 +1685,11 @@ impl MDOxideApp {
             // Handle frontmatter edits from the outline panel's frontmatter tab
             if let Some(new_content) = outline_output.frontmatter_new_content {
                 if let Some(tab) = self.state.active_tab_mut() {
-                    tab.content = new_content;
-                    tab.notify_external_content_change();
+                    if tab.content != new_content {
+                        let old_cursor = tab.cursors.primary().head;
+                        tab.replace_content_with_undo(new_content, old_cursor);
+                        tab.mark_content_edited();
+                    }
                 }
             }
 
@@ -1754,12 +1767,9 @@ impl MDOxideApp {
                     .and_then(|n| n.to_str())
                     .unwrap_or("Workspace");
 
-                let output = self.file_tree_panel.show(
-                    ui,
-                    &workspace.file_tree,
-                    workspace_name,
-                    is_dark,
-                );
+                let output =
+                    self.file_tree_panel
+                        .show(ui, &workspace.file_tree, workspace_name, is_dark);
 
                 file_tree_file_clicked = output.file_clicked;
                 file_tree_path_toggled = output.path_toggled;
@@ -1893,18 +1903,14 @@ impl MDOxideApp {
                         .map(|p| p.to_path_buf())
                         .or_else(|| self.state.workspace.as_ref().map(|w| w.root_path.clone()));
 
-                    // Get content and tab state
-                    let content = self
-                        .state
-                        .active_tab()
-                        .map(|t| t.content.clone())
-                        .unwrap_or_default();
-
+                    // Show pipeline panel using split-borrowed `&tab.content` (no per-frame full-document clone)
                     if let Some(tab) = self.state.active_tab_mut() {
-                        let output = self.pipeline_panel.show(
+                        let tab_id = tab.id as u64;
+                        let output = self.pipeline_panel.show_for_tab(
                             ui,
+                            tab_id,
                             &mut tab.pipeline_state,
-                            &content,
+                            &tab.document.content,
                             working_dir,
                             is_dark,
                         );
@@ -1989,8 +1995,8 @@ impl MDOxideApp {
                     }
                 });
 
-            // Handle terminal errors as toast notifications
-            let time = ctx.input(|i| i.time);
+            // Handle terminal errors as toast notifications using unified app clock
+            let time = self.get_app_time();
             if let Some(error_msg) = self.terminal_panel_state.take_error() {
                 self.state.show_toast(error_msg, time, 4.0);
             }
@@ -2108,11 +2114,7 @@ impl MDOxideApp {
                         .corner_radius(6)
                         .inner_margin(egui::Margin::symmetric(14, 8))
                         .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(toast)
-                                    .size(12.0)
-                                    .color(foreground),
-                            );
+                            ui.label(egui::RichText::new(toast).size(12.0).color(foreground));
                         });
                 });
         }
@@ -2120,12 +2122,11 @@ impl MDOxideApp {
         // MarkText-style bubble format bar, shown while a raw-editor selection exists.
         if self.state.settings.bubble_toolbar {
             if let Some(tab_id) = self.state.active_tab().map(|t| t.id) {
-                let has_selection = crate::editor::get_mdoxide_editor_mut(
-                    ui.ctx(),
-                    tab_id,
-                    |editor| editor.has_selection(),
-                )
-                .unwrap_or(false);
+                let has_selection =
+                    crate::editor::get_mdoxide_editor_mut(ui.ctx(), tab_id, |editor| {
+                        editor.has_selection()
+                    })
+                    .unwrap_or(false);
                 if has_selection {
                     let anchor_pos = ui.ctx().input(|i| i.pointer.interact_pos());
                     if let Some(anchor_pos) = anchor_pos {
@@ -2215,11 +2216,11 @@ impl MDOxideApp {
             // Edit operations
             RibbonAction::Undo => {
                 debug!("Ribbon: Undo");
-                self.handle_undo();
+                self.handle_undo(ctx);
             }
             RibbonAction::Redo => {
                 debug!("Ribbon: Redo");
-                self.handle_redo();
+                self.handle_redo(ctx);
             }
 
             // View operations
@@ -2275,7 +2276,7 @@ impl MDOxideApp {
             }
             RibbonAction::OpenSettings => {
                 debug!("Ribbon: Open settings");
-                self.state.toggle_settings();
+                self.state.open_settings_tab();
             }
 
             // Zen Mode
@@ -2424,35 +2425,12 @@ impl eframe::App for MDOxideApp {
         // We save the direction and handle the move AFTER render so cursor updates stick.
         let move_line_direction = self.consume_move_line_keys(&ctx);
 
+        // Poll background backlink scan without blocking the UI thread
+        self.poll_backlink_scan(&ctx);
+
         // IMPORTANT: Handle smart paste BEFORE rendering to intercept paste events
         // and transform them into markdown links/images when appropriate.
         self.consume_smart_paste(&ctx);
-
-        // PERFORMANCE: Only capture pre-render state for auto-close if enabled AND file is small
-        // Cloning large content (5MB+) every frame is extremely expensive
-        let is_large_file = self
-            .state
-            .active_tab()
-            .map(|t| t.is_large_file())
-            .unwrap_or(false);
-        let auto_close_enabled = self.state.settings.auto_close_brackets && !is_large_file;
-
-        let (pre_render_content, pre_render_cursor) = if auto_close_enabled {
-            self.state
-                .active_tab()
-                .map(|tab| (tab.content.clone(), tab.cursors.primary().head))
-                .unwrap_or_default()
-        } else {
-            (String::new(), 0)
-        };
-
-        // IMPORTANT: Handle auto-close skip-over and selection wrapping BEFORE render
-        // This consumes events that would otherwise be processed by TextEdit
-        let auto_close_handled = if auto_close_enabled {
-            self.handle_auto_close_pre_render(&ctx)
-        } else {
-            false
-        };
 
         // Ensure echo worker is spawned if AI panel is visible (lazy initialization)
         #[cfg(feature = "async-workers")]
@@ -2463,11 +2441,6 @@ impl eframe::App for MDOxideApp {
 
         for msg in drain_code_execution_toasts(&ctx) {
             self.state.show_toast(msg, self.get_app_time(), 5.0);
-        }
-
-        // Handle auto-close pair insertion AFTER render (if not already handled pre-render)
-        if auto_close_enabled && !auto_close_handled {
-            self.handle_auto_close_post_render(&pre_render_content, pre_render_cursor);
         }
 
         // Handle move line AFTER render so cursor position updates are preserved
@@ -2498,9 +2471,11 @@ impl eframe::App for MDOxideApp {
             }
         }
 
-        // Try to expand snippets if enabled
-        // This checks if a space/tab was just typed and expands any trigger word
-        if self.state.settings.snippets_enabled && self.state.tab_count() > 0 {
+        // Try to expand snippets if enabled and this frame received text input
+        if self.state.settings.snippets_enabled
+            && self.state.tab_count() > 0
+            && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_))))
+        {
             let tab_index = self.state.active_tab_index();
             self.try_expand_snippet(tab_index);
         }
@@ -2783,9 +2758,11 @@ impl eframe::App for MDOxideApp {
         //
         // This significantly reduces CPU usage (from ~10% to <1%) when truly idle
         // while maintaining responsiveness during use.
-        if !self.needs_continuous_repaint() {
-            let interval = self.get_idle_repaint_interval();
-            ctx.request_repaint_after(interval);
+        if self.needs_continuous_repaint() {
+            ctx.request_repaint();
+        } else if let Some(expires_at) = self.state.ui.toast_expires_at {
+            let remaining = (expires_at - self.get_app_time()).max(0.0);
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
         }
 
         crate::diag::frame_end(100);
@@ -2799,6 +2776,8 @@ impl eframe::App for MDOxideApp {
 
         info!("Application exiting");
 
+        crate::markdown::cancel_all();
+
         // Flush queued recovery snapshots before the synchronous shutdown write.
         self.recovery_writer.shutdown();
 
@@ -2806,10 +2785,25 @@ impl eframe::App for MDOxideApp {
         self.productivity_panel.save_all();
 
         // Persist unsaved tab bodies; `session.json` only stores metadata.
-        let recovery_ok = self.state.save_recovery_content();
+        // When the user explicitly chose "Don't Save" on exit, skip writing dirty
+        // bodies and strip pathless drafts / unsaved flags from the session snapshot.
+        let recovery_ok = if self.discard_all_on_exit {
+            true
+        } else {
+            self.state.save_recovery_content()
+        };
 
         // Capture and save session state for next startup
         let mut session_state = self.state.capture_session_state();
+        if self.discard_all_on_exit {
+            session_state.tabs.retain(|t| t.path.is_some());
+            for t in &mut session_state.tabs {
+                t.has_unsaved_content = false;
+            }
+            if session_state.active_tab_index >= session_state.tabs.len() {
+                session_state.active_tab_index = session_state.tabs.len().saturating_sub(1);
+            }
+        }
         session_state.mark_clean_shutdown();
         self.inject_csv_delimiters(&mut session_state);
 

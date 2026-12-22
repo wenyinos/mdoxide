@@ -182,9 +182,7 @@ pub fn get_or_parse_versioned(
     }
 
     {
-        let mut guard = VERSIONED_CACHE
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = VERSIONED_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let map = guard.get_or_insert_with(HashMap::new);
         if let Some(entry) = map.get_mut(&doc_id) {
             if entry.version == version {
@@ -195,9 +193,7 @@ pub fn get_or_parse_versioned(
     }
 
     let doc = get_or_parse(content)?;
-    let mut guard = VERSIONED_CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut guard = VERSIONED_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(HashMap::new);
     if map.len() >= MAX_VERSIONED_DOCS && !map.contains_key(&doc_id) {
         if let Some(oldest) = map

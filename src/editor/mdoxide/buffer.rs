@@ -22,6 +22,8 @@ pub struct TextBuffer {
     /// Operations produced by local edits since the last `take_ops()`.
     /// Cleared after external `set_content` loads a new rope.
     pending_ops: Vec<EditOperation>,
+    /// Monotonic version counter incremented on every content mutation.
+    content_version: u64,
 }
 
 impl Default for TextBuffer {
@@ -45,6 +47,7 @@ impl TextBuffer {
         Self {
             rope: Rope::new(),
             pending_ops: Vec::new(),
+            content_version: 0,
         }
     }
 
@@ -63,6 +66,7 @@ impl TextBuffer {
         Self {
             rope: Rope::from_str(content),
             pending_ops: Vec::new(),
+            content_version: 0,
         }
     }
 
@@ -88,6 +92,7 @@ impl TextBuffer {
     pub fn insert(&mut self, pos: usize, text: &str) {
         self.rope.insert(pos, text);
         if !text.is_empty() {
+            self.content_version = self.content_version.wrapping_add(1);
             self.pending_ops.push(EditOperation::Insert {
                 pos,
                 text: text.to_string(),
@@ -118,11 +123,36 @@ impl TextBuffer {
         if len > 0 {
             let removed = self.rope.slice(pos..pos + len).to_string();
             self.rope.remove(pos..pos + len);
-            self.pending_ops.push(EditOperation::Delete {
-                pos,
-                text: removed,
-            });
+            self.content_version = self.content_version.wrapping_add(1);
+            self.pending_ops
+                .push(EditOperation::Delete { pos, text: removed });
         }
+    }
+
+    /// Applies an `EditOperation` directly to `self.rope` without pushing to `pending_ops`.
+    /// Intended for Raw Undo/Redo replay.
+    pub fn apply_op_without_recording(&mut self, op: &EditOperation) {
+        match op {
+            EditOperation::Insert { pos, text } => {
+                let pos = (*pos).min(self.rope.len_chars());
+                self.rope.insert(pos, text);
+            }
+            EditOperation::Delete { pos, text } => {
+                let len = text.chars().count();
+                let start = (*pos).min(self.rope.len_chars());
+                let end = (start + len).min(self.rope.len_chars());
+                if start < end {
+                    self.rope.remove(start..end);
+                }
+            }
+        }
+        self.content_version = self.content_version.wrapping_add(1);
+    }
+
+    /// Returns the monotonic content version counter.
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.content_version
     }
 
     /// Drain operations recorded by local inserts/removes.
@@ -912,5 +942,18 @@ mod tests {
         }
         assert_eq!(text, buffer.to_string());
         assert!(buffer.take_ops().is_empty());
+    }
+
+    #[test]
+    fn apply_op_without_recording_does_not_push_pending_ops() {
+        let mut buffer = TextBuffer::from_string("hello");
+        let v0 = buffer.version();
+        buffer.apply_op_without_recording(&EditOperation::Insert {
+            pos: 5,
+            text: " world".to_string(),
+        });
+        assert_eq!(buffer.to_string(), "hello world");
+        assert!(buffer.take_ops().is_empty());
+        assert_ne!(buffer.version(), v0);
     }
 }

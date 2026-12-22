@@ -105,6 +105,7 @@ impl SugiyamaLayout {
     fn get_subgraph_processing_order(&self) -> Vec<String> {
         let mut result: Vec<String> = Vec::new();
         let mut processed: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut visiting: std::collections::HashSet<String> = std::collections::HashSet::new();
         let subgraph_ids: Vec<String> = self.graph.subgraph_info.keys().cloned().collect();
 
         fn process_subgraph(
@@ -112,23 +113,31 @@ impl SugiyamaLayout {
             info: &HashMap<String, (Vec<usize>, Vec<String>)>,
             result: &mut Vec<String>,
             processed: &mut std::collections::HashSet<String>,
+            visiting: &mut std::collections::HashSet<String>,
         ) {
-            if processed.contains(id) {
+            if processed.contains(id) || !visiting.insert(id.to_string()) {
                 return;
             }
 
             if let Some((_, child_ids)) = info.get(id) {
                 for child_id in child_ids {
-                    process_subgraph(child_id, info, result, processed);
+                    process_subgraph(child_id, info, result, processed, visiting);
                 }
             }
 
+            visiting.remove(id);
             result.push(id.to_string());
             processed.insert(id.to_string());
         }
 
         for id in &subgraph_ids {
-            process_subgraph(id, &self.graph.subgraph_info, &mut result, &mut processed);
+            process_subgraph(
+                id,
+                &self.graph.subgraph_info,
+                &mut result,
+                &mut processed,
+                &mut visiting,
+            );
         }
 
         result
@@ -204,16 +213,24 @@ impl SugiyamaLayout {
             in_degree[0] = 0;
         }
 
+        let max_iterations = n.saturating_mul(n).max(n).saturating_add(1);
+        let mut iterations = 0usize;
         while let Some(node) = queue.pop_front() {
+            iterations += 1;
+            if iterations > max_iterations {
+                break;
+            }
             let current_layer = self.node_layers[node];
 
             for &neighbor in &self.graph.outgoing[node] {
                 if !back_edge_set.contains(&(node, neighbor)) {
                     self.node_layers[neighbor] = self.node_layers[neighbor].max(current_layer + 1);
 
-                    in_degree[neighbor] = in_degree[neighbor].saturating_sub(1);
-                    if in_degree[neighbor] == 0 {
-                        queue.push_back(neighbor);
+                    if in_degree[neighbor] > 0 {
+                        in_degree[neighbor] -= 1;
+                        if in_degree[neighbor] == 0 {
+                            queue.push_back(neighbor);
+                        }
                     }
                 }
             }
@@ -325,7 +342,13 @@ impl SugiyamaLayout {
             queue.push_back(0);
         }
 
+        let max_iterations = n.saturating_mul(n).max(n).saturating_add(1);
+        let mut iterations = 0usize;
         while let Some(local_i) = queue.pop_front() {
+            iterations += 1;
+            if iterations > max_iterations {
+                break;
+            }
             let node = nodes[local_i];
             let current_layer = relative_layers[local_i];
 
@@ -335,9 +358,11 @@ impl SugiyamaLayout {
                         relative_layers[succ_local] =
                             relative_layers[succ_local].max(current_layer + 1);
 
-                        in_degree[succ_local] = in_degree[succ_local].saturating_sub(1);
-                        if in_degree[succ_local] == 0 {
-                            queue.push_back(succ_local);
+                        if in_degree[succ_local] > 0 {
+                            in_degree[succ_local] -= 1;
+                            if in_degree[succ_local] == 0 {
+                                queue.push_back(succ_local);
+                            }
                         }
                     }
                 }
@@ -840,5 +865,52 @@ impl SugiyamaLayout {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::markdown::mermaid::{parse_flowchart, EstimatedTextMeasurer};
+
+    #[test]
+    fn kahn_layer_assignment_terminates_on_pure_cycle_and_self_loop() {
+        let src = "flowchart TD\nA --> B\nB --> C\nC --> A\nA --> A\n";
+        let fc = parse_flowchart(src).expect("cyclic flowchart should parse");
+        let config = FlowLayoutConfig::default();
+        let measurer = EstimatedTextMeasurer::new();
+        let graph = FlowGraph::from_flowchart(&fc, 14.0, &measurer, &config);
+        let layout = SugiyamaLayout::new(graph, fc.direction, config, 800.0).compute();
+
+        assert_eq!(layout.nodes.len(), 3);
+        for nl in layout.nodes.values() {
+            assert!(nl.pos.x.is_finite() && nl.pos.y.is_finite());
+        }
+    }
+
+    #[test]
+    fn subgraph_processing_order_breaks_self_and_mutual_cycles() {
+        let src = "flowchart TD\nsubgraph sg1\n  A[One]\nend\nsubgraph sg2\n  B[Two]\nend\n";
+        let fc = parse_flowchart(src).expect("subgraphs should parse");
+        let config = FlowLayoutConfig::default();
+        let measurer = EstimatedTextMeasurer::new();
+        let mut graph = FlowGraph::from_flowchart(&fc, 14.0, &measurer, &config);
+
+        if let Some((_, children)) = graph.subgraph_info.get_mut("sg1") {
+            children.push("sg1".to_string());
+            children.push("sg2".to_string());
+        }
+        if let Some((_, children)) = graph.subgraph_info.get_mut("sg2") {
+            children.push("sg1".to_string());
+        }
+
+        let sugiyama = SugiyamaLayout::new(graph, fc.direction, config, 800.0);
+        let order = sugiyama.get_subgraph_processing_order();
+        assert_eq!(order.len(), 2);
+        assert!(order.contains(&"sg1".to_string()));
+        assert!(order.contains(&"sg2".to_string()));
+
+        let layout = sugiyama.compute();
+        assert_eq!(layout.nodes.len(), 2);
     }
 }

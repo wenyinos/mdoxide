@@ -76,18 +76,17 @@ impl MDOxideApp {
         // Snapshot state needed by the menus before the UI closure borrows self.
         // CJK text has no spaces, so whitespace word counts are meaningless;
         // show characters for those documents instead (MarkText does the same).
-        let doc_metric: Option<(usize, String)> =
-            self.state.active_tab_mut().map(|tab| {
-                let stats = tab.text_stats();
-                if tab.needs_cjk_cached() {
-                    (
-                        stats.characters_no_spaces,
-                        t!("stats.characters").to_string(),
-                    )
-                } else {
-                    (stats.words, t!("stats.words").to_string())
-                }
-            });
+        let doc_metric: Option<(usize, String)> = self.state.active_tab_mut().map(|tab| {
+            let stats = tab.text_stats();
+            if tab.needs_cjk_cached() {
+                (
+                    stats.characters_no_spaces,
+                    t!("stats.characters").to_string(),
+                )
+            } else {
+                (stats.words, t!("stats.words").to_string())
+            }
+        });
         let is_workspace_mode = self.state.is_workspace_mode();
         let is_markdown = self
             .state
@@ -227,8 +226,7 @@ impl MDOxideApp {
                                                 current_label
                                             ),
                                             |ui| {
-                                                for &encoding in
-                                                    crate::state::Tab::COMMON_ENCODINGS
+                                                for &encoding in crate::state::Tab::COMMON_ENCODINGS
                                                 {
                                                     let selected = current_encoding
                                                         .eq_ignore_ascii_case(encoding);
@@ -239,11 +237,10 @@ impl MDOxideApp {
                                                         )
                                                         .clicked()
                                                     {
-                                                        action = Some(
-                                                            TitleBarAction::ChangeEncoding(
+                                                        action =
+                                                            Some(TitleBarAction::ChangeEncoding(
                                                                 encoding,
-                                                            ),
-                                                        );
+                                                            ));
                                                         ui.close();
                                                     }
                                                 }
@@ -550,11 +547,7 @@ impl MDOxideApp {
                                             menu_action(
                                                 ui,
                                                 t!("shortcuts.commands.insert_toc"),
-                                                || {
-                                                    TitleBarAction::Ribbon(
-                                                        RibbonAction::InsertToc,
-                                                    )
-                                                },
+                                                || TitleBarAction::Ribbon(RibbonAction::InsertToc),
                                                 &mut action,
                                             );
                                         }
@@ -931,8 +924,7 @@ impl MDOxideApp {
             }
             TitleBarAction::TogglePreviewLock => {
                 if let Some(tab) = self.state.active_tab_mut() {
-                    tab.preview_locked = !tab.preview_locked;
-                    let locked = tab.preview_locked;
+                    let locked = tab.toggle_preview_locked();
                     let time = self.get_app_time();
                     let key = if locked {
                         "notification.preview_locked_on"
@@ -995,7 +987,8 @@ fn table_picker_grid(ui: &mut egui::Ui) -> Option<(usize, usize)> {
         egui::vec2(COLS as f32 * CELL, ROWS as f32 * CELL + 20.0),
         egui::Sense::click(),
     );
-    let grid_rect = egui::Rect::from_min_size(rect.min, egui::vec2(COLS as f32 * CELL, ROWS as f32 * CELL));
+    let grid_rect =
+        egui::Rect::from_min_size(rect.min, egui::vec2(COLS as f32 * CELL, ROWS as f32 * CELL));
 
     let hover = response.hover_pos().and_then(|pos| {
         if !grid_rect.contains(pos) {
@@ -1012,15 +1005,21 @@ fn table_picker_grid(ui: &mut egui::Ui) -> Option<(usize, usize)> {
     for row in 0..ROWS {
         for col in 0..COLS {
             let cell_min = grid_rect.min + egui::vec2(col as f32 * CELL, row as f32 * CELL);
-            let cell_rect =
-                egui::Rect::from_min_size(cell_min, egui::vec2(CELL - 1.0, CELL - 1.0));
+            let cell_rect = egui::Rect::from_min_size(cell_min, egui::vec2(CELL - 1.0, CELL - 1.0));
             let active = hover.is_some_and(|(h_row, h_col)| row <= h_row && col <= h_col);
-            painter.rect_filled(cell_rect, egui::CornerRadius::same(2), if active { accent } else { idle });
+            painter.rect_filled(
+                cell_rect,
+                egui::CornerRadius::same(2),
+                if active { accent } else { idle },
+            );
         }
     }
 
     let (label, size) = match hover {
-        Some((row, col)) => (format!("{} × {}", col + 1, row + 1), Some((row + 1, col + 1))),
+        Some((row, col)) => (
+            format!("{} × {}", col + 1, row + 1),
+            Some((row + 1, col + 1)),
+        ),
         None => (t!("shortcuts.commands.insert_table").to_string(), None),
     };
     painter.text(

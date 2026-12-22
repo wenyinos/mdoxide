@@ -6,6 +6,7 @@
 use portable_pty::{native_pty_system, CommandBuilder, PtyPair, PtySize};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
@@ -14,6 +15,8 @@ use std::thread;
 const MAX_PENDING_PTY_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum bytes returned per `read()` call so a backlog drains quickly.
 const MAX_READ_BYTES: usize = 64 * 1024;
+/// Maximum queued write chunks for the bounded PTY writer thread.
+const MAX_WRITE_QUEUE_ITEMS: usize = 256;
 
 struct PtyQueue {
     buf: VecDeque<u8>,
@@ -73,8 +76,8 @@ pub enum ShellType {
 
 /// PTY wrapper for terminal communication.
 pub struct TerminalPty {
-    /// Writer to send data to the PTY
-    writer: Box<dyn Write + Send>,
+    /// Bounded channel sender to the background PTY writer thread
+    write_tx: Option<SyncSender<Vec<u8>>>,
     /// Bounded output queue shared with the reader thread.
     queue: Arc<(Mutex<PtyQueue>, Condvar)>,
     /// PTY pair (kept for resize operations)
@@ -115,11 +118,25 @@ impl TerminalPty {
             .spawn_command(cmd)
             .map_err(|e| format!("Failed to spawn shell: {}", e))?;
 
-        // Get writer for the master side
-        let writer = pair
+        // Get writer for the master side and offload writes to a bounded background thread
+        let mut writer = pair
             .master
             .take_writer()
             .map_err(|e| format!("Failed to get PTY writer: {}", e))?;
+        let (write_tx, write_rx) = mpsc::sync_channel::<Vec<u8>>(MAX_WRITE_QUEUE_ITEMS);
+        thread::spawn(move || {
+            while let Ok(chunk) = write_rx.recv() {
+                if let Err(e) = writer.write_all(&chunk) {
+                    log::debug!("PTY write error: {}", e);
+                    break;
+                }
+                if let Err(e) = writer.flush() {
+                    log::debug!("PTY flush error: {}", e);
+                    break;
+                }
+            }
+            log::debug!("PTY writer thread exiting");
+        });
 
         // Get reader for the master side
         let mut reader = pair
@@ -148,9 +165,15 @@ impl TerminalPty {
                         break;
                     }
                     Ok(n) => {
-                        let mut state = lock.lock().unwrap();
+                        let mut state = match lock.lock() {
+                            Ok(g) => g,
+                            Err(poisoned) => poisoned.into_inner(),
+                        };
                         while !state.closed && state.buf.len() + n > MAX_PENDING_PTY_BYTES {
-                            state = cv.wait(state).unwrap();
+                            state = match cv.wait(state) {
+                                Ok(g) => g,
+                                Err(poisoned) => poisoned.into_inner(),
+                            };
                         }
                         if state.closed {
                             break;
@@ -165,7 +188,10 @@ impl TerminalPty {
                     }
                 }
             }
-            let mut state = lock.lock().unwrap();
+            let mut state = match lock.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
             state.closed = true;
             drop(state);
             cv.notify_all();
@@ -173,7 +199,7 @@ impl TerminalPty {
         });
 
         Ok(Self {
-            writer,
+            write_tx: Some(write_tx),
             queue,
             pty_pair: pair,
             child_running: true,
@@ -226,10 +252,7 @@ impl TerminalPty {
                 let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
                 (CommandBuilder::new(shell), WindowsLaunchShell::Cmd)
             }
-            ShellType::Wsl => (
-                CommandBuilder::new("wsl.exe"),
-                WindowsLaunchShell::Wsl,
-            ),
+            ShellType::Wsl => (CommandBuilder::new("wsl.exe"), WindowsLaunchShell::Wsl),
             ShellType::Default => {
                 if is_windows_powershell_available() {
                     (
@@ -237,8 +260,7 @@ impl TerminalPty {
                         WindowsLaunchShell::PowerShell,
                     )
                 } else {
-                    let shell =
-                        std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
+                    let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
                     (CommandBuilder::new(shell), WindowsLaunchShell::Cmd)
                 }
             }
@@ -260,22 +282,29 @@ impl TerminalPty {
         cmd
     }
 
-    /// Write data to the PTY (send to shell).
+    /// Write data to the PTY (send to shell via bounded background writer).
     pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
-        self.writer
-            .write_all(data)
-            .map_err(|e| format!("Failed to write to PTY: {}", e))?;
-        self.writer
-            .flush()
-            .map_err(|e| format!("Failed to flush PTY: {}", e))?;
-        Ok(())
+        if data.is_empty() {
+            return Ok(());
+        }
+        let Some(ref tx) = self.write_tx else {
+            return Err("PTY writer closed".to_string());
+        };
+        match tx.try_send(data.to_vec()) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Err("PTY write queue is full".to_string()),
+            Err(TrySendError::Disconnected(_)) => Err("PTY writer disconnected".to_string()),
+        }
     }
 
     /// Read available data from the PTY (non-blocking).
     /// Returns Ok(Some(data)) if data is available, Ok(None) if no data.
     pub fn read(&mut self) -> Result<Option<Vec<u8>>, String> {
         let (lock, cv) = &*self.queue;
-        let mut state = lock.lock().unwrap();
+        let mut state = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
         if state.buf.is_empty() {
             if state.closed {
                 self.child_running = false;
@@ -311,6 +340,9 @@ impl TerminalPty {
 
 impl Drop for TerminalPty {
     fn drop(&mut self) {
+        // Drop writer channel so the background writer thread exits cleanly.
+        self.write_tx.take();
+
         // Wake the reader thread and tell it to stop waiting for buffer space.
         {
             let (lock, cv) = &*self.queue;
@@ -326,13 +358,26 @@ impl Drop for TerminalPty {
                 Err(e) => log::debug!("Terminal child process may have already exited: {}", e),
             }
         }
-        // Wait briefly for child to clean up (non-blocking check)
-        match self.child.try_wait() {
-            Ok(Some(status)) => log::debug!("Terminal child exited with status: {:?}", status),
-            Ok(None) => {
-                log::debug!("Terminal child still running after kill, will be cleaned up by OS")
+        // Reap child process with a bounded timeout after kill
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => {
+                    log::debug!("Terminal child exited with status: {:?}", status);
+                    break;
+                }
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        log::debug!("Terminal child still running after kill timeout");
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => {
+                    log::debug!("Could not check terminal child status: {}", e);
+                    break;
+                }
             }
-            Err(e) => log::debug!("Could not check terminal child status: {}", e),
         }
         log::debug!("TerminalPty dropped, resources released");
     }

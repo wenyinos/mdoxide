@@ -1,6 +1,6 @@
 //! Subgraph rendering for flowchart diagrams.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use egui::{CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
@@ -64,9 +64,17 @@ pub(crate) fn compute_subgraph_depths(flowchart: &Flowchart) -> HashMap<String, 
     for subgraph in &flowchart.subgraphs {
         let mut depth = 0;
         let mut current_id = subgraph.id.clone();
+        let mut visited: HashSet<String> = HashSet::new();
+        visited.insert(current_id.clone());
 
         // Walk up the parent chain
-        while let Some(parent_id) = parent_map.get(&current_id) {
+        while depth < 64 {
+            let Some(parent_id) = parent_map.get(&current_id) else {
+                break;
+            };
+            if !visited.insert(parent_id.clone()) {
+                break;
+            }
             depth += 1;
             current_id = parent_id.clone();
         }

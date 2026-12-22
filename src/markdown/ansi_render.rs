@@ -102,6 +102,91 @@ pub fn parse_str(s: &str) -> Vec<AnsiLine> {
     parse(s.as_bytes())
 }
 
+/// Convert ANSI lines into per-line [`egui::text::LayoutJob`]s suitable for
+/// virtualized rendering via `ScrollArea::show_rows`.
+pub fn lines_to_layout_jobs(
+    lines: &[AnsiLine],
+    font_size: f32,
+    default_fg: Color32,
+    default_bg: Color32,
+    palette: &[Color32; 16],
+) -> Vec<egui::text::LayoutJob> {
+    let font = FontId::monospace(font_size);
+    let mut jobs = Vec::with_capacity(lines.len());
+
+    for line in lines {
+        let mut job = egui::text::LayoutJob::default();
+        let mut has_text = false;
+
+        for seg in &line.segments {
+            if seg.text.is_empty() {
+                continue;
+            }
+            has_text = true;
+            let mut fg = seg.fg.to_egui(true, palette, default_fg, default_bg);
+            let mut bg = seg.bg.to_egui(false, palette, default_fg, default_bg);
+
+            if seg.attrs.reverse {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            if seg.attrs.dim {
+                fg = blend(fg, default_bg, 0.45);
+            }
+
+            let format = egui::text::TextFormat {
+                font_id: font.clone(),
+                color: fg,
+                background: if bg == Color32::TRANSPARENT {
+                    Color32::TRANSPARENT
+                } else {
+                    bg
+                },
+                italics: seg.attrs.italic,
+                underline: if seg.attrs.underline {
+                    Stroke::new(1.0, fg)
+                } else {
+                    Stroke::NONE
+                },
+                strikethrough: if seg.attrs.strikethrough {
+                    Stroke::new(1.0, fg)
+                } else {
+                    Stroke::NONE
+                },
+                ..Default::default()
+            };
+            job.append(&seg.text, 0.0, format);
+        }
+
+        if !has_text {
+            job.append(
+                " ",
+                0.0,
+                egui::text::TextFormat {
+                    font_id: font.clone(),
+                    color: default_fg,
+                    ..Default::default()
+                },
+            );
+        }
+
+        jobs.push(job);
+    }
+
+    jobs
+}
+
+/// Parse raw ANSI bytes directly into per-line [`egui::text::LayoutJob`]s.
+pub fn parse_to_layout_jobs(
+    bytes: &[u8],
+    font_size: f32,
+    default_fg: Color32,
+    default_bg: Color32,
+    palette: &[Color32; 16],
+) -> Vec<egui::text::LayoutJob> {
+    let lines = parse(bytes);
+    lines_to_layout_jobs(&lines, font_size, default_fg, default_bg, palette)
+}
+
 /// Render styled lines as monospace text in egui.
 ///
 /// `default_fg` provides the fallback foreground color for unstyled text.
@@ -451,5 +536,21 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].plain_text(), "a");
         assert_eq!(lines[1].plain_text(), "");
+    }
+
+    #[test]
+    fn parse_to_layout_jobs_builds_one_job_per_line() {
+        let palette = [Color32::WHITE; 16];
+        let jobs = parse_to_layout_jobs(
+            b"\x1b[31mred\x1b[0m\n\nline3",
+            13.0,
+            Color32::GRAY,
+            Color32::BLACK,
+            &palette,
+        );
+        assert_eq!(jobs.len(), 3);
+        assert_eq!(jobs[0].text, "red");
+        assert_eq!(jobs[1].text, " ");
+        assert_eq!(jobs[2].text, "line3");
     }
 }

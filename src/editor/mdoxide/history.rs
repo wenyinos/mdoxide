@@ -112,48 +112,55 @@ fn char_pos_to_byte_pos(s: &str, char_pos: usize) -> usize {
 
 /// Computes the minimal edit operations to transform `old` into `new`.
 ///
-/// Uses prefix/suffix matching to find the changed region, then emits
-/// a Delete (if text was removed) and/or an Insert (if text was added).
-/// Positions are char-indexed, not byte-indexed.
+/// Uses UTF-8 byte prefix/suffix two-pointer matching (zero `Vec<char>` allocation),
+/// then emits a Delete and/or an Insert with char-indexed positions.
 pub fn compute_edit_ops(old: &str, new: &str) -> Vec<EditOperation> {
     if old == new {
         return Vec::new();
     }
 
-    let old_chars: Vec<char> = old.chars().collect();
-    let new_chars: Vec<char> = new.chars().collect();
+    let old_bytes = old.as_bytes();
+    let new_bytes = new.as_bytes();
+    let min_len = old_bytes.len().min(new_bytes.len());
 
-    let prefix = old_chars
-        .iter()
-        .zip(&new_chars)
-        .take_while(|(a, b)| a == b)
-        .count();
+    let mut prefix_bytes = 0;
+    while prefix_bytes < min_len && old_bytes[prefix_bytes] == new_bytes[prefix_bytes] {
+        prefix_bytes += 1;
+    }
+    while prefix_bytes > 0 && !old.is_char_boundary(prefix_bytes) {
+        prefix_bytes -= 1;
+    }
 
-    let max_suffix = old_chars.len().min(new_chars.len()).saturating_sub(prefix);
-    let suffix = old_chars
-        .iter()
-        .rev()
-        .zip(new_chars.iter().rev())
-        .take(max_suffix)
-        .take_while(|(a, b)| a == b)
-        .count();
+    let max_suffix = min_len - prefix_bytes;
+    let mut suffix_bytes = 0;
+    while suffix_bytes < max_suffix
+        && old_bytes[old_bytes.len() - 1 - suffix_bytes]
+            == new_bytes[new_bytes.len() - 1 - suffix_bytes]
+    {
+        suffix_bytes += 1;
+    }
+    while suffix_bytes > 0
+        && (!old.is_char_boundary(old_bytes.len() - suffix_bytes)
+            || !new.is_char_boundary(new_bytes.len() - suffix_bytes))
+    {
+        suffix_bytes -= 1;
+    }
 
-    let del_end = old_chars.len() - suffix;
-    let ins_end = new_chars.len() - suffix;
+    let old_end = old_bytes.len() - suffix_bytes;
+    let new_end = new_bytes.len() - suffix_bytes;
+    let pos_chars = old[..prefix_bytes].chars().count();
 
     let mut ops = Vec::new();
-    if del_end > prefix {
-        let deleted: String = old_chars[prefix..del_end].iter().collect();
+    if old_end > prefix_bytes {
         ops.push(EditOperation::Delete {
-            pos: prefix,
-            text: deleted,
+            pos: pos_chars,
+            text: old[prefix_bytes..old_end].to_string(),
         });
     }
-    if ins_end > prefix {
-        let inserted: String = new_chars[prefix..ins_end].iter().collect();
+    if new_end > prefix_bytes {
         ops.push(EditOperation::Insert {
-            pos: prefix,
-            text: inserted,
+            pos: pos_chars,
+            text: new[prefix_bytes..new_end].to_string(),
         });
     }
     ops
@@ -171,6 +178,17 @@ struct OperationGroup {
 impl OperationGroup {
     fn from_operations(operations: Vec<EditOperation>) -> Self {
         Self { operations }
+    }
+
+    fn byte_len(&self) -> usize {
+        self.operations
+            .iter()
+            .map(|op| match op {
+                EditOperation::Insert { text, .. } | EditOperation::Delete { text, .. } => {
+                    text.len() + std::mem::size_of::<EditOperation>()
+                }
+            })
+            .sum()
     }
 
     /// Applies the inverse of all operations in reverse order (for undo).
@@ -226,8 +244,12 @@ pub struct EditHistory {
     undo_stack: Vec<OperationGroup>,
     /// Stack of operation groups that can be redone.
     redo_stack: Vec<OperationGroup>,
-    /// Maximum number of undo groups to keep. Operations are tiny so this can be large.
+    /// Maximum number of undo groups to keep.
     max_groups: usize,
+    /// Estimated byte usage of `undo_stack`.
+    total_bytes: usize,
+    /// Memory budget for `undo_stack` (default 32 MB).
+    max_memory_bytes: usize,
     /// Timestamp of the last merged single-character insert.
     last_typing_at: Option<Instant>,
     /// Character position immediately after that insert.
@@ -236,6 +258,9 @@ pub struct EditHistory {
 
 /// Default maximum undo groups (operation-based entries are small).
 const DEFAULT_MAX_GROUPS: usize = 500;
+
+/// Default undo memory budget (32 MB).
+const DEFAULT_MAX_MEMORY_BYTES: usize = 32 * 1024 * 1024;
 
 impl Default for EditHistory {
     fn default() -> Self {
@@ -246,19 +271,14 @@ impl Default for EditHistory {
 #[allow(dead_code)] // EditHistory API for alternate undo recording paths
 impl EditHistory {
     /// Creates a new empty `EditHistory`.
-    ///
-    /// # Example
-    /// ```rust,ignore
-    /// let history = EditHistory::new();
-    /// assert!(!history.can_undo());
-    /// assert!(!history.can_redo());
-    /// ```
     #[must_use]
     pub fn new() -> Self {
         Self {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             max_groups: DEFAULT_MAX_GROUPS,
+            total_bytes: 0,
+            max_memory_bytes: DEFAULT_MAX_MEMORY_BYTES,
             last_typing_at: None,
             last_typing_end: None,
         }
@@ -271,49 +291,36 @@ impl EditHistory {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             max_groups,
+            total_bytes: 0,
+            max_memory_bytes: DEFAULT_MAX_MEMORY_BYTES,
             last_typing_at: None,
             last_typing_end: None,
         }
     }
 
+    fn enforce_budget(&mut self) {
+        while self.undo_stack.len() > self.max_groups
+            || (self.total_bytes > self.max_memory_bytes && self.undo_stack.len() > 1)
+        {
+            let removed = self.undo_stack.remove(0);
+            self.total_bytes = self.total_bytes.saturating_sub(removed.byte_len());
+        }
+    }
+
     /// Records a single edit operation as its own undo group.
-    ///
-    /// Prefer [`Self::record_operations`] when a change produces multiple ops (e.g. replace).
-    /// Recording clears the redo stack.
-    ///
-    /// # Arguments
-    /// * `op` - The operation to record
-    ///
-    /// # Example
-    /// ```rust,ignore
-    /// let mut history = EditHistory::new();
-    ///
-    /// // Record an insert
-    /// history.record_operation(EditOperation::Insert {
-    ///     pos: 0,
-    ///     text: "Hello".to_string(),
-    /// });
-    ///
-    /// assert!(history.can_undo());
-    /// ```
     pub fn record_operation(&mut self, op: EditOperation) {
         self.record_operations(vec![op]);
     }
 
     /// Records a batch of edit operations as a single undo group.
-    ///
-    /// Used by the diff-based recording path: one edit frame produces 0–2 operations
-    /// (delete and/or insert) that must undo together. Each call is a separate undo step;
-    /// rapid typing creates one step per dirty frame, not one step per typing session.
     pub fn record_operations(&mut self, ops: Vec<EditOperation>) {
         if ops.is_empty() {
             return;
         }
-        self.undo_stack.push(OperationGroup::from_operations(ops));
-
-        while self.undo_stack.len() > self.max_groups {
-            self.undo_stack.remove(0);
-        }
+        let group = OperationGroup::from_operations(ops);
+        self.total_bytes += group.byte_len();
+        self.undo_stack.push(group);
+        self.enforce_budget();
 
         self.redo_stack.clear();
         self.last_typing_at = None;
@@ -321,24 +328,22 @@ impl EditHistory {
     }
 
     /// Records raw-editor typing operations, merging consecutive single-character
-    /// inserts typed within 700 ms into one undo step.
-    pub fn record_typing_operations(&mut self, mut ops: Vec<EditOperation>) {
+    /// inserts typed within 700 ms into a single `EditOperation::Insert` string.
+    pub fn record_typing_operations(&mut self, ops: Vec<EditOperation>) {
         if ops.is_empty() {
             return;
         }
 
-        // Merge consecutive single-character inserts typed within 700 ms.
+        // Merge consecutive single-character inserts typed within 700 ms into one Insert string.
         let single_char_insert = match ops.as_slice() {
             [EditOperation::Insert { pos, text }]
-                if text.chars().count() == 1
-                    && !text.contains('\n')
-                    && !text.contains('\r') =>
+                if text.chars().count() == 1 && !text.contains('\n') && !text.contains('\r') =>
             {
-                Some((*pos, text.clone()))
+                Some((*pos, text.as_str()))
             }
             _ => None,
         };
-        if let Some((pos, text)) = single_char_insert.clone() {
+        if let Some((pos, text)) = single_char_insert {
             let within_window = self
                 .last_typing_at
                 .map(|at| at.elapsed() < std::time::Duration::from_millis(700))
@@ -348,12 +353,14 @@ impl EditHistory {
                     if let Some(EditOperation::Insert {
                         pos: last_pos,
                         text: last_text,
-                    }) = group.operations.last()
+                    }) = group.operations.last_mut()
                     {
                         if *last_pos + last_text.chars().count() == pos {
-                            group.operations.push(ops.remove(0));
+                            last_text.push_str(text);
+                            self.total_bytes += text.len();
                             self.last_typing_at = Some(Instant::now());
-                            self.last_typing_end = Some(pos + text.chars().count());
+                            self.last_typing_end = Some(pos + 1);
+                            self.enforce_budget();
                             self.redo_stack.clear();
                             return;
                         }
@@ -362,15 +369,13 @@ impl EditHistory {
             }
         }
 
-        self.undo_stack.push(OperationGroup::from_operations(ops));
-        self.last_typing_at = single_char_insert.as_ref().map(|_| Instant::now());
-        self.last_typing_end = single_char_insert
-            .as_ref()
-            .map(|(pos, text)| *pos + text.chars().count());
-
-        while self.undo_stack.len() > self.max_groups {
-            self.undo_stack.remove(0);
-        }
+        let next_typing = single_char_insert.map(|(pos, _)| (Instant::now(), pos + 1));
+        let group = OperationGroup::from_operations(ops);
+        self.total_bytes += group.byte_len();
+        self.undo_stack.push(group);
+        self.last_typing_at = next_typing.map(|(at, _)| at);
+        self.last_typing_end = next_typing.map(|(_, end)| end);
+        self.enforce_budget();
 
         self.redo_stack.clear();
     }
@@ -469,6 +474,35 @@ impl EditHistory {
         }
     }
 
+    /// Pops the latest undo group, moves it to the redo stack, and returns
+    /// the inverse operations to replay against a `TextBuffer` without re-recording.
+    pub fn undo_ops(&mut self) -> Option<Vec<EditOperation>> {
+        let group = self.undo_stack.pop()?;
+        self.total_bytes = self.total_bytes.saturating_sub(group.byte_len());
+        self.last_typing_at = None;
+        self.last_typing_end = None;
+        let inverse_ops: Vec<EditOperation> = group
+            .operations
+            .iter()
+            .rev()
+            .map(EditOperation::inverse)
+            .collect();
+        self.redo_stack.push(group);
+        Some(inverse_ops)
+    }
+
+    /// Pops the latest redo group, moves it back to the undo stack, and returns
+    /// the operations to replay against a `TextBuffer` without re-recording.
+    pub fn redo_ops(&mut self) -> Option<Vec<EditOperation>> {
+        let group = self.redo_stack.pop()?;
+        self.total_bytes += group.byte_len();
+        self.last_typing_at = None;
+        self.last_typing_end = None;
+        let ops = group.operations.clone();
+        self.undo_stack.push(group);
+        Some(ops)
+    }
+
     /// Undoes the last operation group, applying changes to a plain `String`.
     ///
     /// Returns `Some(char_pos)` with the cursor position to restore,
@@ -536,6 +570,9 @@ impl EditHistory {
     pub fn clear(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.total_bytes = 0;
+        self.last_typing_at = None;
+        self.last_typing_end = None;
     }
 
     /// Returns the number of operation groups in the undo stack.
@@ -1240,5 +1277,66 @@ mod tests {
         }]);
 
         assert_eq!(history.undo_count(), 3);
+    }
+
+    #[test]
+    fn test_typing_merge_coalesces_into_single_insert_and_undo_redo_ops() {
+        let mut history = EditHistory::new();
+        history.record_typing_operations(vec![EditOperation::Insert {
+            pos: 0,
+            text: "a".to_string(),
+        }]);
+        history.record_typing_operations(vec![EditOperation::Insert {
+            pos: 1,
+            text: "b".to_string(),
+        }]);
+        history.record_typing_operations(vec![EditOperation::Insert {
+            pos: 2,
+            text: "c".to_string(),
+        }]);
+
+        assert_eq!(history.undo_count(), 1);
+        assert_eq!(history.undo_stack[0].operations.len(), 1);
+        assert_eq!(
+            history.undo_stack[0].operations[0],
+            EditOperation::Insert {
+                pos: 0,
+                text: "abc".to_string()
+            }
+        );
+
+        let mut buf = TextBuffer::from_string("abc");
+        let undo = history.undo_ops().unwrap();
+        for op in &undo {
+            buf.apply_op_without_recording(op);
+        }
+        assert_eq!(buf.to_string(), "");
+        assert!(buf.take_ops().is_empty());
+
+        let redo = history.redo_ops().unwrap();
+        for op in &redo {
+            buf.apply_op_without_recording(op);
+        }
+        assert_eq!(buf.to_string(), "abc");
+        assert!(buf.take_ops().is_empty());
+    }
+
+    #[test]
+    fn test_compute_edit_ops_multibyte_utf8_boundaries() {
+        // '你' (E4 BD A0) vs '他' (E4 BB 96) share leading byte 0xE4
+        let ops = compute_edit_ops("你好世界", "他好世界");
+        assert_eq!(
+            ops,
+            vec![
+                EditOperation::Delete {
+                    pos: 0,
+                    text: "你".to_string(),
+                },
+                EditOperation::Insert {
+                    pos: 0,
+                    text: "他".to_string(),
+                }
+            ]
+        );
     }
 }

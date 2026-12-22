@@ -20,11 +20,12 @@ impl MDOxideApp {
     /// Handle closing the current tab (with unsaved prompt if needed).
     pub(crate) fn handle_close_current_tab(&mut self, ctx: &egui::Context) {
         let index = self.state.active_tab_index();
-        // Get tab_id before closing for viewer state cleanup
-        let tab_id = self.state.tabs().get(index).map(|t| t.id);
-        self.state.close_tab(index);
-        if let Some(id) = tab_id {
-            self.cleanup_tab_state(id, Some(ctx));
+        // Capture tab_id and path before closing for viewer/autosave cleanup
+        let tab_info = self.state.tabs().get(index).map(|t| (t.id, t.path.clone()));
+        if self.state.close_tab(index) {
+            if let Some((id, path)) = tab_info {
+                self.cleanup_tab_state(id, path.as_deref(), Some(ctx));
+            }
         }
     }
 
@@ -295,15 +296,37 @@ impl MDOxideApp {
     /// Handle the Undo action (Ctrl+Z).
     ///
     /// Restores the previous content state from the undo stack.
+    /// In Raw/Split mode, replays inverse operations directly onto `MDOxideEditor`'s Rope.
     /// Preserves scroll position, focus, and cursor position across the undo operation.
-    pub(crate) fn handle_undo(&mut self) {
+    pub(crate) fn handle_undo(&mut self, ctx: &egui::Context) {
         if let Some(tab) = self.state.active_tab_mut() {
+            let is_raw = tab.view_mode.shows_raw();
             if tab.can_undo() {
                 let undo_count = tab.undo_count();
-                // Preserve scroll position before undo
                 let current_scroll = tab.scroll_offset;
-                // Perform undo - returns the cursor position from the undo entry
-                if let Some(restored_cursor) = tab.undo() {
+                let tab_id = tab.id;
+                let restored_cursor = if is_raw {
+                    if let Some((cursor, ops)) = tab.undo_with_ops() {
+                        let replayed =
+                            crate::editor::get_mdoxide_editor_mut(ctx, tab_id, |editor| {
+                                let buf = editor.buffer_mut();
+                                for op in &ops {
+                                    buf.apply_op_without_recording(op);
+                                }
+                            });
+                        if replayed.is_some() {
+                            let new_version = tab.content_version();
+                            crate::editor::sync_mdoxide_editor_version(ctx, tab_id, new_version);
+                        }
+                        Some(cursor)
+                    } else {
+                        None
+                    }
+                } else {
+                    tab.undo()
+                };
+
+                if let Some(restored_cursor) = restored_cursor {
                     tab.pending_scroll_offset = Some(current_scroll);
                     tab.needs_focus = true;
                     let char_count = tab.content.chars().count();
@@ -332,15 +355,37 @@ impl MDOxideApp {
     /// Handle the Redo action (Ctrl+Y or Ctrl+Shift+Z).
     ///
     /// Restores the next content state from the redo stack.
+    /// In Raw/Split mode, replays operations directly onto `MDOxideEditor`'s Rope.
     /// Preserves scroll position, focus, and cursor position across the redo operation.
-    pub(crate) fn handle_redo(&mut self) {
+    pub(crate) fn handle_redo(&mut self, ctx: &egui::Context) {
         if let Some(tab) = self.state.active_tab_mut() {
+            let is_raw = tab.view_mode.shows_raw();
             if tab.can_redo() {
                 let redo_count = tab.redo_count();
-                // Preserve scroll position before redo
                 let current_scroll = tab.scroll_offset;
-                // Perform redo - returns the cursor position from the redo entry
-                if let Some(restored_cursor) = tab.redo() {
+                let tab_id = tab.id;
+                let restored_cursor = if is_raw {
+                    if let Some((cursor, ops)) = tab.redo_with_ops() {
+                        let replayed =
+                            crate::editor::get_mdoxide_editor_mut(ctx, tab_id, |editor| {
+                                let buf = editor.buffer_mut();
+                                for op in &ops {
+                                    buf.apply_op_without_recording(op);
+                                }
+                            });
+                        if replayed.is_some() {
+                            let new_version = tab.content_version();
+                            crate::editor::sync_mdoxide_editor_version(ctx, tab_id, new_version);
+                        }
+                        Some(cursor)
+                    } else {
+                        None
+                    }
+                } else {
+                    tab.redo()
+                };
+
+                if let Some(restored_cursor) = restored_cursor {
                     tab.pending_scroll_offset = Some(current_scroll);
                     tab.needs_focus = true;
                     let char_count = tab.content.chars().count();
@@ -409,7 +454,8 @@ impl MDOxideApp {
         }
         self.terminal_panel_state.working_dir = working_dir;
 
-        self.terminal_panel_state.toggle();
+        self.terminal_panel_state
+            .toggle_with_options(self.state.settings.terminal_auto_load_layout);
 
         // Try to auto-load workspace layout when panel opens (if enabled and not yet loaded)
         if self.terminal_panel_state.is_visible() && self.state.settings.terminal_auto_load_layout {
@@ -678,12 +724,42 @@ impl MDOxideApp {
     // Backlink Index
     // ─────────────────────────────────────────────────────────────────────────
 
+    /// Poll any completed background backlink scan/index build without blocking the UI thread.
+    pub(crate) fn poll_backlink_scan(&mut self, ctx: &egui::Context) {
+        let result = match self.backlink_scan_rx.as_ref() {
+            Some(rx) => match rx.try_recv() {
+                Ok(res) => Some(res),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.backlink_scan_rx = None;
+                    None
+                }
+            },
+            None => None,
+        };
+
+        if let Some((filename, current_path, backlinks_opt, built_index)) = result {
+            self.backlink_scan_rx = None;
+            if let Some(index) = built_index {
+                self.state.backlink_index = index;
+                let mut backlinks = self.state.backlink_index.get_backlinks(&filename);
+                if let Some(ref cp) = current_path {
+                    backlinks.retain(|e| &e.source_path != cp);
+                }
+                self.backlinks_panel
+                    .set_backlinks(Some(filename), backlinks);
+            } else if let Some(backlinks) = backlinks_opt {
+                self.backlinks_panel
+                    .set_backlinks(Some(filename), backlinks);
+            }
+            ctx.request_repaint();
+        }
+    }
+
     /// Refresh backlinks for the currently active file.
     ///
-    /// Strategy:
-    /// - For workspaces with ≤50 files: scan on demand each time
-    /// - For workspaces with >50 files: build full index once, then use cached lookups
-    /// - For single-file mode: scan files in the current directory
+    /// Uses cached `BacklinkIndex` when already built; otherwise spawns a
+    /// background thread to scan/rebuild without blocking the UI thread.
     pub(crate) fn refresh_backlinks(&mut self) {
         let current_filename = self
             .state
@@ -709,36 +785,9 @@ impl MDOxideApp {
         }
 
         if let Some(workspace) = &self.state.workspace {
-            let root = workspace.root_path.clone();
-            let hidden = workspace.hidden_patterns.clone();
-            let all_md_files = crate::workspaces::collect_markdown_files(&root, &hidden);
-            let file_count = all_md_files.len();
-
-            if file_count <= 50 {
-                // Small workspace: scan on demand
-                let backlinks = BacklinkIndex::scan_on_demand(
-                    &filename,
-                    &all_md_files,
-                    current_path.as_deref(),
-                );
-                debug!(
-                    "Backlinks (on-demand scan): {} backlinks for '{}'",
-                    backlinks.len(),
-                    filename
-                );
-                self.backlinks_panel
-                    .set_backlinks(Some(filename), backlinks);
-            } else {
-                // Large workspace: use cached index
-                if !self.state.backlink_index.is_built
-                    || self.state.backlink_index.file_count != file_count
-                {
-                    debug!("Building backlink index for {} files...", file_count);
-                    self.state.backlink_index.build_from_files(&all_md_files);
-                }
-
+            // Fast path: reuse already-built workspace backlink index on tab switches
+            if self.state.backlink_index.is_built && !self.backlinks_need_refresh {
                 let mut backlinks = self.state.backlink_index.get_backlinks(&filename);
-                // Filter out self-references
                 if let Some(ref cp) = current_path {
                     backlinks.retain(|e| &e.source_path != cp);
                 }
@@ -749,28 +798,49 @@ impl MDOxideApp {
                 );
                 self.backlinks_panel
                     .set_backlinks(Some(filename), backlinks);
+                return;
             }
-        } else {
-            // Single-file mode: scan markdown files in the current file's directory
-            if let Some(ref path) = current_path {
-                if let Some(parent) = path.parent() {
-                    let dir_files: Vec<std::path::PathBuf> = std::fs::read_dir(parent)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|e| e.ok())
-                        .map(|e| e.path())
-                        .filter(|p| p.is_file())
-                        .collect();
 
-                    let backlinks =
-                        BacklinkIndex::scan_on_demand(&filename, &dir_files, Some(path));
-                    debug!(
-                        "Backlinks (directory scan): {} backlinks for '{}'",
-                        backlinks.len(),
-                        filename
-                    );
-                    self.backlinks_panel
-                        .set_backlinks(Some(filename), backlinks);
+            if self.backlink_scan_rx.is_some() {
+                return;
+            }
+
+            let root = workspace.root_path.clone();
+            let hidden = workspace.hidden_patterns.clone();
+            self.backlinks_need_refresh = false;
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.backlink_scan_rx = Some(rx);
+
+            std::thread::spawn(move || {
+                let all_md_files = crate::workspaces::collect_markdown_files(&root, &hidden);
+                let mut index = BacklinkIndex::new();
+                index.build_from_files(&all_md_files);
+                let _ = tx.send((filename, current_path, None, Some(index)));
+            });
+        } else {
+            // Single-file mode: scan markdown files in the current file's directory asynchronously
+            if let Some(path) = current_path.clone() {
+                if let Some(parent) = path.parent().map(|p| p.to_path_buf()) {
+                    if self.backlink_scan_rx.is_some() {
+                        return;
+                    }
+                    self.backlinks_need_refresh = false;
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.backlink_scan_rx = Some(rx);
+
+                    std::thread::spawn(move || {
+                        let dir_files: Vec<std::path::PathBuf> = std::fs::read_dir(&parent)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|e| e.ok())
+                            .map(|e| e.path())
+                            .filter(|p| p.is_file())
+                            .collect();
+
+                        let backlinks =
+                            BacklinkIndex::scan_on_demand(&filename, &dir_files, Some(&path));
+                        let _ = tx.send((filename, current_path, Some(backlinks), None));
+                    });
                 } else {
                     self.backlinks_panel.set_backlinks(Some(filename), vec![]);
                 }

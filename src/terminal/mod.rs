@@ -19,7 +19,7 @@ mod theme;
 mod widget;
 
 pub use handler::TerminalHandler;
-pub use layout::{Direction, MoveDirection, TerminalLayout};
+pub use layout::{Direction, MoveDirection, TerminalLayout, MAX_LAYOUT_TERMINALS};
 pub use pty::{ShellType, TerminalPty};
 pub use screen::{Color as AnsiColor, TerminalScreen};
 pub use sound::{play_notification, SoundNotifier};
@@ -105,69 +105,49 @@ impl Terminal {
         let (status_tx, status_rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
 
-        // Only the Windows foreground-process probe uses the PID.
-        #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
-        let pid = pty.pid();
+        // Spawn low-frequency background git branch probe (no PowerShell WMI polling).
+        // Uses stop_rx.recv_timeout so dropping Terminal wakes and exits immediately.
         let wd = working_dir.clone();
 
         thread::spawn(move || {
+            let poll_interval = std::time::Duration::from_secs(15);
             loop {
-                // Check stop signal
-                if stop_rx.try_recv().is_ok() {
-                    break;
-                }
-
-                // 1. Check Git
+                // 1. Check Git branch (only if inside a git repository)
                 let mut git_branch = None;
                 if let Some(dir) = &wd {
-                    #[cfg(target_os = "windows")]
-                    use std::os::windows::process::CommandExt;
-                    use std::process::Command;
+                    let has_git_ancestor =
+                        dir.ancestors().take(10).any(|p| p.join(".git").exists());
+                    if has_git_ancestor {
+                        #[cfg(target_os = "windows")]
+                        use std::os::windows::process::CommandExt;
+                        use std::process::Command;
 
-                    let mut cmd = Command::new("git");
-                    cmd.args(&["branch", "--show-current"]).current_dir(dir);
-                    #[cfg(target_os = "windows")]
-                    cmd.creation_flags(0x08000000);
+                        let mut cmd = Command::new("git");
+                        cmd.args(["branch", "--show-current"]).current_dir(dir);
+                        #[cfg(target_os = "windows")]
+                        cmd.creation_flags(0x08000000);
 
-                    if let Ok(output) = cmd.output() {
-                        if output.status.success() {
-                            let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                            if !branch.is_empty() {
-                                git_branch = Some(branch);
+                        if let Ok(output) = cmd.output() {
+                            if output.status.success() {
+                                let branch =
+                                    String::from_utf8_lossy(&output.stdout).trim().to_string();
+                                if !branch.is_empty() {
+                                    git_branch = Some(branch);
+                                }
                             }
                         }
                     }
                 }
 
-                // 2. Check Process (Windows)
-                #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
-                let mut fg_process = None;
-                #[cfg(target_os = "windows")]
-                if pid > 0 {
-                    use std::os::windows::process::CommandExt;
-                    use std::process::Command;
-                    let mut cmd = Command::new("powershell.exe");
-                    cmd.args(&[
-                        "-NoProfile",
-                        "-Command",
-                        &format!("Get-CimInstance Win32_Process -Filter 'ParentProcessId = {}' | Select-Object -First 1 -ExpandProperty Name", pid)
-                    ]);
-                    cmd.creation_flags(0x08000000);
-                    if let Ok(output) = cmd.output() {
-                        let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                        if !name.is_empty() && name != "powershell.exe" && name != "cmd.exe" {
-                            let clean_name = name.strip_suffix(".exe").unwrap_or(&name).to_string();
-                            fg_process = Some(clean_name);
-                        }
-                    }
-                }
-
-                // Send update
-                if status_tx.send((git_branch, fg_process)).is_err() {
+                // Send update (foreground process probe removed to avoid PowerShell WMI storm)
+                if status_tx.send((git_branch, None)).is_err() {
                     break;
                 }
 
-                thread::sleep(std::time::Duration::from_secs(2));
+                match stop_rx.recv_timeout(poll_interval) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
             }
         });
 
@@ -588,6 +568,44 @@ pub struct SavedLayout {
     pub terminals: HashMap<usize, SavedTerminal>,
 }
 
+impl SavedLayout {
+    /// Validate structural integrity and resource limits of a deserialized `SavedLayout`.
+    pub fn validate(&self) -> Result<(), String> {
+        self.layout.validate()?;
+
+        if self.terminals.len() > MAX_LAYOUT_TERMINALS {
+            return Err(format!(
+                "Saved layout '{}' exceeds maximum of {} terminals",
+                self.name, MAX_LAYOUT_TERMINALS
+            ));
+        }
+
+        let leaves: std::collections::HashSet<usize> =
+            self.layout.collect_leaves().into_iter().collect();
+        if leaves.len() != self.terminals.len()
+            || leaves.iter().any(|id| !self.terminals.contains_key(id))
+        {
+            return Err(format!(
+                "Saved layout '{}' terminal map does not match layout leaf IDs",
+                self.name
+            ));
+        }
+
+        for (id, term) in &self.terminals {
+            if let Some(cwd) = &term.cwd {
+                if cwd.to_string_lossy().contains('\0') {
+                    return Err(format!(
+                        "Saved layout '{}' terminal {} cwd contains invalid null byte",
+                        self.name, id
+                    ));
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
 /// Structure for saving a floating window.
 #[derive(Serialize, Deserialize)]
 pub struct SavedFloatingWindow {
@@ -604,6 +622,32 @@ pub struct SavedWorkspace {
     pub tabs: Vec<SavedLayout>,
     pub floating_windows: Vec<SavedFloatingWindow>,
     pub active_tab_index: usize,
+}
+
+impl SavedWorkspace {
+    /// Validate structural integrity and total terminal count across tabs and floating windows.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut total_terminals: usize = 0;
+
+        for tab in &self.tabs {
+            tab.validate()?;
+            total_terminals = total_terminals.saturating_add(tab.terminals.len());
+        }
+
+        for fw in &self.floating_windows {
+            fw.layout.validate()?;
+            total_terminals = total_terminals.saturating_add(fw.layout.terminals.len());
+        }
+
+        if total_terminals > MAX_LAYOUT_TERMINALS {
+            return Err(format!(
+                "Saved workspace '{}' exceeds maximum of {} total terminals",
+                self.name, MAX_LAYOUT_TERMINALS
+            ));
+        }
+
+        Ok(())
+    }
 }
 
 /// Manager for multiple terminal instances.
@@ -771,6 +815,11 @@ impl TerminalManager {
         } else {
             None
         }
+    }
+
+    /// Get a terminal by ID.
+    pub fn terminal_by_id(&self, id: usize) -> Option<&Terminal> {
+        self.terminals.get(&id)
     }
 
     /// Get mutable access to a terminal by ID.
@@ -1094,8 +1143,8 @@ impl TerminalManager {
         direction: layout::Direction,
         insert_before: bool,
     ) -> bool {
-        // Don't allow merging active tab into itself
-        if tab_idx == self.active_tab_index {
+        // Don't allow merging active tab into itself or out-of-bounds index
+        if tab_idx == self.active_tab_index || tab_idx >= self.tabs.len() {
             return false;
         }
 
@@ -1105,22 +1154,39 @@ impl TerminalManager {
             None => return false,
         };
 
+        let prev_active = self.active_tab_index;
+        let prev_focused = self.focused_terminal_id;
+        let expected_active = if tab_idx < prev_active {
+            prev_active - 1
+        } else {
+            prev_active
+        };
+
         // Remove the source tab
         let layout = match self.remove_tab(tab_idx) {
             Some(l) => l,
             None => return false,
         };
 
-        // Get the active tab's layout and insert the split
+        // Restore active_tab_index and focused_terminal_id adjusted for the removal
+        self.active_tab_index = expected_active.min(self.tabs.len().saturating_sub(1));
+        self.focused_terminal_id = Some(target_id);
+
+        // Get the active tab's layout and insert the split (clone so we can roll back on failure)
         if let Some(active_layout) = self.tabs.get_mut(self.active_tab_index) {
-            if active_layout.split_with_layout(target_id, layout, direction, insert_before) {
+            if active_layout.split_with_layout(target_id, layout.clone(), direction, insert_before)
+            {
                 log::info!("Merged tab {} as split into active tab", tab_idx);
                 return true;
-            } else {
-                log::warn!("Failed to split_with_layout - target not found");
             }
         }
 
+        // Rollback on failure: re-insert removed tab and restore active index & focus
+        log::warn!("Failed to split_with_layout - rolling back tab {}", tab_idx);
+        let insert_idx = tab_idx.min(self.tabs.len());
+        self.tabs.insert(insert_idx, layout);
+        self.active_tab_index = prev_active.min(self.tabs.len().saturating_sub(1));
+        self.focused_terminal_id = prev_focused;
         false
     }
 
@@ -1181,6 +1247,7 @@ impl TerminalManager {
 
     /// Load a layout from a saved structure.
     pub fn load_layout(&mut self, saved: SavedLayout) -> Result<(), String> {
+        saved.validate()?;
         let mut id_map = HashMap::new();
 
         // 1. Create terminals
@@ -1203,6 +1270,8 @@ impl TerminalManager {
         &mut self,
         saved: SavedWorkspace,
     ) -> Result<Vec<(TerminalLayout, String, Option<(f32, f32)>, (f32, f32))>, String> {
+        saved.validate()?;
+
         // Load tabs
         self.terminals.clear();
         self.tabs.clear();
@@ -1322,4 +1391,75 @@ pub fn detect_monitors() -> Vec<MonitorInfo> {
         width: 1920.0,
         height: 1080.0,
     }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn make_terminal(cwd: Option<PathBuf>) -> SavedTerminal {
+        SavedTerminal {
+            shell: ShellType::Default,
+            cwd,
+            title: "t".to_string(),
+        }
+    }
+
+    #[test]
+    fn saved_layout_validate_checks_leaf_consistency_and_null_cwd() {
+        let mut terminals = HashMap::new();
+        terminals.insert(1, make_terminal(Some(PathBuf::from("/tmp"))));
+        let valid = SavedLayout {
+            name: "ok".to_string(),
+            layout: TerminalLayout::Terminal(1),
+            terminals,
+        };
+        assert!(valid.validate().is_ok());
+
+        // Mismatched terminal ID
+        let mut bad_map = HashMap::new();
+        bad_map.insert(2, make_terminal(None));
+        let mismatch = SavedLayout {
+            name: "mismatch".to_string(),
+            layout: TerminalLayout::Terminal(1),
+            terminals: bad_map,
+        };
+        assert!(mismatch.validate().is_err());
+
+        // Null byte in cwd
+        let mut null_map = HashMap::new();
+        null_map.insert(1, make_terminal(Some(PathBuf::from("/tmp\0evil"))));
+        let null_cwd = SavedLayout {
+            name: "null".to_string(),
+            layout: TerminalLayout::Terminal(1),
+            terminals: null_map,
+        };
+        assert!(null_cwd.validate().is_err());
+    }
+
+    #[test]
+    fn saved_workspace_validate_rejects_excess_total_terminals() {
+        let mut tabs = Vec::new();
+        for _ in 0..5 {
+            let (layout, next) = TerminalLayout::grid(2, 2, 1);
+            let mut terminals = HashMap::new();
+            for id in 1..next {
+                terminals.insert(id, make_terminal(None));
+            }
+            tabs.push(SavedLayout {
+                name: "tab".to_string(),
+                layout,
+                terminals,
+            });
+        }
+        let ws = SavedWorkspace {
+            name: "too_big".to_string(),
+            tabs,
+            floating_windows: vec![],
+            active_tab_index: 0,
+        };
+        // 5 tabs * 4 terminals = 20 > MAX_LAYOUT_TERMINALS (16)
+        assert!(ws.validate().is_err());
+    }
 }

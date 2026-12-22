@@ -288,12 +288,12 @@ impl BaseColors {
     /// Dark theme base colors.
     pub fn dark() -> Self {
         Self {
-            background: Color32::from_rgb(40, 44, 52),      // MarkText dark: #282c34
+            background: Color32::from_rgb(40, 44, 52), // MarkText dark: #282c34
             background_secondary: Color32::from_rgb(33, 37, 43), // #21252b
-            background_tertiary: Color32::from_rgb(44, 49, 58),  // #2c313a
-            border: Color32::from_rgb(62, 68, 81),          // #3e4451
-            border_subtle: Color32::from_rgb(51, 56, 66),   // #333842
-            hover: Color32::from_rgb(47, 52, 61),           // #2f343d
+            background_tertiary: Color32::from_rgb(44, 49, 58), // #2c313a
+            border: Color32::from_rgb(62, 68, 81),     // #3e4451
+            border_subtle: Color32::from_rgb(51, 56, 66), // #333842
+            hover: Color32::from_rgb(47, 52, 61),      // #2f343d
             selected: Color32::from_rgb(58, 66, 80),
         }
     }
@@ -332,24 +332,24 @@ impl TextColors {
     /// - code: ~5.9:1 (exceeds WCAG AA)
     pub fn light() -> Self {
         Self {
-            primary: Color32::from_rgb(51, 51, 51),    // MarkText body text #333
+            primary: Color32::from_rgb(51, 51, 51), // MarkText body text #333
             secondary: Color32::from_rgb(102, 102, 102),
             muted: Color32::from_rgb(153, 153, 153),
             disabled: Color32::from_rgb(187, 187, 187),
-            link: Color32::from_rgb(64, 158, 255),     // #409eff
-            code: Color32::from_rgb(199, 37, 78),      // inline code #c7254e
+            link: Color32::from_rgb(64, 158, 255), // #409eff
+            code: Color32::from_rgb(199, 37, 78),  // inline code #c7254e
         }
     }
 
     /// Dark theme text colors.
     pub fn dark() -> Self {
         Self {
-            primary: Color32::from_rgb(171, 178, 191),  // MarkText dark: #abb2bf
+            primary: Color32::from_rgb(171, 178, 191), // MarkText dark: #abb2bf
             secondary: Color32::from_rgb(157, 165, 180),
             muted: Color32::from_rgb(122, 130, 144),
             disabled: Color32::from_rgb(92, 99, 112),
-            link: Color32::from_rgb(97, 175, 239),      // #61afef
-            code: Color32::from_rgb(229, 192, 123),     // #e5c07b
+            link: Color32::from_rgb(97, 175, 239),  // #61afef
+            code: Color32::from_rgb(229, 192, 123), // #e5c07b
         }
     }
 }
@@ -397,14 +397,14 @@ impl EditorThemeColors {
     /// - list_marker: ~5.3:1 (WCAG AA compliant)
     pub fn light() -> Self {
         Self {
-            heading: Color32::from_rgb(43, 43, 43),          // MarkText #333, one step darker for hierarchy
+            heading: Color32::from_rgb(43, 43, 43), // MarkText #333, one step darker for hierarchy
             blockquote_border: Color32::from_rgb(223, 226, 229), // #dfe2e5
-            blockquote_text: Color32::from_rgb(119, 119, 119),   // #777
-            code_block_bg: Color32::from_rgb(246, 248, 250),     // #f6f8fa
+            blockquote_text: Color32::from_rgb(119, 119, 119), // #777
+            code_block_bg: Color32::from_rgb(246, 248, 250), // #f6f8fa
             code_block_border: Color32::from_rgb(225, 228, 232), // #e1e4e8
-            horizontal_rule: Color32::from_rgb(229, 229, 229),   // #e5e5e5
+            horizontal_rule: Color32::from_rgb(229, 229, 229), // #e5e5e5
             list_marker: Color32::from_rgb(51, 51, 51),
-            checkbox: Color32::from_rgb(64, 158, 255),           // #409eff
+            checkbox: Color32::from_rgb(64, 158, 255), // #409eff
             table_border: Color32::from_rgb(223, 226, 229),
             table_header_bg: Color32::from_rgb(246, 248, 250),
         }
@@ -413,10 +413,10 @@ impl EditorThemeColors {
     /// Dark theme editor colors.
     pub fn dark() -> Self {
         Self {
-            heading: Color32::from_rgb(220, 223, 228),          // #dcdfe4
-            blockquote_border: Color32::from_rgb(75, 82, 99),   // #4b5263
+            heading: Color32::from_rgb(220, 223, 228),        // #dcdfe4
+            blockquote_border: Color32::from_rgb(75, 82, 99), // #4b5263
             blockquote_text: Color32::from_rgb(157, 165, 180),
-            code_block_bg: Color32::from_rgb(33, 37, 43),       // #21252b
+            code_block_bg: Color32::from_rgb(33, 37, 43), // #21252b
             code_block_border: Color32::from_rgb(62, 68, 81),
             horizontal_rule: Color32::from_rgb(62, 68, 81),
             list_marker: Color32::from_rgb(171, 178, 191),
@@ -519,7 +519,7 @@ impl UiColors {
     /// Light theme UI colors.
     pub fn light() -> Self {
         Self {
-            accent: Color32::from_rgb(64, 158, 255),      // #409eff
+            accent: Color32::from_rgb(64, 158, 255),        // #409eff
             accent_hover: Color32::from_rgb(102, 177, 255), // #66b1ff
             success: Color32::from_rgb(103, 194, 58),
             warning: Color32::from_rgb(230, 162, 60),
@@ -534,7 +534,7 @@ impl UiColors {
     /// Dark theme UI colors.
     pub fn dark() -> Self {
         Self {
-            accent: Color32::from_rgb(97, 175, 239),     // #61afef
+            accent: Color32::from_rgb(97, 175, 239), // #61afef
             accent_hover: Color32::from_rgb(130, 195, 245),
             success: Color32::from_rgb(152, 195, 121),
             warning: Color32::from_rgb(229, 192, 123),

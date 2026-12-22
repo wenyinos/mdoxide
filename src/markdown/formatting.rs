@@ -393,7 +393,10 @@ fn apply_inline_format(
     let selected_text = &text[start..end];
 
     // Check if already formatted - toggle off
-    if selected_text.starts_with(prefix) && selected_text.ends_with(suffix) {
+    if selected_text.len() >= prefix.len() + suffix.len()
+        && selected_text.starts_with(prefix)
+        && selected_text.ends_with(suffix)
+    {
         // Remove formatting
         let inner_start = prefix.len();
         let inner_end = selected_text.len().saturating_sub(suffix.len());
@@ -1319,10 +1322,7 @@ mod tests {
             Some((0, 0)),
             MarkdownFormatCommand::Table { rows: 3, cols: 2 },
         );
-        assert_eq!(
-            result.text,
-            "|   |   |\n| --- | --- |\n|   |   |\n"
-        );
+        assert_eq!(result.text, "|   |   |\n| --- | --- |\n|   |   |\n");
         // Caret lands inside the first header cell.
         assert_eq!(result.cursor, 2);
     }
@@ -1334,10 +1334,7 @@ mod tests {
             Some((6, 6)),
             MarkdownFormatCommand::Table { rows: 2, cols: 1 },
         );
-        assert_eq!(
-            result.text,
-            "before\n\n|   |\n| --- |\n"
-        );
+        assert_eq!(result.text, "before\n\n|   |\n| --- |\n");
     }
 
     #[test]
@@ -1361,5 +1358,16 @@ mod tests {
         );
         // rows clamp to 2, cols clamp to 1.
         assert_eq!(result.text, "|   |\n| --- |\n");
+    }
+
+    #[test]
+    fn test_short_delimiter_selection_no_panic() {
+        // Selecting a single '*' and applying Italic must not panic
+        let italic_res = apply_raw_format("*", Some((0, 1)), MarkdownFormatCommand::Italic);
+        assert_eq!(italic_res.text, "***");
+
+        // Selecting '**' and applying Bold must not panic
+        let bold_res = apply_raw_format("**", Some((0, 2)), MarkdownFormatCommand::Bold);
+        assert_eq!(bold_res.text, "******");
     }
 }

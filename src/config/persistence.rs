@@ -125,10 +125,8 @@ fn resolve_config_dir() -> Result<PathBuf> {
     // its own temporary config directory instead.
     static TEST_CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
     let dir = TEST_CONFIG_DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!(
-            "{APP_NAME}-test-config-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("{APP_NAME}-test-config-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         dir
     });

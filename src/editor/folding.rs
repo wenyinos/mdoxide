@@ -85,79 +85,96 @@ fn get_heading_level(line: &str) -> Option<u8> {
     None
 }
 
-/// Detect markdown headings and their content as fold regions.
+/// Detect markdown headings and their content as fold regions using an O(L) monotonic stack.
 ///
+/// Skips fenced code blocks so `#` comments inside code are not treated as headings.
 /// A heading fold region starts at the heading line and ends at:
 /// - The line before the next heading of same or higher level
 /// - Or the end of the document
 fn detect_markdown_headings(lines: &[&str], fold_state: &mut FoldState) {
-    let mut headings: Vec<(usize, u8, String)> = Vec::new();
+    let mut stack: Vec<(usize, u8, String)> = Vec::new();
+    let mut regions: Vec<(usize, usize, u8, String)> = Vec::new();
+    let mut active_fence: Option<&str> = None;
 
-    // First pass: find all headings
+    let close_heading = |start_line: usize,
+                         end_limit: usize,
+                         level: u8,
+                         preview_text: String,
+                         out: &mut Vec<(usize, usize, u8, String)>| {
+        if end_limit <= start_line {
+            return;
+        }
+        let mut actual_end = end_limit;
+        while actual_end > start_line
+            && lines
+                .get(actual_end)
+                .map(|l| l.trim().is_empty())
+                .unwrap_or(true)
+        {
+            actual_end -= 1;
+        }
+        if actual_end > start_line {
+            out.push((start_line, actual_end, level, preview_text));
+        }
+    };
+
     for (line_num, line) in lines.iter().enumerate() {
+        if let Some(fence) = is_code_fence(line) {
+            if let Some(open_fence) = active_fence {
+                if line.trim_start().starts_with(open_fence) {
+                    active_fence = None;
+                }
+            } else {
+                active_fence = Some(fence);
+            }
+            continue;
+        }
+
+        if active_fence.is_some() {
+            continue;
+        }
+
         if let Some(level) = get_heading_level(line) {
-            // Extract heading text for preview
+            while let Some(&(_, top_level, _)) = stack.last() {
+                if top_level >= level {
+                    let (start_line, popped_level, preview) = stack.pop().unwrap();
+                    close_heading(
+                        start_line,
+                        line_num.saturating_sub(1),
+                        popped_level,
+                        preview,
+                        &mut regions,
+                    );
+                } else {
+                    break;
+                }
+            }
+
             let text = line
                 .trim_start_matches('#')
                 .trim()
                 .chars()
                 .take(50)
                 .collect::<String>();
-            headings.push((line_num, level, text));
+            stack.push((line_num, level, text));
         }
     }
 
-    // Second pass: determine fold regions for each heading
-    for (i, (start_line, level, preview_text)) in headings.iter().enumerate() {
-        // Find the end of this heading's content
-        let end_line = if i + 1 < headings.len() {
-            // Look for the next heading of same or higher (lower number) level
-            let mut found_end = None;
-            for j in (i + 1)..headings.len() {
-                let (next_line, next_level, _) = &headings[j];
-                if *next_level <= *level {
-                    // Found a heading of same or higher level
-                    found_end = Some(next_line.saturating_sub(1));
-                    break;
-                }
-            }
-            // If no same/higher level heading found, fold until next heading
-            found_end.unwrap_or_else(|| {
-                if i + 1 < headings.len() {
-                    headings[i + 1].0.saturating_sub(1)
-                } else {
-                    lines.len().saturating_sub(1)
-                }
-            })
-        } else {
-            // Last heading - fold until end of document
-            lines.len().saturating_sub(1)
-        };
+    let doc_end = lines.len().saturating_sub(1);
+    while let Some((start_line, popped_level, preview)) = stack.pop() {
+        close_heading(start_line, doc_end, popped_level, preview, &mut regions);
+    }
 
-        // Only create fold if there's content to fold (more than just the heading line)
-        if end_line > *start_line {
-            // Skip trailing empty lines
-            let mut actual_end = end_line;
-            while actual_end > *start_line
-                && lines
-                    .get(actual_end)
-                    .map(|l| l.trim().is_empty())
-                    .unwrap_or(true)
-            {
-                actual_end -= 1;
-            }
-
-            if actual_end > *start_line {
-                let region = FoldRegion::with_preview(
-                    fold_state.next_id(),
-                    *start_line,
-                    actual_end,
-                    FoldKind::Heading(*level),
-                    preview_text.clone(),
-                );
-                fold_state.add_region(region);
-            }
-        }
+    regions.sort_by_key(|r| r.0);
+    for (start_line, actual_end, level, preview_text) in regions {
+        let region = FoldRegion::with_preview(
+            fold_state.next_id(),
+            start_line,
+            actual_end,
+            FoldKind::Heading(level),
+            preview_text,
+        );
+        fold_state.add_region(region);
     }
 }
 
@@ -452,5 +469,28 @@ mod tests {
         assert!(regions
             .iter()
             .any(|r| matches!(r.kind, FoldKind::Indentation)));
+    }
+
+    #[test]
+    fn test_heading_without_sibling_folds_to_document_end() {
+        let content = "# H1\nintro\n## H2\nbody\n### H3\ntail";
+        let fold_state =
+            detect_fold_regions(content, FileType::Markdown, true, false, false, false);
+        let regions = fold_state.regions();
+        assert_eq!(regions.len(), 3);
+        assert_eq!((regions[0].start_line, regions[0].end_line), (0, 5));
+        assert_eq!((regions[1].start_line, regions[1].end_line), (2, 5));
+        assert_eq!((regions[2].start_line, regions[2].end_line), (4, 5));
+    }
+
+    #[test]
+    fn test_heading_detection_skips_fenced_code_blocks() {
+        let content = "# Real Heading\n```bash\n# shell comment\n```\nAfter code";
+        let fold_state =
+            detect_fold_regions(content, FileType::Markdown, true, false, false, false);
+        let regions = fold_state.regions();
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].start_line, 0);
+        assert_eq!(regions[0].end_line, 4);
     }
 }

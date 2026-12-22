@@ -1,11 +1,10 @@
 //! Input handling for the MDOxide application.
 //!
 //! This module contains pre-render input consumption: undo/redo key interception,
-//! move-line key consumption, smart paste, and auto-close bracket handling.
+//! move-line key consumption, and smart paste.
 
 use super::helpers::modifier_symbol;
 use super::MDOxideApp;
-use crate::state::Selection;
 use eframe::egui;
 use log::{debug, warn};
 use rust_i18n::t;
@@ -26,9 +25,8 @@ impl MDOxideApp {
         }
 
         // Ctrl/Cmd+V with an image-only clipboard: save into ./assets and insert markdown.
-        let image_paste_pressed = ctx.input(|i| {
-            i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::V)
-        });
+        let image_paste_pressed =
+            ctx.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::V));
         if image_paste_pressed && self.try_paste_clipboard_image() {
             ctx.input_mut(|i| {
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::V);
@@ -94,9 +92,9 @@ impl MDOxideApp {
         // If undo/redo was consumed, handle it
         if let Some(is_undo) = consumed_action {
             if is_undo {
-                self.handle_undo();
+                self.handle_undo(ctx);
             } else {
-                self.handle_redo();
+                self.handle_redo(ctx);
             }
         }
     }
@@ -126,13 +124,15 @@ impl MDOxideApp {
             return false;
         };
         let tab_id = tab.id;
-        let Some(dir) = tab.path.as_ref().and_then(|path| path.parent()).map(|path| path.to_path_buf()) else {
+        let Some(dir) = tab
+            .path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .map(|path| path.to_path_buf())
+        else {
             let time = self.get_app_time();
-            self.state.show_toast(
-                t!("image_paste.save_document_first").to_string(),
-                time,
-                3.0,
-            );
+            self.state
+                .show_toast(t!("image_paste.save_document_first").to_string(), time, 3.0);
             return true;
         };
 
@@ -355,14 +355,34 @@ impl MDOxideApp {
             return false;
         }
 
-        let Some(tab) = self.state.active_tab() else {
+        if self.state.active_tab().is_none() {
+            return false;
+        }
+
+        // Fast-path scan: inspect input events first so frames without a
+        // URL/image-URL paste event do zero content cloning or editor lookup.
+        let candidate: Option<(usize, String, bool, bool)> = ctx.input(|input| {
+            for (idx, event) in input.events.iter().enumerate() {
+                if let egui::Event::Paste(pasted_text) = event {
+                    let trimmed = pasted_text.trim();
+                    let is_url = Self::is_url(trimmed);
+                    let is_img = Self::is_image_url(trimmed);
+                    if is_url || is_img {
+                        return Some((idx, trimmed.to_string(), is_url, is_img));
+                    }
+                }
+            }
+            None
+        });
+
+        let Some((event_idx, trimmed_url, is_url, is_image_url)) = candidate else {
             return false;
         };
-        let tab_id = tab.id;
-        let content = tab.content.clone();
 
-        // Query MDOxideEditor for authoritative selection state
-        // This is the actual selection visible in the editor, not the potentially stale tab.cursors
+        let tab_id = self.state.active_tab().unwrap().id;
+
+        // Query MDOxideEditor for authoritative selection state only when a
+        // smart-paste candidate event is actually present.
         let editor_state: Option<(bool, String, usize, usize)> =
             get_mdoxide_editor_mut(ctx, tab_id, |editor| {
                 let has_sel = editor.has_selection();
@@ -390,19 +410,6 @@ impl MDOxideApp {
             }
         };
 
-        // Calculate cursor byte position from line/col
-        let lines: Vec<&str> = content.split('\n').collect();
-        let mut cursor_byte_pos = 0usize;
-        for (i, line) in lines.iter().enumerate() {
-            if i == cursor_line {
-                cursor_byte_pos += cursor_col.min(line.len());
-                break;
-            }
-            cursor_byte_pos += line.len() + 1;
-        }
-        cursor_byte_pos = cursor_byte_pos.min(content.len());
-
-        // Scan for paste events
         #[derive(Debug)]
         enum SmartPasteAction {
             /// Create markdown link: [selected_text](url)
@@ -411,42 +418,19 @@ impl MDOxideApp {
             CreateImage { url: String },
         }
 
-        let selected_text_clone = selected_text_from_editor.clone();
-        let action: Option<(usize, SmartPasteAction)> = ctx.input(|input| {
-            for (idx, event) in input.events.iter().enumerate() {
-                if let egui::Event::Paste(pasted_text) = event {
-                    let trimmed = pasted_text.trim();
-
-                    // Case 1: URL pasted with text selected -> create markdown link
-                    if has_selection && !selected_text_clone.is_empty() && Self::is_url(trimmed) {
-                        return Some((
-                            idx,
-                            SmartPasteAction::CreateLink {
-                                url: trimmed.to_string(),
-                                selected_text: selected_text_clone.clone(),
-                            },
-                        ));
-                    }
-
-                    // Case 2: Image URL pasted with no selection -> create markdown image
-                    if !has_selection && Self::is_image_url(trimmed) {
-                        return Some((
-                            idx,
-                            SmartPasteAction::CreateImage {
-                                url: trimmed.to_string(),
-                            },
-                        ));
-                    }
-
-                    // Case 3: Regular URL with no selection -> let normal paste handle it
-                    // Case 4: Non-URL paste -> let normal paste handle it
-                }
-            }
+        let action = if has_selection && !selected_text_from_editor.is_empty() && is_url {
+            Some(SmartPasteAction::CreateLink {
+                url: trimmed_url,
+                selected_text: selected_text_from_editor,
+            })
+        } else if !has_selection && is_image_url {
+            Some(SmartPasteAction::CreateImage { url: trimmed_url })
+        } else {
             None
-        });
+        };
 
         // If we found an action, consume the event and apply it
-        if let Some((event_idx, action)) = action {
+        if let Some(action) = action {
             // Remove the paste event to prevent MDOxideEditor from handling it
             ctx.input_mut(|input| {
                 if event_idx < input.events.len() {
@@ -454,29 +438,34 @@ impl MDOxideApp {
                 }
             });
 
-            // Get mutable access to tab
+            // Get mutable access to tab (compute byte offset on &tab.content)
             let tab = self.state.active_tab_mut().unwrap();
-            let old_content = tab.content.clone();
+            let cursor_byte_pos =
+                crate::string_utils::line_col_to_byte_offset(&tab.content, cursor_line, cursor_col);
             let old_cursor = tab.cursors.primary().head;
 
             match action {
                 SmartPasteAction::CreateLink { url, selected_text } => {
                     // Find the selected text near the cursor position in content
                     let sel_bytes = selected_text.len();
-                    let search_start = cursor_byte_pos.saturating_sub(sel_bytes + 20);
-                    let search_end = (cursor_byte_pos + sel_bytes + 20).min(content.len());
-                    let search_region = &content[search_start..search_end];
+                    let raw_start = cursor_byte_pos.saturating_sub(sel_bytes + 20);
+                    let raw_end = (cursor_byte_pos + sel_bytes + 20).min(tab.content.len());
+                    let search_start =
+                        crate::string_utils::floor_char_boundary(&tab.content, raw_start);
+                    let search_end = crate::string_utils::ceil_char_boundary(&tab.content, raw_end);
+                    let found_offset = tab.content[search_start..search_end].find(&selected_text);
 
-                    if let Some(found_offset) = search_region.find(&selected_text) {
+                    if let Some(found_offset) = found_offset {
                         let start_byte = search_start + found_offset;
                         let end_byte = start_byte + sel_bytes;
+                        let old_content = tab.content.clone();
 
                         // Build markdown link: [selected_text](url)
                         let link = format!("[{}]({})", selected_text, url);
                         let link_len = link.chars().count();
 
                         // Replace selection with link
-                        tab.content.replace_range(start_byte..end_byte, &link);
+                        tab.apply_edit_range(start_byte..end_byte, &link);
 
                         // Position cursor after the link
                         let start_char = tab.content[..start_byte].chars().count();
@@ -505,8 +494,8 @@ impl MDOxideApp {
                     let image = format!("![]({})", url);
                     let image_len = image.chars().count();
 
-                    // Insert at cursor byte position
-                    tab.content.insert_str(cursor_byte_pos, &image);
+                    // Insert at cursor byte position and record for undo
+                    tab.insert_str_at_with_undo(cursor_byte_pos, &image, old_cursor);
 
                     // Position cursor after the image
                     let cursor_char_pos = tab.content[..cursor_byte_pos].chars().count();
@@ -515,9 +504,6 @@ impl MDOxideApp {
                     tab.cursors
                         .set_single(crate::state::Selection::cursor(new_cursor_pos));
                     tab.sync_cursor_from_primary();
-
-                    // Record for undo
-                    tab.record_edit(old_content, old_cursor);
 
                     debug!(
                         "Smart paste: Created image ![](url) with url='{}' at line {} col {}",
@@ -530,253 +516,6 @@ impl MDOxideApp {
         }
 
         false
-    }
-
-    // ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
-    // Auto-close Brackets & Quotes
-    // ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
-
-    /// Get the closing character for an opener, if it's a valid opener.
-    pub(crate) fn get_closing_bracket(opener: char) -> Option<char> {
-        match opener {
-            '(' => Some(')'),
-            '[' => Some(']'),
-            '{' => Some('}'),
-            '"' => Some('"'),
-            '\'' => Some('\''),
-            '`' => Some('`'),
-            _ => None,
-        }
-    }
-
-    /// Check if a character is a closing bracket/quote.
-    pub(crate) fn is_closing_bracket(ch: char) -> bool {
-        matches!(ch, ')' | ']' | '}' | '"' | '\'' | '`')
-    }
-
-    /// Handle auto-close brackets BEFORE render.
-    ///
-    /// This handles two cases that require consuming input events before TextEdit:
-    /// 1. Skip-over: When typing a closer and the next character is the same closer,
-    ///    move cursor forward instead of inserting a duplicate.
-    /// 2. Selection wrapping: When typing an opener with text selected,
-    ///    wrap the selection with the bracket pair.
-    ///
-    /// Returns true if an event was consumed and handled.
-    pub(crate) fn handle_auto_close_pre_render(&mut self, ctx: &egui::Context) -> bool {
-        // Skip if terminal has focus - let terminal handle its own input
-        if self.terminal_panel_state.terminal_has_focus {
-            return false;
-        }
-
-        if !self.state.settings.auto_close_brackets {
-            return false;
-        }
-
-        let Some(tab) = self.state.active_tab_mut() else {
-            return false;
-        };
-
-        // Get cursor info upfront to avoid borrow issues
-        let primary = tab.cursors.primary();
-        let cursor_char_pos = primary.head;
-        let has_selection = primary.is_selection();
-        let selection_range = if has_selection {
-            Some(primary.range())
-        } else {
-            None
-        };
-
-        // Get content for analysis
-        let content = tab.content.clone();
-
-        // Helper to convert char position to byte position
-        let char_to_byte = |text: &str, char_idx: usize| -> usize {
-            text.char_indices()
-                .nth(char_idx)
-                .map(|(byte_idx, _)| byte_idx)
-                .unwrap_or(text.len())
-        };
-
-        // First, check input events to determine what action to take (if any)
-        #[derive(Debug)]
-        enum AutoCloseAction {
-            WrapSelection { opener: char, closer: char },
-            SkipOver { closer: char },
-        }
-
-        let action: Option<(usize, AutoCloseAction)> = ctx.input(|input| {
-            for (idx, event) in input.events.iter().enumerate() {
-                if let egui::Event::Text(text) = event {
-                    // Only handle single-character input
-                    if text.chars().count() != 1 {
-                        continue;
-                    }
-
-                    let ch = text.chars().next().unwrap();
-
-                    // Case 1: Selection wrapping with opener
-                    if has_selection {
-                        if let Some(closer) = Self::get_closing_bracket(ch) {
-                            return Some((
-                                idx,
-                                AutoCloseAction::WrapSelection { opener: ch, closer },
-                            ));
-                        }
-                    }
-
-                    // Case 2: Skip-over for closing brackets
-                    if !has_selection && Self::is_closing_bracket(ch) {
-                        // Check if the next character is the same closer
-                        let cursor_byte = char_to_byte(&content, cursor_char_pos);
-                        let next_char = content[cursor_byte..].chars().next();
-
-                        if next_char == Some(ch) {
-                            return Some((idx, AutoCloseAction::SkipOver { closer: ch }));
-                        }
-                    }
-                }
-            }
-            None
-        });
-
-        // If we found an action, consume the event and apply it
-        if let Some((event_idx, action)) = action {
-            // Remove the event first
-            ctx.input_mut(|input| {
-                input.events.remove(event_idx);
-            });
-
-            // Get mutable tab reference again
-            let tab = self.state.active_tab_mut().unwrap();
-
-            match action {
-                AutoCloseAction::WrapSelection { opener, closer } => {
-                    let (start_char, end_char) = selection_range.unwrap();
-                    let start_byte = char_to_byte(&tab.content, start_char);
-                    let end_byte = char_to_byte(&tab.content, end_char);
-
-                    // Get selected text
-                    let selected_text = tab.content[start_byte..end_byte].to_string();
-                    let selected_len = selected_text.chars().count();
-
-                    // Save for undo
-                    let old_content = tab.content.clone();
-                    let old_cursor = cursor_char_pos;
-
-                    // Build wrapped text: opener + selected + closer
-                    let wrapped = format!("{}{}{}", opener, selected_text, closer);
-
-                    // Replace selection with wrapped text
-                    tab.content.replace_range(start_byte..end_byte, &wrapped);
-
-                    // Position cursor after the closing bracket
-                    let new_cursor_pos = start_char + 1 + selected_len + 1;
-                    tab.pending_cursor_restore = Some(new_cursor_pos);
-                    tab.cursors.set_single(Selection::cursor(new_cursor_pos));
-                    tab.sync_cursor_from_primary();
-
-                    // Record for undo
-                    tab.record_edit(old_content, old_cursor);
-
-                    debug!(
-                        "Auto-close: Wrapped selection '{}' with {}...{}",
-                        selected_text, opener, closer
-                    );
-                }
-                AutoCloseAction::SkipOver { closer } => {
-                    // Just move cursor forward, don't insert
-                    let new_cursor_pos = cursor_char_pos + 1;
-                    tab.pending_cursor_restore = Some(new_cursor_pos);
-                    tab.cursors.set_single(Selection::cursor(new_cursor_pos));
-                    tab.sync_cursor_from_primary();
-
-                    debug!("Auto-close: Skip-over for '{}'", closer);
-                }
-            }
-
-            return true;
-        }
-
-        false
-    }
-
-    /// Handle auto-close brackets AFTER render.
-    ///
-    /// This handles auto-pair insertion: When an opener was just typed (no selection),
-    /// insert the closing bracket immediately after and position cursor between them.
-    ///
-    /// This runs after TextEdit has processed input, so we detect what was just typed
-    /// by comparing the current state with the pre-render snapshot.
-    pub(crate) fn handle_auto_close_post_render(
-        &mut self,
-        pre_render_content: &str,
-        _pre_render_cursor: usize,
-    ) {
-        if !self.state.settings.auto_close_brackets {
-            return;
-        }
-
-        let Some(tab) = self.state.active_tab_mut() else {
-            return;
-        };
-
-        // Check if exactly one character was inserted at the cursor position
-        let content_len_diff =
-            tab.content.chars().count() as isize - pre_render_content.chars().count() as isize;
-
-        if content_len_diff != 1 {
-            return; // Not a single character insertion
-        }
-
-        // Get current cursor position (should be after the just-typed character)
-        let cursor_char_pos = tab.cursors.primary().head;
-
-        // The just-typed character is at cursor_pos - 1
-        if cursor_char_pos == 0 {
-            return;
-        }
-
-        // Helper to convert char position to byte position
-        let char_to_byte = |text: &str, char_idx: usize| -> usize {
-            text.char_indices()
-                .nth(char_idx)
-                .map(|(byte_idx, _)| byte_idx)
-                .unwrap_or(text.len())
-        };
-
-        let prev_char_byte = char_to_byte(&tab.content, cursor_char_pos - 1);
-        let cursor_byte = char_to_byte(&tab.content, cursor_char_pos);
-
-        let just_typed = tab.content[prev_char_byte..cursor_byte].chars().next();
-
-        if let Some(opener) = just_typed {
-            if let Some(closer) = Self::get_closing_bracket(opener) {
-                // For quotes, check context to avoid unwanted auto-close
-                // Don't auto-close if the character before the opener is alphanumeric
-                // (e.g., don't auto-close after typing can't -> can't')
-                if matches!(opener, '"' | '\'' | '`') {
-                    if cursor_char_pos >= 2 {
-                        let prev_prev_byte = char_to_byte(&tab.content, cursor_char_pos - 2);
-                        let prev_char = tab.content[prev_prev_byte..prev_char_byte].chars().next();
-                        if let Some(c) = prev_char {
-                            if c.is_alphanumeric() {
-                                return; // Don't auto-close after alphanumeric
-                            }
-                        }
-                    }
-                }
-
-                // Insert the closing bracket at cursor position
-                tab.content.insert(cursor_byte, closer);
-
-                // Keep cursor between the brackets (position hasn't changed)
-                // TextEdit will update, but we want cursor to stay where it is
-                tab.pending_cursor_restore = Some(cursor_char_pos);
-
-                debug!("Auto-close: Inserted '{}' after '{}'", closer, opener);
-            }
-        }
     }
 }
 

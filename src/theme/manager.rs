@@ -244,9 +244,7 @@ impl ThemeManager {
         let visuals = match self.current_theme {
             Theme::Light => light::create_light_visuals(acc),
             Theme::Dark => dark::create_dark_visuals(acc),
-            Theme::DuskfoxBlurred => {
-                dark::visuals_from_palette(&ThemeColors::duskfox())
-            }
+            Theme::DuskfoxBlurred => dark::visuals_from_palette(&ThemeColors::duskfox()),
             Theme::System => {
                 // Follow system preference
                 let system_dark = ctx.global_style().visuals.dark_mode;

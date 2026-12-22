@@ -137,57 +137,39 @@ pub fn serialize_frontmatter_fields(fields: &[FrontmatterField]) -> String {
         return String::new();
     }
 
-    let mut lines = Vec::new();
+    let mut map = serde_yaml::Mapping::new();
     for field in fields {
-        match &field.value {
-            FrontmatterValue::String(s) => {
-                if s.contains('\n')
-                    || s.contains(':')
-                    || s.contains('#')
-                    || s.starts_with(' ')
-                    || s.ends_with(' ')
-                    || s.contains('"')
-                    || s.is_empty()
-                {
-                    let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
-                    lines.push(format!("{}: \"{}\"", field.key, escaped));
-                } else {
-                    lines.push(format!("{}: {}", field.key, s));
-                }
-            }
-            FrontmatterValue::Bool(b) => {
-                lines.push(format!("{}: {}", field.key, b));
-            }
-            FrontmatterValue::Number(n) => {
-                lines.push(format!("{}: {}", field.key, n));
-            }
-            FrontmatterValue::Null => {
-                lines.push(format!("{}:", field.key));
-            }
-            FrontmatterValue::List(items) => {
-                if items.is_empty() {
-                    lines.push(format!("{}: []", field.key));
-                } else {
-                    lines.push(format!("{}:", field.key));
-                    for item in items {
-                        if item.contains(':') || item.contains('#') || item.is_empty() {
-                            let escaped = item.replace('\\', "\\\\").replace('"', "\\\"");
-                            lines.push(format!("  - \"{}\"", escaped));
-                        } else {
-                            lines.push(format!("  - {}", item));
-                        }
-                    }
-                }
-            }
+        let key = serde_yaml::Value::String(field.key.clone());
+        let val = match &field.value {
+            FrontmatterValue::String(s) => serde_yaml::Value::String(s.clone()),
+            FrontmatterValue::Bool(b) => serde_yaml::Value::Bool(*b),
+            FrontmatterValue::Number(n) => match serde_yaml::from_str::<serde_yaml::Value>(n) {
+                Ok(v @ serde_yaml::Value::Number(_)) => v,
+                _ => serde_yaml::Value::String(n.clone()),
+            },
+            FrontmatterValue::Null => serde_yaml::Value::Null,
+            FrontmatterValue::List(items) => serde_yaml::Value::Sequence(
+                items
+                    .iter()
+                    .map(|item| serde_yaml::Value::String(item.clone()))
+                    .collect(),
+            ),
             FrontmatterValue::Mapping(raw) => {
-                lines.push(format!("{}:", field.key));
-                for line in raw.lines() {
-                    lines.push(format!("  {}", line));
+                match serde_yaml::from_str::<serde_yaml::Value>(raw) {
+                    Ok(v) if matches!(v, serde_yaml::Value::Mapping(_)) => v,
+                    _ => serde_yaml::Value::String(raw.clone()),
                 }
             }
-        }
+        };
+        map.insert(key, val);
     }
-    lines.join("\n")
+
+    let serialized = serde_yaml::to_string(&serde_yaml::Value::Mapping(map)).unwrap_or_default();
+    let trimmed = serialized
+        .strip_prefix("---\n")
+        .unwrap_or(&serialized)
+        .trim_end();
+    trimmed.to_string()
 }
 
 /// Replace frontmatter in content or insert new frontmatter.
@@ -308,14 +290,12 @@ impl FrontmatterPanel {
             Color32::from_rgb(80, 80, 80)
         };
 
-        let content = self.current_content.clone();
-
         // Wrap content in a frame with inner margin so it doesn't hug the panel edge
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 if !self.has_frontmatter {
-                    self.render_empty_state(ui, &content, muted_color, &mut output);
+                    self.render_empty_state(ui, muted_color, &mut output);
                 } else if let Some(ref err) = self.parse_error.clone() {
                     ui.horizontal(|ui| {
                         ui.label(
@@ -327,14 +307,7 @@ impl FrontmatterPanel {
                         );
                     });
                 } else {
-                    self.render_fields(
-                        ui,
-                        &content,
-                        is_dark,
-                        label_color,
-                        muted_color,
-                        &mut output,
-                    );
+                    self.render_fields(ui, is_dark, label_color, muted_color, &mut output);
                 }
             });
 
@@ -344,7 +317,6 @@ impl FrontmatterPanel {
     fn render_empty_state(
         &mut self,
         ui: &mut Ui,
-        content: &str,
         muted_color: Color32,
         output: &mut FrontmatterPanelOutput,
     ) {
@@ -362,7 +334,10 @@ impl FrontmatterPanel {
         );
         ui.add_space(12.0);
 
-        if ui.button(t!("frontmatter.add_button").to_string()).clicked() {
+        if ui
+            .button(t!("frontmatter.add_button").to_string())
+            .clicked()
+        {
             let default_fields = vec![
                 FrontmatterField {
                     key: "title".to_string(),
@@ -379,7 +354,8 @@ impl FrontmatterPanel {
                     value: FrontmatterValue::List(Vec::new()),
                 },
             ];
-            let new_content = replace_frontmatter_in_content(content, &default_fields);
+            let new_content =
+                replace_frontmatter_in_content(&self.current_content, &default_fields);
             output.new_content = Some(new_content);
             self.cached_key = None; // force re-parse next frame
         }
@@ -388,7 +364,6 @@ impl FrontmatterPanel {
     fn render_fields(
         &mut self,
         ui: &mut Ui,
-        content: &str,
         is_dark: bool,
         label_color: Color32,
         muted_color: Color32,
@@ -471,12 +446,15 @@ impl FrontmatterPanel {
                                 );
                             }
                             FrontmatterValue::Mapping(raw) => {
-                                ui.add(
+                                let resp = ui.add(
                                     egui::TextEdit::multiline(raw)
                                         .desired_width(ui.available_width())
                                         .desired_rows(3)
                                         .code_editor(),
                                 );
+                                if resp.changed() {
+                                    changed = true;
+                                }
                             }
                         }
 
@@ -519,9 +497,9 @@ impl FrontmatterPanel {
             changed = true;
         }
 
-        // Sync edits back to content
+        // Sync edits back to content only when a field actually changed
         if changed {
-            let new_content = replace_frontmatter_in_content(content, &self.fields);
+            let new_content = replace_frontmatter_in_content(&self.current_content, &self.fields);
             output.new_content = Some(new_content);
             self.cached_key = None; // force re-parse to keep in sync
         }

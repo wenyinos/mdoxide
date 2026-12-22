@@ -4,25 +4,15 @@
 //! `include_bytes!`-ed by `src/fonts.rs`. krilla subsets these on export,
 //! so the on-disk PDF only contains the glyphs that are actually used.
 
+use crate::fonts::{
+    INTER_BOLD, INTER_BOLD_ITALIC, INTER_ITALIC, INTER_REGULAR, JETBRAINS_BOLD,
+    JETBRAINS_BOLD_ITALIC, JETBRAINS_ITALIC, JETBRAINS_REGULAR, SOURCE_HAN_SANS_SC as CJK_REGULAR,
+    SOURCE_HAN_SANS_SC_BOLD as CJK_BOLD,
+};
 use krilla::text::Font;
-use std::sync::Arc;
+use std::sync::OnceLock;
 
-// Bundled Inter (proportional)
-const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
-const INTER_BOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-Bold.ttf");
-const INTER_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/Inter-Italic.ttf");
-const INTER_BOLD_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/Inter-BoldItalic.ttf");
-
-// Bundled JetBrains Mono (monospace, used for code blocks and inline code)
-const JETBRAINS_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
-const JETBRAINS_BOLD: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf");
-const JETBRAINS_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Italic.ttf");
-const JETBRAINS_BOLD_ITALIC: &[u8] =
-    include_bytes!("../../../assets/fonts/JetBrainsMono-BoldItalic.ttf");
-
-// Bundled Source Han Sans SC (CJK fallback; no italic faces).
-const CJK_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/SourceHanSansSC-Regular.otf");
-const CJK_BOLD: &[u8] = include_bytes!("../../../assets/fonts/SourceHanSansSC-Bold.otf");
+static BUNDLED_PDF_FONTS: OnceLock<Result<PdfFonts, FontLoadError>> = OnceLock::new();
 
 /// Logical text style needed by the markdown renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +53,7 @@ pub(crate) struct PdfFonts {
 }
 
 /// Errors produced while loading a bundled font into krilla.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum FontLoadError {
     /// krilla rejected the embedded TTF bytes.
     Invalid(&'static str),
@@ -81,41 +71,42 @@ impl std::fmt::Display for FontLoadError {
 
 impl std::error::Error for FontLoadError {}
 
-/// Build a single `krilla::text::Font` from a `&'static` byte slice.
+/// Build a single `krilla::text::Font` from a `&'static` byte slice without heap copying.
 fn make_font(bytes: &'static [u8], name: &'static str) -> Result<Font, FontLoadError> {
-    // Wrap in Arc<Vec<u8>> so krilla can take ownership of the data without copying it.
-    let data: Arc<Vec<u8>> = Arc::new(bytes.to_vec());
-    Font::new(data.into(), 0).ok_or(FontLoadError::Invalid(name))
+    Font::new(bytes.into(), 0).ok_or(FontLoadError::Invalid(name))
 }
 
 /// Load all bundled font families into krilla `Font` handles.
 ///
-/// This allocates roughly 9–10 MB of font data per export (one shared copy per
-/// face), which is dropped as soon as `document.finish()` returns. We do not
-/// cache it across calls: PDF export is a user‑initiated, infrequent action.
+/// Font data is borrowed directly from `&'static [u8]` (`krilla::Data::from(&'static [u8])`)
+/// with zero heap copying and cached once via `OnceLock`.
 pub(crate) fn load_bundled_fonts() -> Result<PdfFonts, FontLoadError> {
-    let cjk_regular = make_font(CJK_REGULAR, "SourceHanSansSC-Regular")?;
-    let cjk_bold = make_font(CJK_BOLD, "SourceHanSansSC-Bold")?;
-    Ok(PdfFonts {
-        body: FontFamily {
-            regular: make_font(INTER_REGULAR, "Inter-Regular")?,
-            bold: make_font(INTER_BOLD, "Inter-Bold")?,
-            italic: make_font(INTER_ITALIC, "Inter-Italic")?,
-            bold_italic: make_font(INTER_BOLD_ITALIC, "Inter-BoldItalic")?,
-        },
-        mono: FontFamily {
-            regular: make_font(JETBRAINS_REGULAR, "JetBrainsMono-Regular")?,
-            bold: make_font(JETBRAINS_BOLD, "JetBrainsMono-Bold")?,
-            italic: make_font(JETBRAINS_ITALIC, "JetBrainsMono-Italic")?,
-            bold_italic: make_font(JETBRAINS_BOLD_ITALIC, "JetBrainsMono-BoldItalic")?,
-        },
-        cjk: FontFamily {
-            regular: cjk_regular.clone(),
-            bold: cjk_bold.clone(),
-            italic: cjk_regular,
-            bold_italic: cjk_bold,
-        },
-    })
+    BUNDLED_PDF_FONTS
+        .get_or_init(|| {
+            let cjk_regular = make_font(CJK_REGULAR, "SourceHanSansSC-Regular")?;
+            let cjk_bold = make_font(CJK_BOLD, "SourceHanSansSC-Bold")?;
+            Ok(PdfFonts {
+                body: FontFamily {
+                    regular: make_font(INTER_REGULAR, "Inter-Regular")?,
+                    bold: make_font(INTER_BOLD, "Inter-Bold")?,
+                    italic: make_font(INTER_ITALIC, "Inter-Italic")?,
+                    bold_italic: make_font(INTER_BOLD_ITALIC, "Inter-BoldItalic")?,
+                },
+                mono: FontFamily {
+                    regular: make_font(JETBRAINS_REGULAR, "JetBrainsMono-Regular")?,
+                    bold: make_font(JETBRAINS_BOLD, "JetBrainsMono-Bold")?,
+                    italic: make_font(JETBRAINS_ITALIC, "JetBrainsMono-Italic")?,
+                    bold_italic: make_font(JETBRAINS_BOLD_ITALIC, "JetBrainsMono-BoldItalic")?,
+                },
+                cjk: FontFamily {
+                    regular: cjk_regular.clone(),
+                    bold: cjk_bold.clone(),
+                    italic: cjk_regular,
+                    bold_italic: cjk_bold,
+                },
+            })
+        })
+        .clone()
 }
 
 #[cfg(test)]

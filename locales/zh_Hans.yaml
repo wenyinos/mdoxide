@@ -33,7 +33,7 @@ menu:
     preview_lock: 锁定预览
     fold_all_headings: 折叠全部标题
     unfold_all_headings: 展开全部标题
-  line_numbers: 行号
+    line_numbers: 行号
   help:
     label: 帮助
   tools:
@@ -63,7 +63,6 @@ format_toolbar:
   format_label: 格式
   show_toolbar_tooltip: 显示格式工具栏
   hide_toolbar_tooltip: 隐藏格式工具栏
-  show_side_panel_tooltip: 显示侧边栏
   mermaid_menu: Mermaid…
   mermaid_entry_tooltip: 在光标处插入 Mermaid 图表
   mermaid_flowchart: 流程图
@@ -92,18 +91,10 @@ status:
   no_file: 无文件打开
   vim_mode: Vim 编辑模式（Esc = 普通模式，i = 插入模式）
   cursor_position: 行 %{line}, 列 %{col}
-  delimiter_tooltip: '分隔符: %{delimiter}
 
-    %{info}点击进行更改'
-  header_tooltip: '第一行作为标题：%{status}
 
-    %{info}点击更改'
-  rainbow_tooltip: '彩虹列着色：%{status}
 
-    点击切换'
-  encoding_tooltip: '文件编码：%{encoding}
 
-    %{info}点击进行更改'
   encoding_heading: 文件编码
   recent_files_heading: 最近的文件
   recent_folders_heading: 最近的文件夹
@@ -123,22 +114,22 @@ dialog:
     title: 未保存的更改
     save: 保存
     dont_save: 不保存
-    encoding_change:
-      message: 从 %{current} 切换到 %{encoding} 会重新读取磁盘内容，未保存的修改将丢失。是否先保存？
-    reload_from_disk:
-      title: 从磁盘重新加载？
-      message: 丢弃当前标签页的未保存修改，并用磁盘上的文件替换？
-      confirm: 重新加载
-    lossy_encoding:
-      title: 当前编码无法保存
-      message: "%{encoding} 无法表示本文档中的部分字符。是否改用 UTF-8 保存？当前尚未写入磁盘。"
-      save_utf8: 另存为 UTF-8
-    external_conflict:
-      title: 磁盘文件已被修改
-      message: "%{path} 自打开或上次保存后已被其他程序修改。请选择处理方式。"
-      compare: 与磁盘版本比较
-      save_as: 另存为…
-      overwrite: 覆盖
+  encoding_change:
+    message: 从 %{current} 切换到 %{encoding} 会重新读取磁盘内容，未保存的修改将丢失。是否先保存？
+  reload_from_disk:
+    title: 从磁盘重新加载？
+    message: 丢弃当前标签页的未保存修改，并用磁盘上的文件替换？
+    confirm: 重新加载
+  lossy_encoding:
+    title: 当前编码无法保存
+    message: "%{encoding} 无法表示本文档中的部分字符。是否改用 UTF-8 保存？当前尚未写入磁盘。"
+    save_utf8: 另存为 UTF-8
+  external_conflict:
+    title: 磁盘文件已被修改
+    message: "%{path} 自打开或上次保存后已被其他程序修改。请选择处理方式。"
+    compare: 与磁盘版本比较
+    save_as: 另存为…
+    overwrite: 覆盖
   code_execution_consent:
     title: 允许运行本文档中的代码？
     body_intro: 运行围栏代码块会在你的计算机上以当前用户权限启动真实子进程。MDOxide 不会沙箱化运行器，也不会过滤网络访问。
@@ -150,7 +141,6 @@ dialog:
     cancel_tooltip: 关闭且不修改设置、不运行代码（Esc）。
   confirm:
     cancel: 取消
-    close: 关闭
   rename_untitled_tab:
     title: 重命名标签
     hint: 仅为显示名称（不是文件路径）。使用“另存为”写入磁盘。
@@ -194,8 +184,6 @@ dialog:
     page_numbers: 包含页码
     use_theme_colors: 使用当前编辑器主题（否则在白纸上打印）
     open_after_export: 导出后打开文件
-    allow_active_content: "允许活动内容（脚本、iframe）"
-    allow_active_content_tooltip: "原样保留 HTML。仅对可信文档启用。"
     export: 导出…
   html_export:
     title: 导出为 HTML
@@ -205,9 +193,6 @@ dialog:
     image_embed_base64: 内嵌为 Base64
     image_relative_paths: 相对路径
     image_absolute_paths: 绝对路径
-    image_embed_base64_desc: 图片内嵌到 HTML（自包含，文件更大）
-    image_relative_paths_desc: 保持图片路径相对于文档
-    image_absolute_paths_desc: 转换为绝对文件路径
     theme_follow_editor: 跟随编辑器
     theme_light: 浅色
     theme_dark: 深色
@@ -219,6 +204,8 @@ dialog:
     include_title: 包含文档标题
     syntax_highlighting: 代码围栏语法高亮
     open_after_export: 导出后打开文件
+    allow_active_content: "允许活动内容（脚本、iframe）"
+    allow_active_content_tooltip: "原样保留 HTML。仅对可信文档启用。"
     export: 导出…
 settings:
   open_section: 打开设置分区
@@ -227,7 +214,6 @@ settings:
   title: 设置
   reset_all: 重置全部
   reset_tooltip: 重置所有设置项为默认值
-  auto_save_hint: 设置会自动保存
   default_view_hint: 新标签页的视图模式（现有标签页保留其已保存的视图模式）
   font_size:
     small: 小
@@ -249,6 +235,7 @@ settings:
     lsp_enabled: LSP（语言服务器）
     lsp_enabled_tooltip: 自动检测并启动语言服务器以提供代码智能（需要服务器位于 PATH）
     title: 编辑器
+    enable_auto_save: 默认启用自动保存
     font_family: 字体
     rendered_font: 渲染视图字体
     rendered_font_same: 与编辑器相同
@@ -263,16 +250,6 @@ settings:
     font_not_found: ⚠ 系统中未找到该字体
     cjk_preference: 中日韩地区偏好
     cjk_preference_hint: 选择哪个中日韩字体优先用于区域字形变体
-    cjk_auto: 自动（系统区域设置）
-    cjk_auto_desc: 根据系统区域设置确定中日韩字体优先级
-    cjk_korean: 韩语（한국어）
-    cjk_korean_desc: 优先使用韩语字形变体
-    cjk_simplified_chinese: 简体中文（简体中文）
-    cjk_simplified_chinese_desc: 优先使用简体中文字形变体
-    cjk_traditional_chinese: 繁体中文（繁體中文）
-    cjk_traditional_chinese_desc: 优先使用繁体中文字形变体
-    cjk_japanese: 日语（日本語）
-    cjk_japanese_desc: 优先使用日语字形变体
     complex_scripts: 其他文字
     complex_scripts_hint: 为阿拉伯文、孟加拉文、天城文、泰文、希伯来文、泰米尔文、格鲁吉亚文、亚美尼亚文、埃塞俄比亚文等文字预选字体。打开包含这些文字的文件时按需加载字体。
     complex_script_default: 默认（系统）
@@ -308,7 +285,6 @@ settings:
     default_language: 默认语言
     default_language_hint: 当无法从文件路径检测语言时，未保存/新文档用于语法高亮的语言
     default_language_auto: 自动（无）
-    sync_scroll_tooltip: 在原始视图和渲染视图之间切换时同步滚动位置
     use_spaces: 使用空格进行缩进
     use_spaces_tooltip: 缩进时请使用空格而不是制表符
     vim_mode: Vim模式
@@ -356,7 +332,6 @@ settings:
     header_spacing: 标题间距
     header_spacing_hint: 渲染视图中标题（H1-H6）之间的垂直间距
   preview:
-    sync_scroll: 同步滚动
     split_sync_scroll: 同步
     split_sync_scroll_tooltip: 分屏视图中滚动时保持源码编辑器与渲染预览对齐
     split_sync_bidirectional: 双向
@@ -454,8 +429,6 @@ settings:
     auto_focus_desc: 当终端开始等待输入时自动切换到该终端
     focus_on_prompt: 检测到提示符时聚焦终端
     focus_on_prompt_tooltip: 当终端从运行状态转变为等待输入状态时自动聚焦该终端
-    font_size_format: '%{size}像素'
-    opacity_format: '%{value}%'
 find:
   placeholder: 搜索...
   replace_placeholder: 替换为...
@@ -576,7 +549,6 @@ about:
       timeline: 时间线沿水平轴列出带日期的标题。
       gitgraph: Git 图以线性化历史视图展示提交与分支。
   description: 一款快速、轻量级的文本编辑器，支持 Markdown、JSON 等格式。
-  close_hint: 按 F1 或 Esc 键关闭
   links: 链接部分
   github_label: GitHub：
   view_on_github: 在 GitHub 上查看
@@ -801,16 +773,6 @@ tree_viewer:
   show_raw: 显示原始
   parse_error: ⚠ 解析错误：
   large_file_warning: 文件较大（%{size} MB）。显示原始内容。
-git:
-  modified: 修改
-  deleted: 已删除
-  renamed: 重命名
-  untracked: 未追踪
-  staged: 已暂存
-  tracked: 已追踪
-  staged_modified: 已暂存但有修改
-  ignored: 已忽略
-  conflict: 冲突
 a11y:
   close_button: 关闭
   minimize_button: 最小化
@@ -851,13 +813,8 @@ widgets:
     edit_tooltip: 编辑代码
     run_label: 运行
     run_tooltip: 将此代码块作为子进程运行（编辑器 → 代码执行）。可用 Tab 在“编辑”和“复制”间聚焦。
-    run_finished: '运行完成：
-
-      {output}'
-    run_failed: '运行失败：
-
-      {error}'
-    run_output_heading: 输出
+    run_finished: "运行完成：\n%{output}"
+    run_failed: "运行失败：\n%{error}"
     run_status_running: 运行中
     run_status_success: 退出码 0
     run_status_failure: 退出码 %{code}
@@ -886,17 +843,14 @@ widgets:
     delete_column: 删除第 %{index} 列
     align_label: 对齐：
     align_none: 无对齐
-    delete_row: 删除行
     add_row_tooltip: 添加新行
     add_column_tooltip: 添加新列
-    alignment_tooltip: '%{alignment}（点击循环切换）'
   list:
     decrease_level: 降低级别
     increase_level: 提高级别
     remove_item: 移除项目
     add_item: + 添加项目
   link:
-    edit: 编辑链接
     open: 🔗 打开
     copy: 📋 复制
     text_label: 文本：
@@ -973,38 +927,15 @@ time:
   hours_ago: '%{count} 小时前'
   days_ago: '%{count} 天前'
 tooltip:
-  fullscreen_exit: 退出全屏 (F10 或 Esc)
-  fullscreen_enter: 全屏 (F10)
   settings: 设置 (Ctrl+,)
   recent_items: '点击查看最近文件和文件夹
 
     Shift+点击在后台打开'
   about_help: 关于/帮助 (F1)
-  git_branch: 当前 Git 分支
   new_tab: 新标签页
 ribbon:
-  new_tooltip: 新建（%{shortcut}+N）
-  open_file_tooltip: 打开文件（%{shortcut}+O）
-  open_folder_tooltip: 打开文件夹（%{shortcut}+Shift+O）
-  close_workspace: 关闭工作区
-  search_in_files_tooltip: 在文件中搜索（%{shortcut}+Shift+F）
-  quick_switcher_tooltip: 快速切换文件（%{shortcut}+P）
-  save_tooltip: 保存（%{shortcut}+S）
-  save_as_tooltip: 另存为（%{shortcut}+Shift+S）
-  find_replace_tooltip: 查找/替换（%{shortcut}+F）
-  toggle_terminal_tooltip: 切换终端（%{shortcut}+`）
-  pipeline_tooltip: '%{label}（%{shortcut}+Shift+L）'
   format_document: 格式化文档（美化打印）
   validate_syntax: 验证语法
-  pipeline: 实时管道...
-  hide_info_panel: 隐藏信息面板
-  show_info_panel: 显示信息面板
-  toggle_outline: 切换大纲
-  copy_html_tooltip: 复制渲染的 HTML 到剪贴板
-  export_pdf: 导出为 PDF
-  print_preview: 打印预览...
-  coming_soon: 即将推出
-  heading_level: 标题 %{level}
 welcome:
   custom_shortcut: '自定义：%{binding}'
   command_palette: 命令面板
@@ -1028,6 +959,7 @@ welcome:
 terminal:
   not_found: 未找到终端
   fallback_title: 终端
+  new_terminal: 新建终端
   new_terminal_here: 在此处新建终端
   maximize_active_pane: 最大化活动面板
   pop_out: 弹出终端
@@ -1054,7 +986,6 @@ terminal:
   restore: 恢复
   process_exited: 终端 '%{title}' 的进程已退出
   tab_name: 标签页 %{index}
-  floating_title: '#%{index} %{title}'
   shell:
     powershell: PowerShell
     cmd: CMD
@@ -1081,19 +1012,12 @@ terminal:
     terminal_layout: 终端布局
     mdoxide_workspace: MDOxide 工作区
   error:
-    shell_not_found: 请检查 shell 是否已安装且路径正确
-    pty_failed: PTY 分配失败。请尝试关闭其他终端或重启应用
-    permission_denied: 权限被拒绝。请检查是否有运行该 shell 的权限
-    io_failed: 终端 I/O 失败。请尝试关闭并重新打开终端
-    layout_failed: 修改终端布局失败
-    unexpected: 发生意外错误。请尝试重启终端
     format: 终端：%{operation} — %{hint}
 productivity:
   title: 效率中心
   workspace_hint: 打开工作区以启用任务与笔记持久化
   tasks:
     title: 任务
-    progress: 已完成 %{completed}/%{total}
     input_hint: 输入任务或 - [ ] 任务...
     add: 添加
     tip: 提示：使用 - [ ] 表示复选框，! 或 !! 表示优先级
@@ -1107,8 +1031,6 @@ productivity:
     break_label: 休息
   pomodoro:
     title: 番茄钟
-    work: 工作：%{time}
-    break_label: 休息：%{time}
     ready: 就绪
     cycles: 轮次：%{count}
     stop: 停止
@@ -1117,7 +1039,6 @@ productivity:
   notes:
     title: 快速笔记
     name_label: 名称：
-    note_label: 笔记：
     confirm_rename: 确认重命名
     cancel_rename: 取消重命名
     new_note: 新建笔记
@@ -1128,12 +1049,10 @@ productivity:
     dock: 停靠
     dock_tooltip: 停靠到大纲面板
     close_hint: （× 也会停靠）
-    ok: 确定
     confirm: 确认？
     empty_name: 笔记名称不能为空
     duplicate_name: 已存在同名笔记
 echo:
-  title: Echo 演示（AI 面板占位）
   prompt: 此面板演示异步 worker。输入一条消息：
   responses: 响应（100ms 延迟）：
   replacement_note: 此面板将在第 8 阶段替换为 AI 聊天。
@@ -1200,7 +1119,6 @@ file_dialog:
     toml: TOML 文件
     csv_tsv: CSV/TSV 文件
     all: 所有文件
-    html: HTML 文件
 command_palette:
   input_hint: 输入命令...
   no_matching_commands: 没有匹配的命令

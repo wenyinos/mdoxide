@@ -33,9 +33,9 @@ use crate::editor::{ContentType, OutlineItem};
 use crate::theme::ThemeColors;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 // Constants
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 
 /// Default width of the minimap in pixels
 const DEFAULT_MINIMAP_WIDTH: f32 = 80.0;
@@ -59,9 +59,9 @@ const MINIMAP_PADDING: f32 = 4.0;
 /// Maximum number of lines to render for performance
 const MAX_LINES_TO_RENDER: usize = 10000;
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 // Minimap Output
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 
 /// Output from the minimap widget
 #[derive(Debug, Clone, Default)]
@@ -74,9 +74,9 @@ pub struct MinimapOutput {
     pub dragging: bool,
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 // Minimap Widget
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 
 /// A VS Code-style minimap widget showing a zoomed-out document preview.
 ///
@@ -102,6 +102,117 @@ pub struct Minimap<'a> {
     search_highlights: Option<&'a [(usize, usize)]>,
     /// Current search match index (for distinct highlighting)
     current_match: usize,
+    /// Optional content version for caching line summaries across frames
+    content_version: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MinimapLineKind {
+    Heading,
+    CodeMarker,
+    List,
+    Comment,
+    Blockquote,
+    Link,
+    Empty,
+    Text,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MinimapLineSummary {
+    char_count: usize,
+    kind: MinimapLineKind,
+}
+
+#[derive(Debug, Clone)]
+struct MinimapSummary {
+    version: u64,
+    line_count: usize,
+    lines: Vec<MinimapLineSummary>,
+    line_offsets: Vec<usize>,
+}
+
+impl MinimapSummary {
+    fn build(content: &str, version: u64) -> Self {
+        let mut lines = Vec::new();
+        let mut line_offsets = vec![0];
+        let mut current_offset = 0usize;
+        let mut line_count = 0usize;
+
+        for line in content.lines() {
+            if line_count < MAX_LINES_TO_RENDER {
+                lines.push(MinimapLineSummary {
+                    char_count: line.chars().count(),
+                    kind: classify_minimap_line(line),
+                });
+            }
+            current_offset += line.len() + 1;
+            line_offsets.push(current_offset);
+            line_count += 1;
+        }
+
+        Self {
+            version,
+            line_count: line_count.max(1),
+            lines,
+            line_offsets,
+        }
+    }
+
+    fn line_for_byte_offset(&self, byte_offset: usize) -> usize {
+        self.line_offsets
+            .partition_point(|&offset| offset <= byte_offset)
+            .saturating_sub(1)
+    }
+}
+
+fn classify_minimap_line(line: &str) -> MinimapLineKind {
+    let trimmed = line.trim();
+    if trimmed.starts_with('#') {
+        MinimapLineKind::Heading
+    } else if trimmed.starts_with("```") {
+        MinimapLineKind::CodeMarker
+    } else if (trimmed.starts_with('-') || trimmed.starts_with('*') || trimmed.starts_with('+'))
+        && trimmed
+            .chars()
+            .nth(1)
+            .map(|c| c.is_whitespace())
+            .unwrap_or(false)
+    {
+        MinimapLineKind::List
+    } else if trimmed.len() > 1
+        && trimmed
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false)
+        && trimmed.contains('.')
+    {
+        MinimapLineKind::List
+    } else if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with(" *") {
+        MinimapLineKind::Comment
+    } else if trimmed.starts_with('>') {
+        MinimapLineKind::Blockquote
+    } else if trimmed.contains("](") || trimmed.starts_with('[') {
+        MinimapLineKind::Link
+    } else if trimmed.is_empty() {
+        MinimapLineKind::Empty
+    } else {
+        MinimapLineKind::Text
+    }
+}
+
+fn color_for_kind(kind: MinimapLineKind, colors: &MinimapColors) -> Color32 {
+    match kind {
+        MinimapLineKind::Heading => colors.heading,
+        MinimapLineKind::CodeMarker => colors.code_marker,
+        MinimapLineKind::List => colors.list,
+        MinimapLineKind::Comment => colors.comment,
+        MinimapLineKind::Blockquote => colors.blockquote,
+        MinimapLineKind::Link => colors.link,
+        MinimapLineKind::Empty => colors.empty_line,
+        MinimapLineKind::Text => colors.text,
+    }
 }
 
 impl<'a> Minimap<'a> {
@@ -117,7 +228,15 @@ impl<'a> Minimap<'a> {
             theme_colors: None,
             search_highlights: None,
             current_match: 0,
+            content_version: None,
         }
+    }
+
+    /// Set the content version for caching line summaries across frames.
+    #[must_use]
+    pub fn content_version(mut self, version: u64) -> Self {
+        self.content_version = Some(version);
+        self
     }
 
     /// Set the width of the minimap.
@@ -193,8 +312,23 @@ impl<'a> Minimap<'a> {
             .unwrap_or_else(|| crate::theme::accent::default_accent());
         let colors = MinimapColors::new(is_dark, mdoxide_accent);
 
+        // Build or reuse cached line summary keyed by content_version
+        let version = self
+            .content_version
+            .unwrap_or_else(|| crate::string_utils::fnv1a_64(self.content.as_bytes()));
+        let cache_id = ui.id().with("mdoxide_minimap_summary");
+        let summary = ui.ctx().data_mut(|data| {
+            let cached = data.get_temp_mut_or_insert_with::<MinimapSummary>(cache_id, || {
+                MinimapSummary::build(self.content, version)
+            });
+            if cached.version != version {
+                *cached = MinimapSummary::build(self.content, version);
+            }
+            cached.clone()
+        });
+
         // Calculate minimap dimensions
-        let line_count = self.content.lines().count().max(1);
+        let line_count = summary.line_count;
         let minimap_content_height = (line_count as f32 * MINIMAP_LINE_HEIGHT).max(1.0);
         let available_height = ui.available_height();
 
@@ -223,19 +357,24 @@ impl<'a> Minimap<'a> {
             Stroke::new(1.0, colors.border),
         );
 
-        // Build line information for rendering
-        let lines: Vec<&str> = self.content.lines().take(MAX_LINES_TO_RENDER).collect();
         let content_rect = Rect::from_min_size(
             rect.min + Vec2::new(MINIMAP_PADDING, 0.0),
             Vec2::new(self.width - MINIMAP_PADDING * 2.0, minimap_height),
         );
 
         // Draw document lines
-        self.render_lines(&painter, &lines, content_rect, scale, &colors);
+        self.render_lines(&painter, &summary.lines, content_rect, scale, &colors);
 
         // Draw search highlights
         if let Some(highlights) = self.search_highlights {
-            self.render_search_highlights(&painter, highlights, content_rect, scale, &colors);
+            self.render_search_highlights(
+                &painter,
+                &summary,
+                highlights,
+                content_rect,
+                scale,
+                &colors,
+            );
         }
 
         // Draw viewport indicator
@@ -268,11 +407,11 @@ impl<'a> Minimap<'a> {
         output
     }
 
-    /// Render document lines in the minimap.
+    /// Render document lines in the minimap from cached line summaries.
     fn render_lines(
         &self,
         painter: &egui::Painter,
-        lines: &[&str],
+        lines: &[MinimapLineSummary],
         content_rect: Rect,
         scale: f32,
         colors: &MinimapColors,
@@ -281,19 +420,15 @@ impl<'a> Minimap<'a> {
         let char_width = MINIMAP_CHAR_SCALE * scale;
         let line_height = MINIMAP_LINE_HEIGHT * scale;
 
-        for (line_idx, line) in lines.iter().enumerate() {
+        for (line_idx, summary) in lines.iter().enumerate() {
             let y = content_rect.min.y + line_idx as f32 * line_height;
 
             if y > content_rect.max.y {
                 break;
             }
 
-            // Determine line color based on content
-            let color = self.get_line_color(line, colors);
-
-            // Calculate line width based on character count
-            let char_count = line.chars().count();
-            let line_width = (char_count as f32 * char_width).min(usable_width);
+            let color = color_for_kind(summary.kind, colors);
+            let line_width = (summary.char_count as f32 * char_width).min(usable_width);
 
             if line_width > 0.5 {
                 let line_rect = Rect::from_min_size(
@@ -307,69 +442,14 @@ impl<'a> Minimap<'a> {
 
     /// Get the color for a line based on its content (simplified syntax highlighting).
     fn get_line_color(&self, line: &str, colors: &MinimapColors) -> Color32 {
-        let trimmed = line.trim();
-
-        // Heading detection
-        if trimmed.starts_with('#') {
-            return colors.heading;
-        }
-
-        // Code block markers
-        if trimmed.starts_with("```") {
-            return colors.code_marker;
-        }
-
-        // List items (check before comments since `* item` is a list, not a comment)
-        if (trimmed.starts_with('-') || trimmed.starts_with('*') || trimmed.starts_with('+'))
-            && trimmed
-                .chars()
-                .nth(1)
-                .map(|c| c.is_whitespace())
-                .unwrap_or(false)
-        {
-            return colors.list;
-        }
-
-        // Numbered list items
-        if trimmed.len() > 1
-            && trimmed
-                .chars()
-                .next()
-                .map(|c| c.is_ascii_digit())
-                .unwrap_or(false)
-            && trimmed.contains('.')
-        {
-            return colors.list;
-        }
-
-        // Comments (common patterns in code)
-        if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with(" *") {
-            return colors.comment;
-        }
-
-        // Blockquotes
-        if trimmed.starts_with('>') {
-            return colors.blockquote;
-        }
-
-        // Links or images
-        if trimmed.contains("](") || trimmed.starts_with('[') {
-            return colors.link;
-        }
-
-        // Empty lines get a lighter color
-        if trimmed.is_empty() {
-            return colors.empty_line;
-        }
-
-        // Default text color
-        colors.text
+        color_for_kind(classify_minimap_line(line), colors)
     }
 
-    /// Render search highlight indicators in the minimap.
+    /// Render search highlight indicators in the minimap using binary search (`partition_point`).
     fn render_search_highlights(
         &self,
         painter: &egui::Painter,
+        summary: &MinimapSummary,
         highlights: &[(usize, usize)],
         content_rect: Rect,
         scale: f32,
@@ -377,21 +457,8 @@ impl<'a> Minimap<'a> {
     ) {
         let line_height = MINIMAP_LINE_HEIGHT * scale;
 
-        // Build a map of byte offset to line number
-        let mut line_offsets: Vec<usize> = vec![0];
-        let mut current_offset = 0;
-        for line in self.content.lines() {
-            current_offset += line.len() + 1; // +1 for newline
-            line_offsets.push(current_offset);
-        }
-
         for (idx, &(start, _end)) in highlights.iter().enumerate() {
-            // Find which line this match is on
-            let line_idx = line_offsets
-                .iter()
-                .position(|&offset| offset > start)
-                .map(|pos| pos.saturating_sub(1))
-                .unwrap_or(0);
+            let line_idx = summary.line_for_byte_offset(start);
 
             let y = content_rect.min.y + line_idx as f32 * line_height;
 
@@ -460,9 +527,9 @@ impl<'a> Minimap<'a> {
     }
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 // Semantic Minimap
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 
 /// Default width of the semantic minimap in pixels
 const DEFAULT_SEMANTIC_MINIMAP_WIDTH: f32 = 120.0;
@@ -1098,9 +1165,9 @@ fn heading_level_color_semantic(level: u8, is_dark: bool, accent: Color32) -> Co
     }
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 // Semantic Minimap Colors
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 
 /// Colors used for rendering the semantic minimap.
 struct SemanticMinimapColors {
@@ -1167,9 +1234,9 @@ impl SemanticMinimapColors {
     }
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 // Minimap Colors
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 
 /// Colors used for rendering the minimap.
 struct MinimapColors {
@@ -1241,9 +1308,9 @@ impl MinimapColors {
     }
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 // Minimap Settings
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 
 /// Settings for the minimap feature.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1292,9 +1359,9 @@ impl MinimapSettings {
     }
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 // Tests
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// -----------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -1406,9 +1473,9 @@ mod tests {
         assert_eq!(minimap.get_line_color("Hello world", &colors), colors.text);
     }
 
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -------------------------------------------------------------------------
     // Semantic Minimap Tests
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -------------------------------------------------------------------------
 
     #[test]
     fn test_semantic_minimap_output_default() {
@@ -1575,9 +1642,9 @@ mod tests {
         assert_eq!(minimap.find_current_section(), Some(1));
     }
 
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -------------------------------------------------------------------------
     // Density Calculation Tests
-    // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -------------------------------------------------------------------------
 
     #[test]
     fn test_density_calculation_empty() {
@@ -1618,7 +1685,7 @@ mod tests {
 
         // Normalized values: min=9, max=50, range=41
         // densities[0] = (9-9)/41 = 0.0
-        // densities[1] = (40-9)/41 â‰ˆ 0.756
+        // densities[1] = (40-9)/41 ~= 0.756
         // densities[2] = (50-9)/41 = 1.0
         assert!(
             densities[0].1 < 0.01,

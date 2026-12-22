@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -38,9 +38,29 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  test-gate:
+    name: Test gate (Linux)
+    needs: version-check
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxcb-shape0-dev libxcb-xfixes0-dev libfontconfig1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run unit & integration tests
+        run: cargo test --locked -- --test-threads=1
+
   linux-packages:
     name: Linux packages (${{ matrix.arch }})
-    needs: version-check
+    needs: [version-check, test-gate]
     strategy:
       fail-fast: false
       matrix:
@@ -61,14 +81,18 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: Swatinem/rust-cache@v2
+
       - name: Build release binary
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
         run: cargo build --release --locked
 
       - name: Build DEB and RPM
         run: |
           cargo install cargo-deb cargo-generate-rpm --locked
           mkdir -p dist
-          cargo deb --no-build
+          cargo deb --no-build --no-strip
           cargo generate-rpm
           cp target/debian/*.deb dist/
           cp target/generate-rpm/*.rpm dist/
@@ -81,7 +105,7 @@ jobs:
 
   windows-installer:
     name: Windows installer (${{ matrix.arch }})
-    needs: version-check
+    needs: [version-check, test-gate]
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +122,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
@@ -129,6 +155,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     needs: [version-check, linux-packages, windows-installer]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v5
@@ -142,17 +170,28 @@ jobs:
       - name: Verify package versions
         shell: bash
         run: |
+          shopt -s nullglob
           VERSION="${{ needs.version-check.outputs.version }}"
           sudo apt-get update
           sudo apt-get install -y rpm >/dev/null
-          for f in dist/*.deb; do
+          deb_files=(dist/*.deb)
+          rpm_files=(dist/*.rpm)
+          if [ "${#deb_files[@]}" -ne 2 ]; then
+            echo "Expected 2 DEB packages, found ${#deb_files[@]}" >&2
+            exit 1
+          fi
+          if [ "${#rpm_files[@]}" -ne 2 ]; then
+            echo "Expected 2 RPM packages, found ${#rpm_files[@]}" >&2
+            exit 1
+          fi
+          for f in "${deb_files[@]}"; do
             v=$(dpkg-deb -f "$f" Version)
             case "$v" in
               "$VERSION"-*) ;;
               *) echo "DEB version mismatch: $f -> $v (expected $VERSION)" >&2; exit 1 ;;
             esac
           done
-          for f in dist/*.rpm; do
+          for f in "${rpm_files[@]}"; do
             v=$(rpm -qp --qf '%{VERSION}' "$f")
             if [ "$v" != "$VERSION" ]; then
               echo "RPM version mismatch: $f -> $v (expected $VERSION)" >&2

@@ -17,8 +17,8 @@ for tool in cargo-deb cargo-generate-rpm; do
 done
 
 if [[ "${1:-}" != "--skip-build" ]]; then
-    echo "==> cargo build --release"
-    cargo build --release
+    echo "==> cargo build --release --locked (strip=symbols)"
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --release --locked
 fi
 
 BIN="target/release/mdoxide"
@@ -31,7 +31,7 @@ VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
 rm -rf target/debian target/generate-rpm
 
 echo "==> deb"
-cargo deb --no-build
+cargo deb --no-build --no-strip
 
 echo "==> rpm"
 cargo generate-rpm

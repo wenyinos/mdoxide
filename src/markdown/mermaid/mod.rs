@@ -73,8 +73,9 @@ pub use validation::{compute_mermaid_diagnostics, validate_mermaid_source, Merma
 
 use egui::{Color32, FontId, Ui};
 use rust_i18n::t;
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 // Re-export cache types for external use
 pub use cache::{CacheKey, CacheStats, MermaidCacheManager};
@@ -116,9 +117,105 @@ pub struct MermaidRuntimeStats {
     pub evictions: u64,
 }
 
+/// Maximum entries in the unified 11-diagram Arc LRU cache.
+const UNIFIED_CACHE_MAX_ENTRIES: usize = 64;
+
+/// Cached flowchart data including parsed AST, computed layout, and fitted font size.
+struct CachedFlowchartData {
+    flowchart: Arc<Flowchart>,
+    layout: Arc<FlowchartLayout>,
+    render_font: f32,
+}
+
+/// Cached parsed representation for all 11 supported Mermaid diagram types.
+enum CachedDiagram {
+    Flowchart(CachedFlowchartData),
+    Sequence(Arc<sequence::SequenceDiagram>),
+    Pie(Arc<pie::PieChart>),
+    State(Arc<state::StateDiagram>),
+    Mindmap(Arc<mindmap::Mindmap>),
+    Class(Arc<class_diagram::ClassDiagram>),
+    Er(Arc<er_diagram::ERDiagram>),
+    Gantt(Arc<gantt::GanttChart>),
+    GitGraph(Arc<git_graph::GitGraph>),
+    Timeline(Arc<timeline::Timeline>),
+    Journey(Arc<journey::UserJourney>),
+}
+
+struct UnifiedCacheEntry {
+    diagram: Arc<CachedDiagram>,
+    last_used: u64,
+}
+
+#[derive(Default)]
+struct UnifiedDiagramCache {
+    entries: HashMap<CacheKey, UnifiedCacheEntry>,
+    tick: u64,
+    hits: u64,
+    misses: u64,
+    evictions: u64,
+}
+
+impl UnifiedDiagramCache {
+    fn get(&mut self, key: &CacheKey) -> Option<Arc<CachedDiagram>> {
+        if let Some(entry) = self.entries.get_mut(key) {
+            self.tick = self.tick.wrapping_add(1);
+            entry.last_used = self.tick;
+            self.hits += 1;
+            Some(Arc::clone(&entry.diagram))
+        } else {
+            self.misses += 1;
+            None
+        }
+    }
+
+    fn insert(&mut self, key: CacheKey, diagram: Arc<CachedDiagram>) {
+        if !self.entries.contains_key(&key) {
+            while self.entries.len() >= UNIFIED_CACHE_MAX_ENTRIES {
+                let oldest = self
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_used)
+                    .map(|(k, _)| *k);
+                if let Some(oldest_key) = oldest {
+                    self.entries.remove(&oldest_key);
+                    self.evictions += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.entries.insert(
+            key,
+            UnifiedCacheEntry {
+                diagram,
+                last_used: self.tick,
+            },
+        );
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+static UNIFIED_DIAGRAM_CACHE: Mutex<Option<UnifiedDiagramCache>> = Mutex::new(None);
+
+fn with_unified_cache<F, R>(f: F) -> R
+where
+    F: FnOnce(&mut UnifiedDiagramCache) -> R,
+{
+    let mut guard = UNIFIED_DIAGRAM_CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let cache = guard.get_or_insert_with(UnifiedDiagramCache::default);
+    f(cache)
+}
+
 /// Snapshot the global Mermaid cache.
 pub fn runtime_stats() -> MermaidRuntimeStats {
-    with_cache(|cache| {
+    let legacy = with_cache(|cache| {
         let stats = cache.stats();
         MermaidRuntimeStats {
             entries: cache.len(),
@@ -126,6 +223,12 @@ pub fn runtime_stats() -> MermaidRuntimeStats {
             misses: stats.misses,
             evictions: stats.evictions,
         }
+    });
+    with_unified_cache(|uc| MermaidRuntimeStats {
+        entries: legacy.entries + uc.entries.len(),
+        hits: legacy.hits + uc.hits,
+        misses: legacy.misses + uc.misses,
+        evictions: legacy.evictions + uc.evictions,
     })
 }
 
@@ -134,6 +237,11 @@ pub fn runtime_stats() -> MermaidRuntimeStats {
 /// Call this when theme or global font settings change.
 pub fn clear_diagram_cache() {
     if let Ok(mut guard) = DIAGRAM_CACHE.lock() {
+        if let Some(cache) = guard.as_mut() {
+            cache.clear();
+        }
+    }
+    if let Ok(mut guard) = UNIFIED_DIAGRAM_CACHE.lock() {
         if let Some(cache) = guard.as_mut() {
             cache.clear();
         }
@@ -251,12 +359,7 @@ fn zoom_mermaid_by(zoom: f32, delta: f32) -> f32 {
     clamp_mermaid_zoom(zoom + delta)
 }
 
-fn render_mermaid_popup(
-    ctx: &egui::Context,
-    source: &str,
-    dark_mode: bool,
-    font_size: f32,
-) {
+fn render_mermaid_popup(ctx: &egui::Context, source: &str, dark_mode: bool, font_size: f32) {
     let Some(active_source) = ctx.memory(|memory| {
         memory
             .data
@@ -286,17 +389,22 @@ fn render_mermaid_popup(
         .resizable(true)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("−").on_hover_text(t!("mermaid.zoom_out")).clicked() {
+                if ui
+                    .button("−")
+                    .on_hover_text(t!("mermaid.zoom_out"))
+                    .clicked()
+                {
                     zoom = zoom_mermaid_by(zoom, -0.1);
                 }
                 ui.label(format!("{:.0}%", zoom * 100.0));
-                if ui.button("+").on_hover_text(t!("mermaid.zoom_in")).clicked() {
-                    zoom = zoom_mermaid_by(zoom, 0.1);
-                }
                 if ui
-                    .button(t!("mermaid.zoom_reset").to_string())
+                    .button("+")
+                    .on_hover_text(t!("mermaid.zoom_in"))
                     .clicked()
                 {
+                    zoom = zoom_mermaid_by(zoom, 0.1);
+                }
+                if ui.button(t!("mermaid.zoom_reset").to_string()).clicked() {
                     zoom = 1.0;
                 }
             });
@@ -306,12 +414,7 @@ fn render_mermaid_popup(
                 .scroll_source(egui::containers::scroll_area::ScrollSource::ALL)
                 .show(ui, |ui| {
                     ui.set_min_width(820.0);
-                    let _ = render_mermaid_diagram_inner(
-                        ui,
-                        source,
-                        dark_mode,
-                        font_size * zoom,
-                    );
+                    let _ = render_mermaid_diagram_inner(ui, source, dark_mode, font_size * zoom);
                 });
         });
 
@@ -370,36 +473,33 @@ fn render_mermaid_diagram_inner(
         let available_width = ui.available_width();
         let cache_key = CacheKey::new(diagram_source, font_size, available_width);
 
-        // Try to get from cache first
-        let cached = with_cache(|cache| {
-            cache
-                .get_flowchart(&cache_key)
-                .map(|c| (c.flowchart.clone(), c.layout.clone()))
-        });
+        // Try to get from unified Arc cache first
+        let cached = with_unified_cache(|cache| cache.get(&cache_key));
 
-        if let Some((flowchart, layout)) = cached {
-            // Cache hit - just render using cached data
-            let result = catch_unwind(AssertUnwindSafe(|| {
-                let colors = if dark_mode {
-                    FlowchartColors::dark()
-                } else {
-                    FlowchartColors::light()
-                };
-                render_flowchart(ui, &flowchart, &layout, &colors, font_size);
-                RenderResult::Success
-            }));
-
-            match result {
-                Ok(render_result) => return render_result,
-                Err(panic_info) => {
-                    let msg = if let Some(s) = panic_info.downcast_ref::<&str>() {
-                        format!("Internal error: {}", s)
-                    } else if let Some(s) = panic_info.downcast_ref::<String>() {
-                        format!("Internal error: {}", s)
+        if let Some(entry) = cached {
+            if let CachedDiagram::Flowchart(ref fc) = *entry {
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    let colors = if dark_mode {
+                        FlowchartColors::dark()
                     } else {
-                        "Internal error during flowchart rendering".to_string()
+                        FlowchartColors::light()
                     };
-                    return RenderResult::ParseError(msg);
+                    render_flowchart(ui, &fc.flowchart, &fc.layout, &colors, fc.render_font);
+                    RenderResult::Success
+                }));
+
+                match result {
+                    Ok(render_result) => return render_result,
+                    Err(panic_info) => {
+                        let msg = if let Some(s) = panic_info.downcast_ref::<&str>() {
+                            format!("Internal error: {}", s)
+                        } else if let Some(s) = panic_info.downcast_ref::<String>() {
+                            format!("Internal error: {}", s)
+                        } else {
+                            "Internal error during flowchart rendering".to_string()
+                        };
+                        return RenderResult::ParseError(msg);
+                    }
                 }
             }
         }
@@ -426,12 +526,8 @@ fn render_mermaid_diagram_inner(
                     };
                     let text_measurer = EguiTextMeasurer::new(ui);
                     let mut render_font = font_size;
-                    let mut layout = layout_flowchart(
-                        &flowchart,
-                        available_width,
-                        render_font,
-                        &text_measurer,
-                    );
+                    let mut layout =
+                        layout_flowchart(&flowchart, available_width, render_font, &text_measurer);
 
                     // Fit-to-pane: shrink the diagram's font/layout until it fits
                     // the preview width (bounded so labels stay legible).
@@ -450,12 +546,23 @@ fn render_mermaid_diagram_inner(
                         attempts += 1;
                     }
 
-                    // Cache the result for future frames
-                    with_cache(|cache| {
-                        cache.insert_flowchart(cache_key, flowchart.clone(), layout.clone());
+                    let flowchart_arc = Arc::new(flowchart);
+                    let layout_arc = Arc::new(layout);
+
+                    render_flowchart(ui, &flowchart_arc, &layout_arc, &colors, render_font);
+
+                    // Cache the result (including fitted render_font) for future frames
+                    with_unified_cache(|cache| {
+                        cache.insert(
+                            cache_key,
+                            Arc::new(CachedDiagram::Flowchart(CachedFlowchartData {
+                                flowchart: flowchart_arc,
+                                layout: layout_arc,
+                                render_font,
+                            })),
+                        );
                     });
 
-                    render_flowchart(ui, &flowchart, &layout, &colors, render_font);
                     RenderResult::Success
                 }));
 
@@ -475,88 +582,173 @@ fn render_mermaid_diagram_inner(
             }
             Err(e) => RenderResult::ParseError(e),
         }
-    } else if first_line.starts_with("sequencediagram") {
-        match parse_sequence_diagram(diagram_source) {
-            Ok(diagram) => {
-                render_sequence_diagram(ui, &diagram, dark_mode, font_size);
-                RenderResult::Success
-            }
-            Err(e) => RenderResult::ParseError(e),
-        }
-    } else if first_line.starts_with("pie") {
-        match parse_pie_chart(diagram_source) {
-            Ok(chart) => {
-                render_pie_chart(ui, &chart, dark_mode, font_size);
-                RenderResult::Success
-            }
-            Err(e) => RenderResult::ParseError(e),
-        }
-    } else if first_line.starts_with("statediagram") {
-        match parse_state_diagram(diagram_source) {
-            Ok(diagram) => {
-                render_state_diagram(ui, &diagram, dark_mode, font_size);
-                RenderResult::Success
-            }
-            Err(e) => RenderResult::ParseError(e),
-        }
-    } else if first_line.starts_with("mindmap") {
-        match parse_mindmap(diagram_source) {
-            Ok(mindmap) => {
-                render_mindmap(ui, &mindmap, dark_mode, font_size);
-                RenderResult::Success
-            }
-            Err(e) => RenderResult::ParseError(e),
-        }
-    } else if first_line.starts_with("classdiagram") {
-        match parse_class_diagram(diagram_source) {
-            Ok(diagram) => {
-                render_class_diagram(ui, &diagram, dark_mode, font_size);
-                RenderResult::Success
-            }
-            Err(e) => RenderResult::ParseError(e),
-        }
-    } else if first_line.starts_with("erdiagram") {
-        match parse_er_diagram(diagram_source) {
-            Ok(diagram) => {
-                render_er_diagram(ui, &diagram, dark_mode, font_size);
-                RenderResult::Success
-            }
-            Err(e) => RenderResult::ParseError(e),
-        }
-    } else if first_line.starts_with("gantt") {
-        match parse_gantt_chart(diagram_source) {
-            Ok(chart) => {
-                render_gantt_chart(ui, &chart, dark_mode, font_size);
-                RenderResult::Success
-            }
-            Err(e) => RenderResult::ParseError(e),
-        }
-    } else if first_line.starts_with("gitgraph") {
-        match parse_git_graph(diagram_source) {
-            Ok(graph) => {
-                render_git_graph(ui, &graph, dark_mode, font_size);
-                RenderResult::Success
-            }
-            Err(e) => RenderResult::ParseError(e),
-        }
-    } else if first_line.starts_with("timeline") {
-        match parse_timeline(diagram_source) {
-            Ok(timeline) => {
-                render_timeline(ui, &timeline, dark_mode, font_size);
-                RenderResult::Success
-            }
-            Err(e) => RenderResult::ParseError(e),
-        }
-    } else if first_line.starts_with("journey") {
-        match parse_user_journey(diagram_source) {
-            Ok(journey) => {
-                render_user_journey(ui, &journey, dark_mode, font_size);
-                RenderResult::Success
-            }
-            Err(e) => RenderResult::ParseError(e),
-        }
     } else {
-        RenderResult::ParseError(format!("Unknown diagram type: {}", first_line))
+        let ast_key = CacheKey::new(diagram_source, 0.0, 0.0);
+        if let Some(entry) = with_unified_cache(|cache| cache.get(&ast_key)) {
+            match &*entry {
+                CachedDiagram::Sequence(diagram) => {
+                    render_sequence_diagram(ui, diagram, dark_mode, font_size);
+                    return RenderResult::Success;
+                }
+                CachedDiagram::Pie(chart) => {
+                    render_pie_chart(ui, chart, dark_mode, font_size);
+                    return RenderResult::Success;
+                }
+                CachedDiagram::State(diagram) => {
+                    render_state_diagram(ui, diagram, dark_mode, font_size);
+                    return RenderResult::Success;
+                }
+                CachedDiagram::Mindmap(mindmap) => {
+                    render_mindmap(ui, mindmap, dark_mode, font_size);
+                    return RenderResult::Success;
+                }
+                CachedDiagram::Class(diagram) => {
+                    render_class_diagram(ui, diagram, dark_mode, font_size);
+                    return RenderResult::Success;
+                }
+                CachedDiagram::Er(diagram) => {
+                    render_er_diagram(ui, diagram, dark_mode, font_size);
+                    return RenderResult::Success;
+                }
+                CachedDiagram::Gantt(chart) => {
+                    render_gantt_chart(ui, chart, dark_mode, font_size);
+                    return RenderResult::Success;
+                }
+                CachedDiagram::GitGraph(graph) => {
+                    render_git_graph(ui, graph, dark_mode, font_size);
+                    return RenderResult::Success;
+                }
+                CachedDiagram::Timeline(timeline) => {
+                    render_timeline(ui, timeline, dark_mode, font_size);
+                    return RenderResult::Success;
+                }
+                CachedDiagram::Journey(journey) => {
+                    render_user_journey(ui, journey, dark_mode, font_size);
+                    return RenderResult::Success;
+                }
+                CachedDiagram::Flowchart(_) => {}
+            }
+        }
+
+        if first_line.starts_with("sequencediagram") {
+            match parse_sequence_diagram(diagram_source) {
+                Ok(diagram) => {
+                    let diagram = Arc::new(diagram);
+                    render_sequence_diagram(ui, &diagram, dark_mode, font_size);
+                    with_unified_cache(|c| {
+                        c.insert(ast_key, Arc::new(CachedDiagram::Sequence(diagram)))
+                    });
+                    RenderResult::Success
+                }
+                Err(e) => RenderResult::ParseError(e),
+            }
+        } else if first_line.starts_with("pie") {
+            match parse_pie_chart(diagram_source) {
+                Ok(chart) => {
+                    let chart = Arc::new(chart);
+                    render_pie_chart(ui, &chart, dark_mode, font_size);
+                    with_unified_cache(|c| c.insert(ast_key, Arc::new(CachedDiagram::Pie(chart))));
+                    RenderResult::Success
+                }
+                Err(e) => RenderResult::ParseError(e),
+            }
+        } else if first_line.starts_with("statediagram") {
+            match parse_state_diagram(diagram_source) {
+                Ok(diagram) => {
+                    let diagram = Arc::new(diagram);
+                    render_state_diagram(ui, &diagram, dark_mode, font_size);
+                    with_unified_cache(|c| {
+                        c.insert(ast_key, Arc::new(CachedDiagram::State(diagram)))
+                    });
+                    RenderResult::Success
+                }
+                Err(e) => RenderResult::ParseError(e),
+            }
+        } else if first_line.starts_with("mindmap") {
+            match parse_mindmap(diagram_source) {
+                Ok(mindmap) => {
+                    let mindmap = Arc::new(mindmap);
+                    render_mindmap(ui, &mindmap, dark_mode, font_size);
+                    with_unified_cache(|c| {
+                        c.insert(ast_key, Arc::new(CachedDiagram::Mindmap(mindmap)))
+                    });
+                    RenderResult::Success
+                }
+                Err(e) => RenderResult::ParseError(e),
+            }
+        } else if first_line.starts_with("classdiagram") {
+            match parse_class_diagram(diagram_source) {
+                Ok(diagram) => {
+                    let diagram = Arc::new(diagram);
+                    render_class_diagram(ui, &diagram, dark_mode, font_size);
+                    with_unified_cache(|c| {
+                        c.insert(ast_key, Arc::new(CachedDiagram::Class(diagram)))
+                    });
+                    RenderResult::Success
+                }
+                Err(e) => RenderResult::ParseError(e),
+            }
+        } else if first_line.starts_with("erdiagram") {
+            match parse_er_diagram(diagram_source) {
+                Ok(diagram) => {
+                    let diagram = Arc::new(diagram);
+                    render_er_diagram(ui, &diagram, dark_mode, font_size);
+                    with_unified_cache(|c| c.insert(ast_key, Arc::new(CachedDiagram::Er(diagram))));
+                    RenderResult::Success
+                }
+                Err(e) => RenderResult::ParseError(e),
+            }
+        } else if first_line.starts_with("gantt") {
+            match parse_gantt_chart(diagram_source) {
+                Ok(chart) => {
+                    let chart = Arc::new(chart);
+                    render_gantt_chart(ui, &chart, dark_mode, font_size);
+                    with_unified_cache(|c| {
+                        c.insert(ast_key, Arc::new(CachedDiagram::Gantt(chart)))
+                    });
+                    RenderResult::Success
+                }
+                Err(e) => RenderResult::ParseError(e),
+            }
+        } else if first_line.starts_with("gitgraph") {
+            match parse_git_graph(diagram_source) {
+                Ok(graph) => {
+                    let graph = Arc::new(graph);
+                    render_git_graph(ui, &graph, dark_mode, font_size);
+                    with_unified_cache(|c| {
+                        c.insert(ast_key, Arc::new(CachedDiagram::GitGraph(graph)))
+                    });
+                    RenderResult::Success
+                }
+                Err(e) => RenderResult::ParseError(e),
+            }
+        } else if first_line.starts_with("timeline") {
+            match parse_timeline(diagram_source) {
+                Ok(timeline) => {
+                    let timeline = Arc::new(timeline);
+                    render_timeline(ui, &timeline, dark_mode, font_size);
+                    with_unified_cache(|c| {
+                        c.insert(ast_key, Arc::new(CachedDiagram::Timeline(timeline)))
+                    });
+                    RenderResult::Success
+                }
+                Err(e) => RenderResult::ParseError(e),
+            }
+        } else if first_line.starts_with("journey") {
+            match parse_user_journey(diagram_source) {
+                Ok(journey) => {
+                    let journey = Arc::new(journey);
+                    render_user_journey(ui, &journey, dark_mode, font_size);
+                    with_unified_cache(|c| {
+                        c.insert(ast_key, Arc::new(CachedDiagram::Journey(journey)))
+                    });
+                    RenderResult::Success
+                }
+                Err(e) => RenderResult::ParseError(e),
+            }
+        } else {
+            RenderResult::ParseError(format!("Unknown diagram type: {}", first_line))
+        }
     }
 }
 
@@ -678,8 +870,7 @@ mod tests {
 
     #[test]
     fn test_flowchart_position_hint_parsed() {
-        let flowchart =
-            parse_flowchart("flowchart TD\n%% @pos A 120 80\nA --> B").unwrap();
+        let flowchart = parse_flowchart("flowchart TD\n%% @pos A 120 80\nA --> B").unwrap();
         assert_eq!(flowchart.position_hints.get("A"), Some(&(120.0, 80.0)));
     }
 
@@ -687,20 +878,8 @@ mod tests {
     fn test_parse_node_from_text_mangled_delimiters_does_not_panic() {
         // Half-typed brackets used to slice with start > end and abort the app.
         for text in [
-            "A] [B]",
-            "A} {B",
-            "A))((B",
-            "A]] [[B",
-            "A}} {{B",
-            "A) (B",
-            "A] [B",
-            "[",
-            "]",
-            "{",
-            "}",
-            "A((B",
-            "A[[B",
-            "A{{B",
+            "A] [B]", "A} {B", "A))((B", "A]] [[B", "A}} {{B", "A) (B", "A] [B", "[", "]", "{",
+            "}", "A((B", "A[[B", "A{{B",
         ] {
             let _ = parse_node_from_text(text);
         }

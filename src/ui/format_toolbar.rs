@@ -11,8 +11,8 @@ use crate::app::modifier_symbol;
 use crate::markdown::formatting::{FormattingState, MarkdownFormatCommand};
 use crate::markdown::mermaid::{mermaid_kind_menu_label, MermaidTemplateKind};
 use crate::ui::phosphor_icons::{
-    phosphor_font, phosphor_rich_text, CARET_DOWN, CARET_UP, CODE, CODE_BLOCK, LINK,
-    LIST, LIST_BULLETS, LIST_NUMBERS, QUOTES, TEXT_B, TEXT_ITALIC,
+    phosphor_font, phosphor_rich_text, CARET_DOWN, CARET_UP, CODE, CODE_BLOCK, LINK, LIST,
+    LIST_BULLETS, LIST_NUMBERS, QUOTES, TEXT_B, TEXT_ITALIC,
 };
 use crate::ui::RibbonAction;
 use eframe::egui::{self, Color32, FontId, RichText, Ui, Vec2};
@@ -20,8 +20,6 @@ use rust_i18n::t;
 
 /// Height of the format toolbar when expanded.
 const TOOLBAR_HEIGHT_EXPANDED: f32 = 32.0;
-
-/// Height of the format toolbar when collapsed (just the toggle strip).
 
 /// Format toolbar component for the bottom of the raw editor.
 pub struct FormatToolbar;
@@ -354,7 +352,11 @@ impl FormatToolbar {
                 ui.centered_and_justified(|ui| {
                     ui.horizontal(|ui| {
                         ui.label(phosphor_rich_text(CARET_UP, 10.0).color(chevron_color));
-                        ui.label(RichText::new(t!("format_toolbar.format_label")).size(10.0).color(chevron_color));
+                        ui.label(
+                            RichText::new(t!("format_toolbar.format_label"))
+                                .size(10.0)
+                                .color(chevron_color),
+                        );
                     });
                 });
             });
@@ -546,19 +548,15 @@ impl FormatToolbar {
                             let is_italic = formatting_state.map(|s| s.is_italic).unwrap_or(false);
                             let is_code =
                                 formatting_state.map(|s| s.is_inline_code).unwrap_or(false);
-                            let is_strike =
-                                formatting_state.map(|s| s.is_strikethrough).unwrap_or(false);
+                            let is_strike = formatting_state
+                                .map(|s| s.is_strikethrough)
+                                .unwrap_or(false);
                             let is_link = formatting_state.map(|s| s.is_link).unwrap_or(false);
 
                             let buttons = [
                                 (TEXT_B, MarkdownFormatCommand::Bold, is_bold, true),
                                 (TEXT_ITALIC, MarkdownFormatCommand::Italic, is_italic, true),
-                                (
-                                    "S̶",
-                                    MarkdownFormatCommand::Strikethrough,
-                                    is_strike,
-                                    false,
-                                ),
+                                ("S̶", MarkdownFormatCommand::Strikethrough, is_strike, false),
                                 (CODE, MarkdownFormatCommand::InlineCode, is_code, true),
                                 (LINK, MarkdownFormatCommand::Link, is_link, true),
                             ];

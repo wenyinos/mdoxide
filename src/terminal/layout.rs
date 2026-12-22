@@ -1,4 +1,10 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+/// Maximum allowed nesting depth for a `TerminalLayout` tree.
+pub const MAX_LAYOUT_DEPTH: usize = 8;
+/// Maximum allowed number of terminal leaves in a `TerminalLayout` (or workspace).
+pub const MAX_LAYOUT_TERMINALS: usize = 16;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum TerminalLayout {
@@ -269,8 +275,13 @@ impl TerminalLayout {
     }
 
     /// Create a grid layout.
-    /// Returns (layout, next_id).
+    /// Returns (layout, next_id). If `rows == 0` or `cols == 0`, returns a
+    /// single-pane fallback layout `(TerminalLayout::Terminal(start_id), start_id + 1)`.
     pub fn grid(rows: usize, cols: usize, start_id: usize) -> (Self, usize) {
+        if rows < 1 || cols < 1 {
+            return (TerminalLayout::Terminal(start_id), start_id + 1);
+        }
+
         let mut next_id = start_id;
         let mut row_splits = Vec::new();
 
@@ -302,5 +313,204 @@ impl TerminalLayout {
                 next_id,
             )
         }
+    }
+
+    /// Validate structural invariants of a `TerminalLayout` (used after deserialization).
+    ///
+    /// Enforces:
+    /// - Nesting depth <= `MAX_LAYOUT_DEPTH` (8)
+    /// - Total leaf count <= `MAX_LAYOUT_TERMINALS` (16)
+    /// - Non-empty `splits` with `splits.len() == weights.len()`
+    /// - All weights finite and strictly positive (`w.is_finite() && w > 0.0`)
+    /// - No duplicate terminal leaf IDs
+    pub fn validate(&self) -> Result<(), String> {
+        let mut seen_ids = HashSet::new();
+        self.validate_recursive(0, &mut seen_ids)
+    }
+
+    fn validate_recursive(
+        &self,
+        depth: usize,
+        seen_ids: &mut HashSet<usize>,
+    ) -> Result<(), String> {
+        if depth > MAX_LAYOUT_DEPTH {
+            return Err(format!(
+                "Terminal layout exceeds maximum nesting depth of {}",
+                MAX_LAYOUT_DEPTH
+            ));
+        }
+
+        match self {
+            TerminalLayout::Terminal(id) => {
+                if !seen_ids.insert(*id) {
+                    return Err(format!("Duplicate terminal leaf ID {} in layout", id));
+                }
+                if seen_ids.len() > MAX_LAYOUT_TERMINALS {
+                    return Err(format!(
+                        "Terminal layout exceeds maximum of {} terminals",
+                        MAX_LAYOUT_TERMINALS
+                    ));
+                }
+                Ok(())
+            }
+            TerminalLayout::Horizontal { splits, weights }
+            | TerminalLayout::Vertical { splits, weights } => {
+                if splits.is_empty() {
+                    return Err("Terminal layout split node cannot have empty splits".to_string());
+                }
+                if splits.len() != weights.len() {
+                    return Err(format!(
+                        "Terminal layout split count ({}) does not match weights count ({})",
+                        splits.len(),
+                        weights.len()
+                    ));
+                }
+                for (i, w) in weights.iter().enumerate() {
+                    if !w.is_finite() || *w <= 0.0 {
+                        return Err(format!(
+                            "Terminal layout weight at index {} is invalid ({})",
+                            i, w
+                        ));
+                    }
+                }
+                for child in splits {
+                    child.validate_recursive(depth + 1, seen_ids)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_zero_dimensions_fallback_to_single_terminal() {
+        let (layout, next_id) = TerminalLayout::grid(0, 0, 5);
+        assert!(matches!(layout, TerminalLayout::Terminal(5)));
+        assert_eq!(next_id, 6);
+
+        let (layout_r0, next_r0) = TerminalLayout::grid(0, 3, 1);
+        assert!(matches!(layout_r0, TerminalLayout::Terminal(1)));
+        assert_eq!(next_r0, 2);
+
+        let (layout_c0, next_c0) = TerminalLayout::grid(3, 0, 2);
+        assert!(matches!(layout_c0, TerminalLayout::Terminal(2)));
+        assert_eq!(next_c0, 3);
+    }
+
+    #[test]
+    fn validate_accepts_valid_grid() {
+        let (layout, _) = TerminalLayout::grid(2, 2, 1);
+        assert!(layout.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_depth_over_limit() {
+        let mut layout = TerminalLayout::Terminal(1);
+        for i in 2..=11 {
+            layout = TerminalLayout::Horizontal {
+                splits: vec![layout, TerminalLayout::Terminal(i)],
+                weights: vec![0.5, 0.5],
+            };
+        }
+        assert!(layout.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_mismatched_weights_and_empty_splits() {
+        let empty = TerminalLayout::Horizontal {
+            splits: vec![],
+            weights: vec![],
+        };
+        assert!(empty.validate().is_err());
+
+        let mismatch = TerminalLayout::Vertical {
+            splits: vec![TerminalLayout::Terminal(1), TerminalLayout::Terminal(2)],
+            weights: vec![1.0],
+        };
+        assert!(mismatch.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_nan_and_non_positive_weights() {
+        let nan_w = TerminalLayout::Horizontal {
+            splits: vec![TerminalLayout::Terminal(1), TerminalLayout::Terminal(2)],
+            weights: vec![f32::NAN, 0.5],
+        };
+        assert!(nan_w.validate().is_err());
+
+        let zero_w = TerminalLayout::Horizontal {
+            splits: vec![TerminalLayout::Terminal(1), TerminalLayout::Terminal(2)],
+            weights: vec![0.0, 1.0],
+        };
+        assert!(zero_w.validate().is_err());
+
+        let neg_w = TerminalLayout::Horizontal {
+            splits: vec![TerminalLayout::Terminal(1), TerminalLayout::Terminal(2)],
+            weights: vec![-0.5, 1.5],
+        };
+        assert!(neg_w.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_too_many_terminals_and_duplicates() {
+        let (too_many, _) = TerminalLayout::grid(10, 50, 1);
+        assert!(too_many.validate().is_err());
+
+        let dup = TerminalLayout::Horizontal {
+            splits: vec![TerminalLayout::Terminal(1), TerminalLayout::Terminal(1)],
+            weights: vec![0.5, 0.5],
+        };
+        assert!(dup.validate().is_err());
+    }
+
+    #[test]
+    fn validate_enforces_exact_depth_and_terminal_boundaries() {
+        // Depth 8 (root at 0 -> 8 levels of splits) should succeed
+        let mut depth_8 = TerminalLayout::Terminal(1);
+        for i in 2..=9 {
+            depth_8 = TerminalLayout::Horizontal {
+                splits: vec![depth_8, TerminalLayout::Terminal(i)],
+                weights: vec![0.5, 0.5],
+            };
+        }
+        assert!(depth_8.validate().is_ok());
+
+        // Depth 9 should be rejected
+        let depth_9 = TerminalLayout::Vertical {
+            splits: vec![depth_8, TerminalLayout::Terminal(10)],
+            weights: vec![0.5, 0.5],
+        };
+        assert!(depth_9.validate().is_err());
+
+        // Exactly 16 terminals (4x4 grid) should succeed
+        let (grid_16, _) = TerminalLayout::grid(4, 4, 1);
+        assert!(grid_16.validate().is_ok());
+
+        // 17 terminals should be rejected
+        let (grid_16_a, next_id) = TerminalLayout::grid(4, 4, 1);
+        let over_16 = TerminalLayout::Horizontal {
+            splits: vec![grid_16_a, TerminalLayout::Terminal(next_id)],
+            weights: vec![0.9, 0.1],
+        };
+        assert!(over_16.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_infinite_weights() {
+        let inf_w = TerminalLayout::Horizontal {
+            splits: vec![TerminalLayout::Terminal(1), TerminalLayout::Terminal(2)],
+            weights: vec![f32::INFINITY, 0.5],
+        };
+        assert!(inf_w.validate().is_err());
+
+        let neg_inf_w = TerminalLayout::Vertical {
+            splits: vec![TerminalLayout::Terminal(1), TerminalLayout::Terminal(2)],
+            weights: vec![f32::NEG_INFINITY, 0.5],
+        };
+        assert!(neg_inf_w.validate().is_err());
     }
 }

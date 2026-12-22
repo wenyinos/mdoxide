@@ -8,12 +8,11 @@
 
 use crate::app::modifier_symbol;
 use crate::config::ViewMode;
-use rust_i18n::t;
 use crate::state::FileType;
 use crate::theme::accent;
 use crate::ui::icons::phosphor_font;
-use crate::ui::phosphor_icons::{PAUSE, TIMER};
 use eframe::egui::{self, Color32, Response, RichText, Sense, Vec2};
+use rust_i18n::t;
 
 /// Height of the segmented control.
 const SEGMENT_HEIGHT: f32 = 20.0;
@@ -479,61 +478,6 @@ impl TitleBarButton {
         }
 
         // Draw icon centered
-        ui.painter().text(
-            btn.rect.center(),
-            egui::Align2::CENTER_CENTER,
-            icon,
-            phosphor_font(14.0),
-            text_color,
-        );
-
-        btn.on_hover_text(tooltip)
-    }
-
-    /// Show an auto-save indicator button with special styling.
-    ///
-    /// Green tint when enabled, muted when disabled.
-    pub fn show_auto_save(ui: &mut egui::Ui, enabled: bool, is_dark: bool) -> Response {
-        let size = Vec2::new(28.0, 24.0); // Match other title bar buttons
-
-        let icon = if enabled { TIMER } else { PAUSE };
-        let tooltip = if enabled {
-            "Auto-Save: ON (click to disable)"
-        } else {
-            "Auto-Save: OFF (click to enable)"
-        };
-
-        // Green tint for enabled, muted for disabled
-        let text_color = if enabled {
-            if is_dark {
-                Color32::from_rgb(100, 200, 100) // Green
-            } else {
-                Color32::from_rgb(40, 140, 40)
-            }
-        } else if is_dark {
-            Color32::from_rgb(120, 120, 120) // Muted
-        } else {
-            Color32::from_rgb(140, 140, 140)
-        };
-
-        let hover_bg = if is_dark {
-            Color32::from_rgb(60, 60, 60)
-        } else {
-            Color32::from_rgb(210, 210, 210)
-        };
-
-        let btn = ui.add(
-            egui::Button::new(RichText::new(" ").size(14.0)) // Match icon size
-                .frame(false)
-                .min_size(size),
-        );
-
-        if btn.hovered() {
-            ui.painter()
-                .rect_filled(btn.rect, egui::CornerRadius::same(3), hover_bg);
-        }
-
-        // Draw icon centered with appropriate color
         ui.painter().text(
             btn.rect.center(),
             egui::Align2::CENTER_CENTER,

@@ -22,52 +22,61 @@ pub fn play_notification(custom_file: Option<&str>) {
     play_system_beep();
 }
 
+/// Spawn a command and reap its child process on a background thread to avoid zombies.
+fn spawn_and_reap(mut cmd: std::process::Command) -> bool {
+    match cmd.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// Play a sound file (best effort, cross-platform).
 fn play_sound_file(path: &str) -> bool {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        // Use Windows Media Player or PowerShell to play sound
-        let result = std::process::Command::new("powershell.exe")
-            .args(&[
+        // Pass path via environment variable to avoid shell/PowerShell string injection.
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.env("MDOXIDE_SOUND_PATH", path)
+            .args([
                 "-NoProfile",
                 "-WindowStyle",
                 "Hidden",
                 "-Command",
-                &format!(
-                    "(New-Object Media.SoundPlayer '{}').PlaySync()",
-                    path.replace("'", "''")
-                ),
+                "(New-Object Media.SoundPlayer $env:MDOXIDE_SOUND_PATH).PlaySync()",
             ])
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .spawn();
-        return result.is_ok();
+            .creation_flags(0x08000000); // CREATE_NO_WINDOW
+        return spawn_and_reap(cmd);
     }
 
     #[cfg(target_os = "macos")]
     {
-        let result = std::process::Command::new("afplay").arg(path).spawn();
-        return result.is_ok();
+        let mut cmd = std::process::Command::new("afplay");
+        cmd.arg(path);
+        return spawn_and_reap(cmd);
     }
 
     #[cfg(target_os = "linux")]
     {
         // Try aplay (ALSA) first, then paplay (PulseAudio)
-        if std::process::Command::new("aplay")
-            .arg(path)
-            .spawn()
-            .is_ok()
-        {
+        let mut aplay = std::process::Command::new("aplay");
+        aplay.arg(path);
+        if spawn_and_reap(aplay) {
             return true;
         }
-        return std::process::Command::new("paplay")
-            .arg(path)
-            .spawn()
-            .is_ok();
+        let mut paplay = std::process::Command::new("paplay");
+        paplay.arg(path);
+        return spawn_and_reap(paplay);
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
+        let _ = path;
         false
     }
 }
@@ -77,38 +86,35 @@ fn play_system_beep() {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        // Use PowerShell to play system beep
-        let _ = std::process::Command::new("powershell.exe")
-            .args(&[
-                "-NoProfile",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                "[console]::beep(800, 200)",
-            ])
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .spawn();
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            "[console]::beep(800, 200)",
+        ])
+        .creation_flags(0x08000000); // CREATE_NO_WINDOW
+        let _ = spawn_and_reap(cmd);
     }
 
     #[cfg(target_os = "macos")]
     {
-        // macOS system sound
-        let _ = std::process::Command::new("afplay")
-            .arg("/System/Library/Sounds/Tink.aiff")
-            .spawn();
+        let mut cmd = std::process::Command::new("afplay");
+        cmd.arg("/System/Library/Sounds/Tink.aiff");
+        let _ = spawn_and_reap(cmd);
     }
 
     #[cfg(target_os = "linux")]
     {
-        // Try multiple methods for Linux
         // First try the console bell
         let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x07");
         let _ = std::io::Write::flush(&mut std::io::stdout());
 
         // Also try paplay with a system sound
-        let _ = std::process::Command::new("paplay")
-            .arg("/usr/share/sounds/freedesktop/stereo/complete.oga")
-            .spawn();
+        let mut cmd = std::process::Command::new("paplay");
+        cmd.arg("/usr/share/sounds/freedesktop/stereo/complete.oga");
+        let _ = spawn_and_reap(cmd);
     }
 }
 
@@ -116,8 +122,8 @@ fn play_system_beep() {
 pub struct SoundNotifier {
     /// Minimum time between sounds in milliseconds
     cooldown_ms: u64,
-    /// Last sound played time
-    last_sound_time: std::time::Instant,
+    /// Last sound played time (None before first notification)
+    last_sound_time: Option<std::time::Instant>,
     /// Custom sound file path
     custom_sound_file: Option<String>,
     /// Whether notifications are enabled
@@ -131,7 +137,7 @@ impl SoundNotifier {
     pub fn new() -> Self {
         Self {
             cooldown_ms: 500, // Minimum 500ms between sounds
-            last_sound_time: std::time::Instant::now() - std::time::Duration::from_secs(10),
+            last_sound_time: None,
             custom_sound_file: None,
             enabled: false,
             was_waiting: false,
@@ -162,12 +168,14 @@ impl SoundNotifier {
         }
 
         // Check cooldown
-        if self.last_sound_time.elapsed().as_millis() < self.cooldown_ms as u128 {
-            return false;
+        if let Some(last) = self.last_sound_time {
+            if last.elapsed().as_millis() < self.cooldown_ms as u128 {
+                return false;
+            }
         }
 
         // Play sound
-        self.last_sound_time = std::time::Instant::now();
+        self.last_sound_time = Some(std::time::Instant::now());
         play_notification(self.custom_sound_file.as_deref());
         true
     }

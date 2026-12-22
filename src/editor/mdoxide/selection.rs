@@ -154,7 +154,7 @@ impl MDOxideEditor {
             }
 
             // Calculate line Y position
-            let line_y = if self.wrap_enabled && !self.view.wrap_info().is_empty() {
+            let line_y = if self.view.is_wrap_enabled() && !self.view.wrap_info().is_empty() {
                 rect.min.y + self.view.get_line_y_offset(line_idx)
                     - self.view.get_line_y_offset(self.view.first_visible_line())
                     - self.view.scroll_offset_y()
@@ -225,7 +225,7 @@ impl MDOxideEditor {
         let chars: Vec<char> = line.chars().collect();
         let line_len = chars.len();
 
-        if self.wrap_enabled && wrap_width > 0.0 {
+        if self.view.is_wrap_enabled() && wrap_width > 0.0 {
             // For wrapped text, use galley to get selection rectangles
             let galley = painter.layout(
                 line.to_string(),
