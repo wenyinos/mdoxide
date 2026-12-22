@@ -2,7 +2,7 @@
 
 use super::WidgetColors;
 use crate::config::Theme;
-use eframe::egui::{self, Color32, FontId, RichText, TextEdit, Ui};
+use eframe::egui::{self, FontId, RichText, TextEdit, Ui};
 use rust_i18n::t;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

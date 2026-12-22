@@ -1705,9 +1705,9 @@ impl<'a> MarkdownEditor<'a> {
             });
         } else if block_structure_valid {
             if let Some(ref cs) = culling_state {
-                if cs.content_hash != content_hash {
+                if cs.content_version != effective_content_version {
                     let mut updated = cs.clone();
-                    updated.content_hash = content_hash;
+                    updated.content_version = effective_content_version;
                     ui.memory_mut(|mem| {
                         mem.data.insert_temp(culling_id, updated);
                     });

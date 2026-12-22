@@ -22,6 +22,7 @@ pub mod options;
 pub mod pdf;
 
 pub use clipboard::copy_html_to_clipboard;
+#[allow(unused_imports)]
 pub use html::{
     generate_html_document_export, resolve_html_theme_for_export, syntax_dark_mode_for_export,
 };

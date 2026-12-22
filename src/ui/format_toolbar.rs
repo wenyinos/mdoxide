@@ -21,8 +21,6 @@ use rust_i18n::t;
 /// Height of the format toolbar when expanded.
 const TOOLBAR_HEIGHT_EXPANDED: f32 = 32.0;
 
-/// Height of the format toolbar when collapsed (just the toggle strip).
-
 /// Format toolbar component for the bottom of the raw editor.
 pub struct FormatToolbar;
 

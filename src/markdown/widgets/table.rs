@@ -9,7 +9,7 @@ use crate::markdown::parser::{MarkdownNode, MarkdownNodeType};
 use crate::ui::phosphor_icons::{
     phosphor_rich_text, TEXT_ALIGN_CENTER, TEXT_ALIGN_LEFT, TEXT_ALIGN_RIGHT,
 };
-use eframe::egui::{self, Color32, FontId, Key, RichText, TextEdit, Ui};
+use eframe::egui::{self, FontId, Key, RichText, TextEdit, Ui};
 use rust_i18n::t;
 
 // ─────────────────────────────────────────────────────────────────────────────

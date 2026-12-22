@@ -12,21 +12,26 @@ mod link;
 mod mermaid_block;
 mod table;
 
+#[allow(unused_imports)]
 pub use code_block::{
     language_display_name, normalize_language, CodeBlockData, CodeBlockOutput, EditableCodeBlock,
     SUPPORTED_LANGUAGES,
 };
 pub(crate) use inline_parser::{build_inline_markdown_layout_job, map_displayed_to_raw};
+#[allow(unused_imports)]
 pub use inline_parser::{
     format_bold, format_inline_code, format_italic, format_strikethrough, is_bold, is_italic,
     toggle_bold, toggle_italic, unwrap_bold, unwrap_italic,
 };
 pub(crate) use link::set_link_base_dir;
+#[allow(unused_imports)]
 pub use link::{LinkData, RenderedLinkOutput, RenderedLinkState, RenderedLinkWidget};
+#[allow(unused_imports)]
 pub use mermaid_block::{
     detect_mermaid_diagram_type, MermaidBlock, MermaidBlockData, MermaidBlockOutput,
     MermaidDiagramType,
 };
+#[allow(unused_imports)]
 pub use table::{
     signal_table_force_commit, EditableTable, TableCellData, TableData, TableEditState,
 };

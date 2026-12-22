@@ -3,7 +3,12 @@
 use super::*;
 
 impl MDOxideApp {
-    pub(super) fn render_tab_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, is_dark: bool) {
+    pub(super) fn render_tab_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        _ctx: &egui::Context,
+        _is_dark: bool,
+    ) {
         let mut tab_to_close: Option<usize> = None;
         let mut tab_swap: Option<(usize, usize)> = None;
 

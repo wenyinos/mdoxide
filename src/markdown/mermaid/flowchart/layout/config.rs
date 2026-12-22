@@ -18,3 +18,19 @@ pub(crate) struct FlowLayoutConfig {
     /// Extra margin between nested subgraph boundaries
     pub nested_subgraph_margin: f32,
 }
+
+impl Default for FlowLayoutConfig {
+    fn default() -> Self {
+        Self {
+            node_padding: Vec2::new(24.0, 12.0),
+            node_spacing: Vec2::new(50.0, 60.0),
+            max_node_width: 240.0,
+            text_width_factor: 1.15,
+            margin: 20.0,
+            crossing_reduction_iterations: 4,
+            subgraph_padding: 15.0,
+            subgraph_title_height: 24.0,
+            nested_subgraph_margin: 10.0,
+        }
+    }
+}

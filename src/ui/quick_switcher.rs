@@ -12,7 +12,7 @@
 use crate::ui::icons::phosphor_rich_text;
 use crate::ui::phosphor_icons::{self, MAGNIFYING_GLASS, TIMER};
 use crate::workspaces::FileIndexProgress;
-use eframe::egui::{self, Color32, Key, Order, RichText, Sense};
+use eframe::egui::{self, Color32, Key, RichText, Sense};
 use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
 use rust_i18n::t;

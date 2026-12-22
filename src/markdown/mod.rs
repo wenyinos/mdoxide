@@ -67,6 +67,7 @@ pub use code_execution::{
     take_pending_code_execution_consent, CodeExecutionUi,
 };
 pub use csv_viewer::{delimiter_display_name, get_tabular_file_type, CsvViewer, CsvViewerState};
+#[allow(unused_imports)]
 pub use editor::{
     cleanup_rendered_editor_memory, cleanup_rendered_tab, request_fold_all, EditorMode,
     LineMapping, MarkdownEditor, RenderedTabRuntime, WikilinkContext,

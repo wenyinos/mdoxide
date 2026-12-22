@@ -687,9 +687,8 @@ impl<'a> EditorWidget<'a> {
             }
         } else {
             ui.ctx().data_mut(|data| {
-                if let Some(storage) = data.get_temp_mut::<MDOxideEditorStorage>(egui::Id::NULL) {
-                    storage.search_matches_versions.remove(&tab_id);
-                }
+                let storage = data.get_temp_mut_or_default::<MDOxideEditorStorage>(egui::Id::NULL);
+                storage.search_matches_versions.remove(&tab_id);
             });
             editor.clear_search_matches();
         }

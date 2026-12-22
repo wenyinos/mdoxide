@@ -7,7 +7,7 @@ use crate::ui::phosphor_icons::{
     CARET_RIGHT, CHART_BAR, CHART_LINE_UP, CHART_PIE, DIAMOND, FLOW_ARROW, GIT_BRANCH, HOURGLASS,
     LINK, LIST_CHECKS, PACKAGE, SQUARES_FOUR, TREE_STRUCTURE, USER, WARNING,
 };
-use eframe::egui::{self, Color32, FontId, RichText, Ui};
+use eframe::egui::{self, FontId, RichText, Ui};
 use rust_i18n::t;
 
 /// The type of Mermaid diagram detected from source.

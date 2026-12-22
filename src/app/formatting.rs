@@ -49,7 +49,10 @@ impl MDOxideApp {
         // In Raw/Split mode, query MDOxideEditor read-only for the latest selection/cursor
         // if no explicit selection was captured — never read buffer text back from it.
         let editor_selection = if captured_selection.is_none()
-            && self.state.ui.view_mode.shows_raw()
+            && self
+                .state
+                .active_tab()
+                .is_some_and(|t| t.view_mode.shows_raw())
         {
             self.state.active_tab().and_then(|tab| {
                 get_mdoxide_editor_mut(ctx, tab.id, |editor| {

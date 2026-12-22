@@ -113,11 +113,13 @@ pub(super) const FONT_NERD_FALLBACK: &str = "NerdFontFallback";
 // Public API Re-exports
 // ─────────────────────────────────────────────────────────────────────────────
 
+#[allow(unused_imports)]
 pub use cache::{
     are_cjk_fonts_loaded, are_complex_script_fonts_loaded, font_generation, get_loaded_cjk_fonts,
     runtime_font_stats, set_terminal_font_name, FontRuntimeStats,
 };
 
+#[allow(unused_imports)]
 pub use definitions::{
     check_and_load_cjk_if_needed, check_and_prewarm_if_needed, create_font_definitions,
     create_font_definitions_lazy, create_font_definitions_with_cjk_spec,
@@ -129,15 +131,18 @@ pub use definitions::{
     terminal_font_id, ttf_bytes_for_font_id_shaping, ttf_bytes_monospace_regular,
     ttf_bytes_proportional_regular,
 };
+#[allow(unused_imports)]
 pub(crate) use definitions::{font_data_for_font_id_shaping, font_data_for_text_shaping};
 
 pub(crate) use scripts::is_cjk_char;
+#[allow(unused_imports)]
 pub use scripts::{
     detect_cjk_scripts, detect_complex_scripts, needs_cjk, needs_complex_script_fonts,
     CjkFontState, CjkLoadSpec, CjkScript, CjkScriptDetection, ComplexScriptDetection,
     ComplexScriptFontPreferences, ComplexScriptLoadSpec,
 };
 
+#[allow(unused_imports)]
 pub use system::{
     detect_system_cjk_locale, is_font_available, is_nerd_font_glyph, list_system_fonts,
     nerd_font_candidates,

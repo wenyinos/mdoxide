@@ -129,10 +129,11 @@ pub(super) fn resolve_image_path_cached(
     };
 
     if let Ok(mut guard) = cache.lock() {
-        if let Some(entry) = guard.entries.get_mut(&key) {
+        let state = &mut *guard;
+        if let Some(entry) = state.entries.get_mut(&key) {
             let resolved = entry.resolved.clone();
-            guard.tick = guard.tick.wrapping_add(1);
-            entry.last_used = guard.tick;
+            state.tick = state.tick.wrapping_add(1);
+            entry.last_used = state.tick;
             return resolved;
         }
     }
@@ -253,7 +254,7 @@ pub(super) fn decode_image_on_worker(path: &Path) -> Result<(ColorImage, usize),
     }
 
     let bytes = std::fs::read(path).map_err(|e| format!("Failed to read: {}", e))?;
-    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+    let reader = ::image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
         .map_err(|e| format!("Failed to detect format: {}", e))?;
     let (w, h) = reader
@@ -263,7 +264,7 @@ pub(super) fn decode_image_on_worker(path: &Path) -> Result<(ColorImage, usize),
         return Err(format!("Image resolution {}x{} exceeds 16 MP limit", w, h));
     }
 
-    let img = image::load_from_memory(&bytes).map_err(|e| format!("Failed to decode: {}", e))?;
+    let img = ::image::load_from_memory(&bytes).map_err(|e| format!("Failed to decode: {}", e))?;
     let rgba = img.to_rgba8();
     let (width, height) = rgba.dimensions();
     let pixels: Vec<Color32> = rgba

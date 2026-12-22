@@ -3147,10 +3147,11 @@ mod tests {
     fn test_parse_csv_row_range_handles_non_utf8_bytes() {
         let raw = b"a,b\n\xff\xfe,ok\n";
         let index = CsvRowIndex {
-            row_offsets: vec![0, 4, raw.len()],
+            row_offsets: vec![0, 4, raw.len() as u64],
             row_count: 2,
             num_columns: 2,
             column_widths: vec![10, 10],
+            first_row: vec!["a".to_string(), "b".to_string()],
         };
         let rows = parse_csv_row_range(raw, b',', &index, 1, 2);
         assert_eq!(rows.len(), 1);

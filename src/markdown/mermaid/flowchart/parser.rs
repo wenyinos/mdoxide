@@ -144,11 +144,12 @@ pub fn parse_flowchart(source: &str) -> Result<Flowchart, String> {
                 };
 
                 // Register this subgraph as a child of the parent (if any), avoiding self/ancestor cycles
+                let already_ancestor = subgraph_stack
+                    .iter()
+                    .any(|ancestor| ancestor.id == builder.id);
                 if let Some(parent) = subgraph_stack.last_mut() {
-                    if builder.id != parent.id
-                        && !subgraph_stack
-                            .iter()
-                            .any(|ancestor| ancestor.id == builder.id)
+                    if !already_ancestor
+                        && builder.id != parent.id
                         && !parent.child_subgraph_ids.contains(&builder.id)
                     {
                         parent.child_subgraph_ids.push(builder.id.clone());
@@ -246,11 +247,12 @@ pub fn parse_flowchart(source: &str) -> Result<Flowchart, String> {
             direction: builder.direction,
         };
 
+        let already_ancestor = subgraph_stack
+            .iter()
+            .any(|ancestor| ancestor.id == builder.id);
         if let Some(parent) = subgraph_stack.last_mut() {
-            if builder.id != parent.id
-                && !subgraph_stack
-                    .iter()
-                    .any(|ancestor| ancestor.id == builder.id)
+            if !already_ancestor
+                && builder.id != parent.id
                 && !parent.child_subgraph_ids.contains(&builder.id)
             {
                 parent.child_subgraph_ids.push(builder.id.clone());

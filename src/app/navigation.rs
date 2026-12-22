@@ -299,8 +299,8 @@ impl MDOxideApp {
     /// In Raw/Split mode, replays inverse operations directly onto `MDOxideEditor`'s Rope.
     /// Preserves scroll position, focus, and cursor position across the undo operation.
     pub(crate) fn handle_undo(&mut self, ctx: &egui::Context) {
-        let is_raw = self.state.ui.view_mode.shows_raw();
         if let Some(tab) = self.state.active_tab_mut() {
+            let is_raw = tab.view_mode.shows_raw();
             if tab.can_undo() {
                 let undo_count = tab.undo_count();
                 let current_scroll = tab.scroll_offset;
@@ -358,8 +358,8 @@ impl MDOxideApp {
     /// In Raw/Split mode, replays operations directly onto `MDOxideEditor`'s Rope.
     /// Preserves scroll position, focus, and cursor position across the redo operation.
     pub(crate) fn handle_redo(&mut self, ctx: &egui::Context) {
-        let is_raw = self.state.ui.view_mode.shows_raw();
         if let Some(tab) = self.state.active_tab_mut() {
+            let is_raw = tab.view_mode.shows_raw();
             if tab.can_redo() {
                 let redo_count = tab.redo_count();
                 let current_scroll = tab.scroll_offset;

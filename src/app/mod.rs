@@ -944,7 +944,8 @@ impl MDOxideApp {
         // restore (see `AppState::resolve_tab_content`). Always do this from
         // every close path so it runs whether the tab was discarded or saved.
         crate::config::delete_recovery_content(tab_id);
-        crate::config::delete_auto_save(tab_id, tab_path);
+        let tab_path_buf = tab_path.map(std::path::Path::to_path_buf);
+        crate::config::delete_auto_save(tab_id, tab_path_buf.as_ref());
 
         // Cancel any in-progress background file loading for this tab.
         // Dropping the JoinHandle detaches the thread; it will notice the
@@ -1909,7 +1910,7 @@ impl MDOxideApp {
                             ui,
                             tab_id,
                             &mut tab.pipeline_state,
-                            &tab.content,
+                            &tab.document.content,
                             working_dir,
                             is_dark,
                         );
@@ -2215,11 +2216,11 @@ impl MDOxideApp {
             // Edit operations
             RibbonAction::Undo => {
                 debug!("Ribbon: Undo");
-                self.handle_undo(ui.ctx());
+                self.handle_undo(ctx);
             }
             RibbonAction::Redo => {
                 debug!("Ribbon: Redo");
-                self.handle_redo(ui.ctx());
+                self.handle_redo(ctx);
             }
 
             // View operations

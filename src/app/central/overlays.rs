@@ -473,7 +473,6 @@ impl MDOxideApp {
     ///
     /// Editing is allowed while the banner is visible — clicking outside the
     /// banner does not dismiss it; only the two action buttons do.
-
     pub(super) fn render_recovery_conflict_banner(&mut self, ui: &mut egui::Ui) {
         let Some(tab_id) = self.state.active_tab().map(|t| t.id) else {
             return;
@@ -531,7 +530,6 @@ impl MDOxideApp {
     ///
     /// Maps ShortcutCommand variants to the same handler methods used by
     /// the ribbon and keyboard shortcuts.
-
     pub(crate) fn dispatch_palette_command(&mut self, ctx: &egui::Context, cmd: ShortcutCommand) {
         use crate::markdown::MarkdownFormatCommand;
 

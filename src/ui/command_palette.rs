@@ -8,7 +8,7 @@
 use crate::app::commands::{all_palette_commands, PaletteCommand};
 use crate::config::{KeyboardShortcuts, ShortcutCommand};
 use crate::ui::icons::phosphor_rich_text;
-use eframe::egui::{self, Color32, Key, Order, Pos2, RichText, Sense};
+use eframe::egui::{self, Color32, Key, Pos2, RichText, Sense};
 use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
 use rust_i18n::t;

@@ -25,7 +25,7 @@
 
 use std::sync::Arc;
 
-use egui::{Color32, Context, EventFilter, FontId, ImeEvent, Response, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, Context, EventFilter, FontId, Response, Sense, Stroke, Ui, Vec2};
 
 use super::buffer::TextBuffer;
 use super::cursor::{Cursor, Selection};

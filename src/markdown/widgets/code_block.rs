@@ -8,7 +8,7 @@ use crate::markdown::code_execution::{
 };
 use crate::terminal::TerminalTheme;
 use crate::ui::phosphor_icons::{phosphor_rich_text, ARROWS_CLOCKWISE, CHECK, PLAY, STOP, X};
-use eframe::egui::{self, Color32, FontId, RichText, TextEdit, Ui};
+use eframe::egui::{self, FontId, RichText, TextEdit, Ui};
 use rust_i18n::t;
 use std::time::Duration;
 
