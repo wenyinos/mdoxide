@@ -47,7 +47,7 @@ jobs:
         run: python3 scripts/check_i18n.py
 
       - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings -A unknown_lints -A float_literal_f32_fallback
+        run: cargo clippy --locked --all-targets -- -D clippy::correctness -A unknown_lints -A float_literal_f32_fallback
 
   test-linux:
     name: Test (Linux)

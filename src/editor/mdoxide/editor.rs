@@ -2650,6 +2650,7 @@ impl MDOxideEditor {
 mod tests {
     use super::super::editing::should_publish_primary;
     use super::*;
+    use egui::ImeEvent;
 
     #[test]
     fn test_ime_preedit_then_commit_inserts_text() {
