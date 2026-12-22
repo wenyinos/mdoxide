@@ -97,86 +97,65 @@ pub struct HighlightedSegment {
     pub color: Color32,
 }
 
-/// Cache key combining line content and styling information.
-///
-/// Two lines with the same content but different fonts or colors will have
-/// different cache keys. The key is a u64 hash combining content, font, color,
-/// and optionally wrap width.
+/// Cache key combining line content hash, wrap width, font/color key, and syntax state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct CacheKey(u64);
+struct CacheKey {
+    line_content_hash: u64,
+    wrap_width_bits: u32,
+    font_key: u64,
+    syntax_state_hash: u64,
+}
+
+fn compute_font_key(font_id: &FontId, color: Color32) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mix = |h: &mut u64, bytes: &[u8]| {
+        for &b in bytes {
+            *h ^= b as u64;
+            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    match &font_id.family {
+        egui::FontFamily::Monospace => mix(&mut hash, &[1]),
+        egui::FontFamily::Proportional => mix(&mut hash, &[2]),
+        egui::FontFamily::Name(name) => {
+            mix(&mut hash, &[3]);
+            mix(&mut hash, name.as_bytes());
+        }
+    }
+    mix(&mut hash, &font_id.size.to_bits().to_le_bytes());
+    mix(&mut hash, &color.to_array());
+    hash
+}
+
+fn encode_wrap_width(wrap_width: Option<f32>) -> u32 {
+    match wrap_width {
+        Some(w) if w > 0.0 => w.round().to_bits(),
+        _ => 0,
+    }
+}
 
 #[allow(dead_code)]
 impl CacheKey {
-    /// Creates a new cache key from line content and styling.
-    ///
-    /// The key is a hash combining:
-    /// - Line content
-    /// - Font family name
-    /// - Font size (as bits)
-    /// - Text color
     fn new(content: &str, font_id: &FontId, color: Color32) -> Self {
-        let mut hasher = DefaultHasher::new();
-        content.hash(&mut hasher);
-
-        // Hash font family
-        match &font_id.family {
-            egui::FontFamily::Monospace => 1u8.hash(&mut hasher),
-            egui::FontFamily::Proportional => 2u8.hash(&mut hasher),
-            egui::FontFamily::Name(name) => {
-                3u8.hash(&mut hasher);
-                name.hash(&mut hasher);
-            }
+        Self {
+            line_content_hash: crate::string_utils::fnv1a_64(content.as_bytes()),
+            wrap_width_bits: 0,
+            font_key: compute_font_key(font_id, color),
+            syntax_state_hash: 0,
         }
-
-        // Hash font size (as bits for exact equality)
-        font_id.size.to_bits().hash(&mut hasher);
-
-        // Hash color
-        color.to_array().hash(&mut hasher);
-
-        Self(hasher.finish())
     }
 
-    /// Creates a new cache key including wrap width.
-    ///
-    /// Used for wrapped galleys where the same content at different widths
-    /// produces different layouts.
     fn new_wrapped(content: &str, font_id: &FontId, color: Color32, wrap_width: f32) -> Self {
-        let mut hasher = DefaultHasher::new();
-        content.hash(&mut hasher);
-
-        // Hash font family
-        match &font_id.family {
-            egui::FontFamily::Monospace => 1u8.hash(&mut hasher),
-            egui::FontFamily::Proportional => 2u8.hash(&mut hasher),
-            egui::FontFamily::Name(name) => {
-                3u8.hash(&mut hasher);
-                name.hash(&mut hasher);
-            }
+        Self {
+            line_content_hash: crate::string_utils::fnv1a_64(content.as_bytes()),
+            wrap_width_bits: encode_wrap_width(Some(wrap_width)),
+            font_key: compute_font_key(font_id, color),
+            syntax_state_hash: 0,
         }
-
-        // Hash font size (as bits for exact equality)
-        font_id.size.to_bits().hash(&mut hasher);
-
-        // Hash color
-        color.to_array().hash(&mut hasher);
-
-        // Hash wrap width (as bits for exact equality)
-        // We round to nearest pixel to avoid cache misses from float precision
-        let rounded_width = wrap_width.round() as u32;
-        rounded_width.hash(&mut hasher);
-
-        Self(hasher.finish())
     }
 
-    /// Creates a cache key from a `LayoutJob`, hashing text, section styling,
-    /// and wrap width. This avoids the bug where different `LayoutJob`s with
-    /// the same text content but different fonts/colors shared a key.
     fn from_layout_job(job: &LayoutJob) -> Self {
         let mut hasher = DefaultHasher::new();
-        job.text.hash(&mut hasher);
-        job.wrap.max_width.to_bits().hash(&mut hasher);
-
         for section in &job.sections {
             section.byte_range.start.hash(&mut hasher);
             section.byte_range.end.hash(&mut hasher);
@@ -193,17 +172,14 @@ impl CacheKey {
             section.format.color.to_array().hash(&mut hasher);
         }
 
-        Self(hasher.finish())
+        Self {
+            line_content_hash: crate::string_utils::fnv1a_64(job.text.as_bytes()),
+            wrap_width_bits: job.wrap.max_width.to_bits(),
+            font_key: hasher.finish(),
+            syntax_state_hash: 1,
+        }
     }
 
-    /// Creates a cache key for syntax-highlighted content.
-    ///
-    /// The key includes:
-    /// - Line content hash
-    /// - Font family and size
-    /// - Base text color (fallback for unstyled segments)
-    /// - Syntax theme hash (changes when theme changes)
-    /// - Optional wrap width (for wrapped galleys)
     fn new_highlighted(
         content: &str,
         font_id: &FontId,
@@ -211,35 +187,12 @@ impl CacheKey {
         syntax_theme_hash: u64,
         wrap_width: Option<f32>,
     ) -> Self {
-        let mut hasher = DefaultHasher::new();
-        content.hash(&mut hasher);
-
-        // Hash font family
-        match &font_id.family {
-            egui::FontFamily::Monospace => 1u8.hash(&mut hasher),
-            egui::FontFamily::Proportional => 2u8.hash(&mut hasher),
-            egui::FontFamily::Name(name) => {
-                3u8.hash(&mut hasher);
-                name.hash(&mut hasher);
-            }
+        Self {
+            line_content_hash: crate::string_utils::fnv1a_64(content.as_bytes()),
+            wrap_width_bits: encode_wrap_width(wrap_width),
+            font_key: compute_font_key(font_id, color),
+            syntax_state_hash: syntax_theme_hash,
         }
-
-        // Hash font size (as bits for exact equality)
-        font_id.size.to_bits().hash(&mut hasher);
-
-        // Hash color (fallback color for unhighlighted segments)
-        color.to_array().hash(&mut hasher);
-
-        // Hash syntax theme
-        syntax_theme_hash.hash(&mut hasher);
-
-        // Hash wrap width if provided (rounded for consistency)
-        if let Some(width) = wrap_width {
-            let rounded_width = width.round() as u32;
-            rounded_width.hash(&mut hasher);
-        }
-
-        Self(hasher.finish())
     }
 }
 
@@ -327,10 +280,6 @@ pub struct LineCache {
     max_cache_entries: usize,
     /// Dynamic maximum for shaped-line entries.
     max_shaped_entries: usize,
-    /// Reverse index: line index → CacheKey last used for that line.
-    /// Populated by [`register_line`] during rendering, consumed by
-    /// [`invalidate_range`] to evict entries for changed lines.
-    line_keys: HashMap<usize, CacheKey>,
 }
 
 impl Default for LineCache {
@@ -356,8 +305,43 @@ impl LineCache {
             access_counter: 0,
             max_cache_entries: MIN_CACHE_ENTRIES,
             max_shaped_entries: MIN_SHAPED_ENTRIES,
-            line_keys: HashMap::new(),
         }
+    }
+
+    /// Read-only lookup for an already-cached galley (unwrapped or wrapped) without mutating LRU state.
+    #[must_use]
+    pub fn peek_galley(
+        &self,
+        line_content: &str,
+        font_id: &FontId,
+        color: Color32,
+        wrap_width: Option<f32>,
+    ) -> Option<Arc<Galley>> {
+        let key = match wrap_width {
+            Some(w) if w > 0.0 => CacheKey::new_wrapped(line_content, font_id, color, w),
+            _ => CacheKey::new(line_content, font_id, color),
+        };
+        self.cache.get(&key).map(|entry| Arc::clone(&entry.galley))
+    }
+
+    /// Read-only lookup for an already-cached syntax-highlighted galley.
+    #[must_use]
+    pub fn peek_galley_highlighted(
+        &self,
+        line_content: &str,
+        font_id: &FontId,
+        default_color: Color32,
+        syntax_theme_hash: u64,
+        wrap_width: Option<f32>,
+    ) -> Option<Arc<Galley>> {
+        let key = CacheKey::new_highlighted(
+            line_content,
+            font_id,
+            default_color,
+            syntax_theme_hash,
+            wrap_width,
+        );
+        self.cache.get(&key).map(|entry| Arc::clone(&entry.galley))
     }
 
     /// Gets a cached galley or creates a new one if not in cache.
@@ -809,27 +793,7 @@ impl LineCache {
     pub fn invalidate(&mut self) {
         self.cache.clear();
         self.shaped_cache.clear();
-        self.line_keys.clear();
         self.access_counter = 0;
-    }
-
-    /// Evicts cache entries for the line range `[start_line, end_line]`.
-    ///
-    /// Uses the reverse `line_keys` index (populated by [`register_line`])
-    /// to look up which `CacheKey` was last used for each affected line,
-    /// then removes that key from both the standard and shaped caches.
-    /// Lines outside the range — or lines not present in the index — are
-    /// left untouched, so unchanged regions keep their cache hits.
-    ///
-    /// After evicting, the affected entries in `line_keys` are removed so
-    /// the next render pass will re-register them with fresh keys.
-    pub fn invalidate_range(&mut self, start_line: usize, end_line: usize) {
-        for line in start_line..=end_line {
-            if let Some(key) = self.line_keys.remove(&line) {
-                self.cache.remove(&key);
-                self.shaped_cache.remove(&key);
-            }
-        }
     }
 
     /// Invalidates cached galleys for specific line content with given styling.
@@ -839,48 +803,6 @@ impl LineCache {
         let key = CacheKey::new(content, font_id, color);
         self.cache.remove(&key);
         self.shaped_cache.remove(&key);
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Line-index tracking
-    // ─────────────────────────────────────────────────────────────────────────────
-
-    /// Associates a line index with the `CacheKey` for its current content.
-    ///
-    /// Call this during the rendering loop after obtaining a galley so that
-    /// [`invalidate_range`] can later evict exactly the right entries.
-    /// Only visible lines need to be registered each frame.
-    pub fn register_line(
-        &mut self,
-        line_index: usize,
-        content: &str,
-        font_id: &FontId,
-        color: Color32,
-    ) {
-        let key = CacheKey::new(content, font_id, color);
-        self.line_keys.insert(line_index, key);
-    }
-
-    /// Associates a line index with the `CacheKey` for highlighted content.
-    pub fn register_line_highlighted(
-        &mut self,
-        line_index: usize,
-        content: &str,
-        font_id: &FontId,
-        color: Color32,
-        syntax_theme_hash: u64,
-        wrap_width: Option<f32>,
-    ) {
-        let key = CacheKey::new_highlighted(content, font_id, color, syntax_theme_hash, wrap_width);
-        self.line_keys.insert(line_index, key);
-    }
-
-    /// Clears the line-to-key index.
-    ///
-    /// Call this when line indices shift in bulk (e.g. after a large
-    /// insertion or deletion) so stale mappings don't cause spurious evictions.
-    pub fn clear_line_keys(&mut self) {
-        self.line_keys.clear();
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -913,12 +835,6 @@ impl LineCache {
     pub fn is_cached(&self, content: &str, font_id: &FontId, color: Color32) -> bool {
         let key = CacheKey::new(content, font_id, color);
         self.cache.contains_key(&key)
-    }
-
-    /// Returns how many line-to-key entries are currently tracked.
-    #[must_use]
-    pub fn tracked_lines(&self) -> usize {
-        self.line_keys.len()
     }
 }
 
@@ -1364,89 +1280,21 @@ mod tests {
         assert_eq!(cache.cache.len(), 300);
     }
 
-    // ── invalidate_range tests ────────────────────────────────────────────
+    // ── CacheKey structural field tests ──────────────────────────────────
 
     #[test]
-    fn test_register_and_invalidate_range() {
-        let mut cache = LineCache::new();
-
-        // Insert entries and register them
-        for i in 0..5u32 {
-            let content = format!("line {i}");
-            let key = test_key(&content);
-            cache.cache.insert(key, dummy_entry(i as u64));
-            cache.register_line(i as usize, &content, &FontId::default(), Color32::WHITE);
-        }
-        assert_eq!(cache.len(), 5);
-        assert_eq!(cache.tracked_lines(), 5);
-
-        // Invalidate range [1, 3]
-        cache.invalidate_range(1, 3);
-
-        assert_eq!(cache.len(), 2); // lines 0 and 4 remain
-        assert!(cache.cache.contains_key(&test_key("line 0")));
-        assert!(!cache.cache.contains_key(&test_key("line 1")));
-        assert!(!cache.cache.contains_key(&test_key("line 2")));
-        assert!(!cache.cache.contains_key(&test_key("line 3")));
-        assert!(cache.cache.contains_key(&test_key("line 4")));
-        assert_eq!(cache.tracked_lines(), 2); // 0 and 4
-    }
-
-    #[test]
-    fn test_invalidate_range_empty_is_noop() {
-        let mut cache = LineCache::new();
-        let key = test_key("test line");
-        cache.cache.insert(key, dummy_entry(1));
-        cache.register_line(5, "test line", &FontId::default(), Color32::WHITE);
-
-        // Invalidate range that doesn't overlap
-        cache.invalidate_range(0, 4);
-        assert_eq!(cache.len(), 1); // untouched
-    }
-
-    #[test]
-    fn test_invalidate_range_clears_shaped_cache_too() {
-        let mut cache = LineCache::new();
-
-        let content = "مرحبا";
+    fn test_cache_key_distinguishes_wrap_and_syntax_state() {
         let font = FontId::default();
-        let color = Color32::WHITE;
-        let key = CacheKey::new(content, &font, color);
+        let k_plain = CacheKey::new("fn main() {}", &font, Color32::WHITE);
+        let k_wrapped = CacheKey::new_wrapped("fn main() {}", &font, Color32::WHITE, 200.0);
+        let k_hl =
+            CacheKey::new_highlighted("fn main() {}", &font, Color32::WHITE, 42, Some(200.0));
 
-        cache.cache.insert(key, dummy_entry(1));
-        cache.shaped_cache.insert(key, dummy_shaped_entry(1));
-        cache.register_line(10, content, &font, color);
-
-        assert_eq!(cache.len(), 1);
-        assert_eq!(cache.shaped_len(), 1);
-
-        cache.invalidate_range(10, 10);
-
-        assert_eq!(cache.len(), 0);
-        assert_eq!(cache.shaped_len(), 0);
-    }
-
-    #[test]
-    fn test_invalidate_clears_line_keys() {
-        let mut cache = LineCache::new();
-        cache.register_line(0, "a", &FontId::default(), Color32::WHITE);
-        cache.register_line(1, "b", &FontId::default(), Color32::WHITE);
-        assert_eq!(cache.tracked_lines(), 2);
-
-        cache.invalidate();
-        assert_eq!(cache.tracked_lines(), 0);
-    }
-
-    #[test]
-    fn test_clear_line_keys() {
-        let mut cache = LineCache::new();
-        cache.register_line(0, "a", &FontId::default(), Color32::WHITE);
-        cache.register_line(1, "b", &FontId::default(), Color32::WHITE);
-        assert_eq!(cache.tracked_lines(), 2);
-
-        cache.clear_line_keys();
-        assert_eq!(cache.tracked_lines(), 0);
-        // Cache entries themselves are preserved
-        // (nothing was inserted in cache in this test)
+        assert_ne!(k_plain, k_wrapped);
+        assert_ne!(k_wrapped, k_hl);
+        assert_ne!(k_plain, k_hl);
+        assert_eq!(k_plain.wrap_width_bits, 0);
+        assert_ne!(k_wrapped.wrap_width_bits, 0);
+        assert_eq!(k_hl.syntax_state_hash, 42);
     }
 }

@@ -37,7 +37,7 @@ menu:
     preview_lock: "Lock Preview"
     fold_all_headings: "Fold All Headings"
     unfold_all_headings: "Unfold All Headings"
-  line_numbers: "Line Numbers"
+    line_numbers: "Line Numbers"
   help:
     label: "Help"
   tools:
@@ -75,7 +75,6 @@ format_toolbar:
   format_label: "Format"
   show_toolbar_tooltip: "Show formatting toolbar"
   hide_toolbar_tooltip: "Hide formatting toolbar"
-  show_side_panel_tooltip: "Show side panel"
   mermaid_menu: "Mermaid…"
   mermaid_entry_tooltip: "Insert a Mermaid diagram at the cursor"
   mermaid_flowchart: "Flowchart"
@@ -106,10 +105,6 @@ status:
   no_file: "No file open"
   vim_mode: "Vim editing mode (Esc = Normal, i = Insert)"
   cursor_position: "Ln %{line}, Col %{col}"
-  delimiter_tooltip: "Delimiter: %{delimiter}\n%{info}Click to change"
-  header_tooltip: "First row as headers: %{status}\n%{info}Click to change"
-  rainbow_tooltip: "Rainbow column coloring: %{status}\nClick to toggle"
-  encoding_tooltip: "File encoding: %{encoding}\n%{info}Click to change"
   encoding_heading: "File Encoding"
   recent_files_heading: "Recent Files"
   recent_folders_heading: "Recent Folders"
@@ -123,22 +118,22 @@ dialog:
     title: "Unsaved Changes"
     save: "Save"
     dont_save: "Don't Save"
-    encoding_change:
-      message: "Switching from %{current} to %{encoding} reloads the file from disk. Unsaved changes will be lost. Save before switching?"
-    reload_from_disk:
-      title: "Reload from disk?"
-      message: "Discard unsaved changes in this tab and replace it with the file on disk?"
-      confirm: "Reload"
-    lossy_encoding:
-      title: "Cannot save with this encoding"
-      message: "%{encoding} cannot represent every character in this document. Save it as UTF-8 instead? Nothing has been written yet."
-      save_utf8: "Save as UTF-8"
-    external_conflict:
-      title: "File changed on disk"
-      message: "%{path} was changed on disk by another program since it was opened or last saved. Choose how to proceed."
-      compare: "Compare with Disk"
-      save_as: "Save As..."
-      overwrite: "Overwrite"
+  encoding_change:
+    message: "Switching from %{current} to %{encoding} reloads the file from disk. Unsaved changes will be lost. Save before switching?"
+  reload_from_disk:
+    title: "Reload from disk?"
+    message: "Discard unsaved changes in this tab and replace it with the file on disk?"
+    confirm: "Reload"
+  lossy_encoding:
+    title: "Cannot save with this encoding"
+    message: "%{encoding} cannot represent every character in this document. Save it as UTF-8 instead? Nothing has been written yet."
+    save_utf8: "Save as UTF-8"
+  external_conflict:
+    title: "File changed on disk"
+    message: "%{path} was changed on disk by another program since it was opened or last saved. Choose how to proceed."
+    compare: "Compare with Disk"
+    save_as: "Save As..."
+    overwrite: "Overwrite"
   code_execution_consent:
     title: "Allow running code from this document?"
     body_intro: "Running a fenced snippet starts a real subprocess on your computer using your user privileges. MDOxide does not sandbox runners or filter network access."
@@ -150,7 +145,6 @@ dialog:
     cancel_tooltip: "Close without changing settings or running code (Esc)."
   confirm:
     cancel: "Cancel"
-    close: "Close"
   rename_untitled_tab:
     title: "Rename tab"
     hint: "Display name only (not a file path). Use Save As to save to disk."
@@ -197,8 +191,6 @@ dialog:
     page_numbers: "Include page numbers"
     use_theme_colors: "Use the active editor theme (otherwise print on white)"
     open_after_export: "Open the file after export"
-    allow_active_content: "Allow active content (scripts, iframes)"
-    allow_active_content_tooltip: "Pass raw HTML through. Enable only for documents you trust."
     export: "Export…"
   html_export:
     title: "Export to HTML"
@@ -208,9 +200,6 @@ dialog:
     image_embed_base64: "Embed as Base64"
     image_relative_paths: "Relative Paths"
     image_absolute_paths: "Absolute Paths"
-    image_embed_base64_desc: "Images embedded in HTML (standalone, larger file)"
-    image_relative_paths_desc: "Keep image paths relative to document"
-    image_absolute_paths_desc: "Convert to absolute file paths"
     theme_follow_editor: "Follow editor"
     theme_light: "Light"
     theme_dark: "Dark"
@@ -222,6 +211,8 @@ dialog:
     include_title: "Include document title heading"
     syntax_highlighting: "Syntax highlighting for code fences"
     open_after_export: "Open the file after export"
+    allow_active_content: "Allow active content (scripts, iframes)"
+    allow_active_content_tooltip: "Pass raw HTML through. Enable only for documents you trust."
     export: "Export…"
 settings:
   open_section: "Open settings section"
@@ -230,7 +221,6 @@ settings:
   title: "Settings"
   reset_all: "Reset All"
   reset_tooltip: "Reset all settings to defaults"
-  auto_save_hint: "Settings are saved automatically"
   default_view_hint: "View mode for new tabs (existing tabs retain their saved view mode)"
   font_size:
     small: "Small"
@@ -252,6 +242,7 @@ settings:
     lsp_enabled: "LSP (Language Servers)"
     lsp_enabled_tooltip: "Auto-detect and start language servers for code intelligence (requires servers on PATH)"
     title: "Editor"
+    enable_auto_save: "Enable Auto-Save by Default"
     font_family: "Font"
     rendered_font: "Rendered view font"
     rendered_font_same: "Same as editor"
@@ -266,16 +257,6 @@ settings:
     font_not_found: "⚠ Font not found on system"
     cjk_preference: "CJK Regional Preference"
     cjk_preference_hint: "Choose which CJK font takes priority for regional glyph variants"
-    cjk_auto: "Auto (System Locale)"
-    cjk_auto_desc: "Use system locale to determine CJK font priority"
-    cjk_korean: "Korean (한국어)"
-    cjk_korean_desc: "Prioritize Korean glyph variants"
-    cjk_simplified_chinese: "Simplified Chinese (简体中文)"
-    cjk_simplified_chinese_desc: "Prioritize Simplified Chinese glyph variants"
-    cjk_traditional_chinese: "Traditional Chinese (繁體中文)"
-    cjk_traditional_chinese_desc: "Prioritize Traditional Chinese glyph variants"
-    cjk_japanese: "Japanese (日本語)"
-    cjk_japanese_desc: "Prioritize Japanese glyph variants"
     complex_scripts: "Additional Scripts"
     complex_scripts_hint: "Pre-select fonts for Arabic, Bengali, Devanagari, Thai, Hebrew, Tamil, Georgian, Armenian, Ethiopic, and other scripts. Fonts load on-demand when files with those scripts are opened."
     complex_script_default: "Default (System)"
@@ -311,7 +292,6 @@ settings:
     default_language: "Default Language"
     default_language_hint: "Language for syntax highlighting in unsaved/new documents when no language is detected from the file path"
     default_language_auto: "Auto (none)"
-    sync_scroll_tooltip: "Keep scroll position aligned in Split view and when switching Raw ↔ Rendered (Ctrl+E)"
     use_spaces: "Use Spaces for Indentation"
     use_spaces_tooltip: "Use spaces instead of tabs for indentation"
     vim_mode: "Vim Mode"
@@ -361,7 +341,6 @@ settings:
     header_spacing: "Header Spacing"
     header_spacing_hint: "Vertical spacing between headings (H1-H6) in rendered view"
   preview:
-    sync_scroll: "Sync Scroll"
     split_sync_scroll: "Sync"
     split_sync_scroll_tooltip: "Keep the raw editor and rendered preview aligned while scrolling (split view)"
     split_sync_bidirectional: "2-way"
@@ -459,8 +438,6 @@ settings:
     auto_focus_desc: "Automatically switch to terminal when it starts waiting for input"
     focus_on_prompt: "Focus Terminal on Prompt"
     focus_on_prompt_tooltip: "Automatically focus a terminal when it transitions from running to waiting for input"
-    font_size_format: "%{size}px"
-    opacity_format: "%{value}%"
 
 # Find and Replace panel
 find:
@@ -595,7 +572,6 @@ about:
       timeline: "Timelines list dated titles along a horizontal axis."
       gitgraph: "Git graph shows commits and branches in a linearized history view."
   description: "A fast, lightweight text editor for Markdown, JSON, and more."
-  close_hint: "Press F1 or Escape to close"
   # Links section
   links: "Links"
   github_label: "GitHub:"
@@ -849,16 +825,6 @@ tree_viewer:
   large_file_warning: "File is large (%{size} MB). Showing raw content."
 
 # Git integration
-git:
-  modified: "modified"
-  deleted: "deleted"
-  renamed: "renamed"
-  untracked: "untracked"
-  staged: "staged"
-  tracked: "tracked"
-  staged_modified: "staged with changes"
-  ignored: "ignored"
-  conflict: "conflict"
 
 # Accessibility
 a11y:
@@ -907,9 +873,8 @@ widgets:
     edit_tooltip: "Edit code"
     run_label: "Run"
     run_tooltip: "Runs this snippet as a subprocess (Editor → Code execution). Focus with Tab alongside Edit and Copy."
-    run_finished: "Run finished:\n{output}"
-    run_failed: "Run failed:\n{error}"
-    run_output_heading: "Output"
+    run_finished: "Run finished:\n%{output}"
+    run_failed: "Run failed:\n%{error}"
     run_status_running: "Running"
     run_status_success: "Exit 0"
     run_status_failure: "Exit %{code}"
@@ -938,17 +903,14 @@ widgets:
     delete_column: "Delete column %{index}"
     align_label: "Align:"
     align_none: "No alignment"
-    delete_row: "Delete row"
     add_row_tooltip: "Add a new row"
     add_column_tooltip: "Add a new column"
-    alignment_tooltip: "%{alignment} (click to cycle)"
   list:
     decrease_level: "Decrease level"
     increase_level: "Increase level"
     remove_item: "Remove item"
     add_item: "+ Add item"
   link:
-    edit: "Edit link"
     open: "🔗 Open"
     copy: "📋 Copy"
     text_label: "Text:"
@@ -1042,38 +1004,15 @@ time:
 
 # Tooltips
 tooltip:
-  fullscreen_exit: "Exit Fullscreen (F10 or Esc)"
-  fullscreen_enter: "Fullscreen (F10)"
   settings: "Settings (Ctrl+,)"
   recent_items: "Click for recent files & folders\nShift+Click to open in background"
   about_help: "About / Help (F1)"
-  git_branch: "Current Git branch"
   new_tab: "New tab"
 
 # Ribbon toolbar additions
 ribbon:
-  new_tooltip: "New (%{shortcut}+N)"
-  open_file_tooltip: "Open File (%{shortcut}+O)"
-  open_folder_tooltip: "Open Folder (%{shortcut}+Shift+O)"
-  close_workspace: "Close Workspace"
-  search_in_files_tooltip: "Search in Files (%{shortcut}+Shift+F)"
-  quick_switcher_tooltip: "Quick File Switcher (%{shortcut}+P)"
-  save_tooltip: "Save (%{shortcut}+S)"
-  save_as_tooltip: "Save As (%{shortcut}+Shift+S)"
-  find_replace_tooltip: "Find/Replace (%{shortcut}+F)"
-  toggle_terminal_tooltip: "Toggle Terminal (%{shortcut}+`)"
-  pipeline_tooltip: "%{label} (%{shortcut}+Shift+L)"
   format_document: "Format Document (Pretty-print)"
   validate_syntax: "Validate Syntax"
-  pipeline: "Live Pipeline..."
-  hide_info_panel: "Hide Info Panel"
-  show_info_panel: "Show Info Panel"
-  toggle_outline: "Toggle Outline"
-  copy_html_tooltip: "Copy rendered HTML to clipboard"
-  export_pdf: "Export as PDF"
-  print_preview: "Print preview..."
-  coming_soon: "Coming soon"
-  heading_level: "Heading %{level}"
 
 # Welcome page (first launch)
 welcome:
@@ -1101,6 +1040,7 @@ welcome:
 terminal:
   not_found: "Terminal not found"
   fallback_title: "Terminal"
+  new_terminal: "New Terminal"
   new_terminal_here: "New Terminal Here"
   maximize_active_pane: "Maximize Active Pane"
   pop_out: "Pop out terminal"
@@ -1127,7 +1067,6 @@ terminal:
   restore: "Restore ⤢"
   process_exited: "Terminal '%{title}' process exited"
   tab_name: "Tab %{index}"
-  floating_title: "#%{index} %{title}"
   shell:
     powershell: "PowerShell"
     cmd: "CMD"
@@ -1154,12 +1093,6 @@ terminal:
     terminal_layout: "Terminal Layout"
     mdoxide_workspace: "MDOxide Workspace"
   error:
-    shell_not_found: "Check that the shell is installed and the path is correct"
-    pty_failed: "PTY allocation failed. Try closing other terminals or restarting the app"
-    permission_denied: "Permission denied. Check that you have access to run the shell"
-    io_failed: "Terminal I/O failed. Try closing and reopening the terminal"
-    layout_failed: "Failed to modify terminal layout"
-    unexpected: "An unexpected error occurred. Try restarting the terminal"
     format: "Terminal: %{operation} — %{hint}"
 
 # Productivity panel
@@ -1168,7 +1101,6 @@ productivity:
   workspace_hint: "Open a workspace to enable task and note persistence"
   tasks:
     title: "Tasks"
-    progress: "%{completed}/%{total} completed"
     input_hint: "Type task or - [ ] task..."
     add: "Add"
     tip: "Tip: Use - [ ] for checkbox, ! or !! for priority"
@@ -1182,8 +1114,6 @@ productivity:
     break_label: "Break"
   pomodoro:
     title: "Pomodoro Timer"
-    work: "Work: %{time}"
-    break_label: "Break: %{time}"
     ready: "Ready"
     cycles: "Cycles: %{count}"
     stop: "Stop"
@@ -1192,7 +1122,6 @@ productivity:
   notes:
     title: "Quick Notes"
     name_label: "Name:"
-    note_label: "Note:"
     confirm_rename: "Confirm rename"
     cancel_rename: "Cancel rename"
     new_note: "New note"
@@ -1203,14 +1132,12 @@ productivity:
     dock: "Dock"
     dock_tooltip: "Dock into outline panel"
     close_hint: "(× also docks)"
-    ok: "Ok"
     confirm: "Confirm?"
     empty_name: "Note name cannot be empty"
     duplicate_name: "A note with that name already exists"
 
 # Echo/AI placeholder (development)
 echo:
-  title: "Echo Demo (AI Panel Placeholder)"
   prompt: "This demonstrates async workers. Type a message:"
   responses: "Responses (100ms delay):"
   replacement_note: "This panel will be replaced with AI chat in Phase 8."
@@ -1264,7 +1191,6 @@ file_dialog:
     toml: "TOML Files"
     csv_tsv: "CSV/TSV Files"
     all: "All Files"
-    html: "HTML Files"
 
 command_palette:
   input_hint: "Type a command..."

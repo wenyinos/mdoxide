@@ -352,19 +352,16 @@ impl<'a> DelimiterMatcher<'a> {
             return true; // Start of text = opening
         }
 
-        let bytes = self.text.as_bytes();
-
-        // Check previous character
-        let prev_byte = if byte_pos > 0 {
-            Some(bytes[byte_pos - 1])
-        } else {
-            None
-        };
+        // Check previous character (UTF-8 safe for multi-byte punctuation like CJK)
+        let prev_char = self
+            .text
+            .get(..byte_pos)
+            .and_then(|prefix| prefix.chars().next_back());
 
         // Opening emphasis is typically preceded by whitespace or punctuation
-        match prev_byte {
-            Some(b) if (b as char).is_whitespace() => true,
-            Some(b) if is_punctuation(b as char) => true,
+        match prev_char {
+            Some(c) if c.is_whitespace() => true,
+            Some(c) if is_punctuation(c) => true,
             None => true,
             _ => false, // Preceded by alphanumeric = likely closing
         }
@@ -499,10 +496,32 @@ fn is_char_boundary(bytes: &[u8], pos: usize) -> bool {
 
 /// Check if a character is punctuation (for emphasis detection).
 fn is_punctuation(ch: char) -> bool {
-    matches!(
-        ch,
-        '.' | ',' | '!' | '?' | ';' | ':' | '-' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\''
-    )
+    ch.is_ascii_punctuation()
+        || matches!(
+            ch,
+            '。' | '，'
+                | '、'
+                | '；'
+                | '：'
+                | '？'
+                | '！'
+                | '（'
+                | '）'
+                | '【'
+                | '】'
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '《'
+                | '》'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
+                | '—'
+                | '…'
+        )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

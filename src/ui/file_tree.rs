@@ -280,120 +280,116 @@ impl FileTreePanel {
         // Calculate row height for consistent sizing
         let row_height = 20.0;
 
-        // Allocate space for the entire row first to detect hover
+        // Allocate space for the entire row first to detect hover and visibility
         let row_width = ui.available_width();
         let (row_rect, row_response) =
             ui.allocate_exact_size(Vec2::new(row_width, row_height), Sense::click());
 
-        // Active document row first, then hover feedback.
-        if is_active {
-            ui.painter().rect_filled(row_rect, 2.0, active_bg);
-        } else if row_response.hovered() {
-            ui.painter().rect_filled(row_rect, 2.0, hover_bg);
-        }
-        if row_response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
+        // Skip painting/interaction work for rows scrolled outside the viewport clip rect
+        if ui.is_rect_visible(row_rect) {
+            // Active document row first, then hover feedback.
+            if is_active {
+                ui.painter().rect_filled(row_rect, 2.0, active_bg);
+            } else if row_response.hovered() {
+                ui.painter().rect_filled(row_rect, 2.0, hover_bg);
+            }
+            if row_response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
 
-        // Indent guides make deep folders easier to scan.
-        for level in 1..=depth {
-            let guide_x = row_rect.left() + level as f32 * INDENT_PER_LEVEL - 6.0;
-            ui.painter().line_segment(
-                [
-                    egui::pos2(guide_x, row_rect.top() + 3.0),
-                    egui::pos2(guide_x, row_rect.bottom() - 3.0),
-                ],
-                egui::Stroke::new(1.0, text_color.gamma_multiply(0.12)),
-            );
-        }
-        if is_active {
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(
-                    egui::pos2(row_rect.left() + indent, row_rect.top() + 2.0),
-                    egui::vec2(2.0, row_rect.height() - 4.0),
-                ),
-                1.0,
-                ui.visuals().hyperlink_color,
-            );
-        }
+            // Indent guides make deep folders easier to scan.
+            for level in 1..=depth {
+                let guide_x = row_rect.left() + level as f32 * INDENT_PER_LEVEL - 6.0;
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(guide_x, row_rect.top() + 3.0),
+                        egui::pos2(guide_x, row_rect.bottom() - 3.0),
+                    ],
+                    egui::Stroke::new(1.0, text_color.gamma_multiply(0.12)),
+                );
+            }
+            if is_active {
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(
+                        egui::pos2(row_rect.left() + indent, row_rect.top() + 2.0),
+                        egui::vec2(2.0, row_rect.height() - 4.0),
+                    ),
+                    1.0,
+                    ui.visuals().hyperlink_color,
+                );
+            }
 
-        // Now render the row content on top of the background
-        let mut content_pos = row_rect.left_top() + Vec2::new(indent + 4.0, 2.0);
+            // Now render the row content on top of the background
+            let mut content_pos = row_rect.left_top() + Vec2::new(indent + 4.0, 2.0);
 
-        // Expand/collapse arrow for directories
-        if is_dir {
-            let arrow = if node.is_expanded {
-                CARET_DOWN
-            } else {
-                CARET_RIGHT
-            };
+            // Expand/collapse arrow for directories
+            if is_dir {
+                let arrow = if node.is_expanded {
+                    CARET_DOWN
+                } else {
+                    CARET_RIGHT
+                };
+                ui.painter().text(
+                    content_pos + Vec2::new(0.0, 0.0),
+                    egui::Align2::LEFT_TOP,
+                    arrow,
+                    phosphor_font(10.0),
+                    text_color,
+                );
+            }
+            content_pos.x += 14.0; // Space for arrow
+
+            // Icon
+            let icon = node.icon();
             ui.painter().text(
-                content_pos + Vec2::new(0.0, 0.0),
+                content_pos,
                 egui::Align2::LEFT_TOP,
-                arrow,
-                phosphor_font(10.0),
+                icon,
+                phosphor_font(14.0),
+                if is_dir {
+                    ui.visuals().hyperlink_color
+                } else {
+                    text_color
+                },
+            );
+            content_pos.x += 18.0; // Space for icon
+
+            ui.painter().text(
+                content_pos,
+                egui::Align2::LEFT_TOP,
+                &node.name,
+                egui::FontId::proportional(12.0),
                 text_color,
             );
-        }
-        content_pos.x += 14.0; // Space for arrow
 
-        // Icon
-        let icon = node.icon();
-        ui.painter().text(
-            content_pos,
-            egui::Align2::LEFT_TOP,
-            icon,
-            phosphor_font(14.0),
-            if is_dir {
-                ui.visuals().hyperlink_color
-            } else {
-                text_color
-            },
-        );
-        content_pos.x += 18.0; // Space for icon
+            // Handle click
+            if row_response.clicked() {
+                if is_dir {
+                    // Toggle expansion for directories
+                    output.path_toggled = Some(node.path.clone());
 
-        ui.painter().text(
-            content_pos,
-            egui::Align2::LEFT_TOP,
-            &node.name,
-            egui::FontId::proportional(12.0),
-            text_color,
-        );
-
-        // Handle click
-        if row_response.clicked() {
-            if is_dir {
-                // Toggle expansion for directories
-                output.path_toggled = Some(node.path.clone());
-
-                // If expanding and needs loading, signal that
-                if !node.is_expanded && needs_loading {
-                    output.needs_loading = Some(node.path.clone());
+                    // If expanding and needs loading, signal that
+                    if !node.is_expanded && needs_loading {
+                        output.needs_loading = Some(node.path.clone());
+                    }
+                } else {
+                    // Open file for files
+                    output.file_clicked = Some(node.path.clone());
                 }
-            } else {
-                // Open file for files
-                output.file_clicked = Some(node.path.clone());
             }
+
+            row_response.clone().on_hover_text(&node.name);
+
+            row_response.context_menu(|ui| {
+                self.render_context_menu(ui, node, output);
+            });
         }
-
-        row_response.clone().on_hover_text(&node.name);
-
-        row_response.context_menu(|ui| {
-            self.render_context_menu(ui, node, output);
-        });
 
         // Render children if expanded (only for loaded directories)
         if let FileTreeNodeKind::Directory { children } = &node.kind {
             if node.is_expanded {
                 for child in children {
-                    self.render_tree_node(
-                        ui,
-                        child,
-                        depth + 1,
-                        is_dark,
-                        active_path,
-                        output,
-                    );
+                    self.render_tree_node(ui, child, depth + 1, is_dark, active_path, output);
                 }
             }
         }

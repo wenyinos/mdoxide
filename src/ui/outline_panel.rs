@@ -8,11 +8,12 @@ use crate::config::OutlinePanelSide;
 use crate::editor::{DocumentOutline, DocumentStats, OutlineItem, OutlineType, StructuredStats};
 use crate::theme::accent;
 use crate::ui::backlinks_panel::BacklinksPanel;
-use crate::ui::file_tree::{FileTreeOutput, FileTreePanel};
 use crate::ui::docked_sidebar::{self, DockedSidebarEdge};
+use crate::ui::file_tree::{FileTreeOutput, FileTreePanel};
 use crate::ui::frontmatter_panel::FrontmatterPanel;
 use crate::ui::phosphor_icons::{
-    phosphor_font, phosphor_rich_text, CARET_DOWN, CARET_RIGHT, CHART_BAR, FOLDER, LINK, LIST, MAGNIFYING_GLASS, NOTE_PENCIL, TIMER, X,
+    phosphor_font, phosphor_rich_text, CARET_DOWN, CARET_RIGHT, CHART_BAR, FOLDER, LINK, LIST,
+    MAGNIFYING_GLASS, NOTE_PENCIL, TIMER, X,
 };
 use crate::ui::productivity_panel::ProductivityPanel;
 use eframe::egui::{self, Color32, FontId, Response, RichText, ScrollArea, Sense, Ui, Vec2};
@@ -1456,22 +1457,9 @@ fn paint_tab_label(ui: &Ui, rect: egui::Rect, icon: &str, label: &str, color: Co
     );
 }
 
-/// Truncate text to fit within a given width.
+/// Truncate text to fit within a given width (CJK wide-character aware).
 fn truncate_text(text: &str, max_width: f32, font_size: f32) -> String {
-    // Estimate character width (rough approximation)
-    let char_width = font_size * 0.55;
-    let max_chars = (max_width / char_width) as usize;
-
-    // Use char count for proper UTF-8 handling (Korean, Chinese, Japanese, etc.)
-    let char_count = text.chars().count();
-
-    if char_count <= max_chars || max_chars < 4 {
-        text.to_string()
-    } else {
-        // Take characters (not bytes) to avoid splitting multi-byte characters
-        let truncated: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-        format!("{}…", truncated)
-    }
+    crate::ui::icons::truncate_text_cjk(text, max_width, font_size)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

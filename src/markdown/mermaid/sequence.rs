@@ -185,8 +185,14 @@ pub fn parse_sequence_diagram(source: &str) -> Result<SequenceDiagram, String> {
             if parts.get(1) == Some(&"off") {
                 autonumber = None;
             } else {
-                let start = parts.get(1).and_then(|value| value.parse().ok()).unwrap_or(1);
-                let step = parts.get(2).and_then(|value| value.parse().ok()).unwrap_or(1);
+                let start = parts
+                    .get(1)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(1);
+                let step = parts
+                    .get(2)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(1);
                 autonumber = Some((start, step.max(1)));
                 next_number = start;
             }

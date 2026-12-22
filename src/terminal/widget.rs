@@ -125,8 +125,11 @@ impl<'a> TerminalWidget<'a> {
         let mut output = TerminalWidgetOutput::default();
 
         let char_size = self.char_size(ui);
-        // Lock screen once
-        let mut screen = self.screen.lock().unwrap();
+        // Lock screen once (dropped before any clipboard I/O)
+        let mut screen = match self.screen.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
         let (cols, rows) = screen.size();
         let scrollback_len = screen.scrollback_len();
 
@@ -237,13 +240,15 @@ impl<'a> TerminalWidget<'a> {
             }
         }
 
+        // Defer clipboard I/O until after `screen` lock is dropped
+        let mut pending_copy_text: Option<String> = None;
+        let mut pending_clipboard_paste = false;
+
         // Handle auto-copy on selection release
         if self.copy_on_select && response.drag_stopped() {
             if let Some(text) = screen.get_selected_text() {
-                if let Ok(mut clipboard) = Clipboard::new() {
-                    let _ = clipboard.set_text(&text);
-                }
-                output.copy_text = Some(text);
+                output.copy_text = Some(text.clone());
+                pending_copy_text = Some(text);
             }
         }
 
@@ -272,9 +277,9 @@ impl<'a> TerminalWidget<'a> {
         // Bottom of scrollbar = newest output (offset = 0).
 
         let total_content_lines = scrollback_len + rows as usize;
-        if total_content_lines > rows as usize {
+        if total_content_lines > rows as usize && scrollbar_rect.height() > 1.0 {
             // Draw scrollbar background
-            let scrollbar_bg = Color32::from_rgba_premultiplied(
+            let scrollbar_bg = Color32::from_rgba_unmultiplied(
                 self.theme.background.r(),
                 self.theme.background.g(),
                 self.theme.background.b(),
@@ -283,17 +288,10 @@ impl<'a> TerminalWidget<'a> {
             ui.painter().rect_filled(scrollbar_rect, 0.0, scrollbar_bg);
 
             // Calculate handle
-            // handle_height / track_height = viewport_height / total_height
             let viewport_ratio = (rows as f32 / total_content_lines as f32).clamp(0.05, 1.0);
-            let handle_height = (scrollbar_rect.height() * viewport_ratio).max(20.0);
-
-            // Position:
-            // offset 0 (newest) -> bottom
-            // offset max (oldest) -> top
-            // wait, usually scrollbar top = 0 (top of file).
-            // Here line 0 is top of scrollback.
-            // Current viewport starts at `start_line`.
-            // Ratio = start_line / (total - viewport)
+            let handle_height = (scrollbar_rect.height() * viewport_ratio)
+                .max(20.0)
+                .min(scrollbar_rect.height());
 
             let max_start_line = total_content_lines.saturating_sub(rows as usize);
             let current_pos_ratio = if max_start_line > 0 {
@@ -302,7 +300,7 @@ impl<'a> TerminalWidget<'a> {
                 1.0
             };
 
-            let track_len = scrollbar_rect.height() - handle_height;
+            let track_len = (scrollbar_rect.height() - handle_height).max(0.0);
             let handle_y = scrollbar_rect.top() + (current_pos_ratio * track_len);
 
             let handle_rect = Rect::from_min_size(
@@ -312,14 +310,14 @@ impl<'a> TerminalWidget<'a> {
 
             // Draw handle
             let handle_color = if scrollbar_response.dragged() || scrollbar_response.hovered() {
-                Color32::from_rgba_premultiplied(
+                Color32::from_rgba_unmultiplied(
                     self.theme.foreground.r(),
                     self.theme.foreground.g(),
                     self.theme.foreground.b(),
                     150,
                 )
             } else {
-                Color32::from_rgba_premultiplied(
+                Color32::from_rgba_unmultiplied(
                     self.theme.foreground.r(),
                     self.theme.foreground.g(),
                     self.theme.foreground.b(),
@@ -329,16 +327,13 @@ impl<'a> TerminalWidget<'a> {
 
             ui.painter().rect_filled(handle_rect, 6.0, handle_color);
 
-            // Handle drag
-            if scrollbar_response.dragged() {
+            // Handle drag (guard against zero track_len on very short panes)
+            if scrollbar_response.dragged() && track_len > f32::EPSILON {
                 if let Some(pointer_pos) = ui.ctx().pointer_interact_pos() {
                     let rel_y = pointer_pos.y - scrollbar_rect.top() - (handle_height / 2.0);
                     let ratio = (rel_y / track_len).clamp(0.0, 1.0);
 
-                    // Convert ratio back to start_line, then to offset
                     let new_start_line = (ratio * max_start_line as f32).round() as usize;
-                    // start_line = (total - offset) - rows
-                    // offset = total - rows - start_line
                     let new_offset = total_content_lines
                         .saturating_sub(rows as usize)
                         .saturating_sub(new_start_line);
@@ -353,23 +348,18 @@ impl<'a> TerminalWidget<'a> {
 
         // Handle keyboard input
         if output.has_focus {
-            self.handle_keyboard_input(ui, &mut screen, &mut output);
-        } else {
-            // Debug: log why we don't have focus
-            if self.focused {
-                // log::warn!("Terminal: self.focused=true but response.has_focus()=false");
+            let (kb_copy, kb_paste) = self.handle_keyboard_input(ui, &mut screen, &mut output);
+            if let Some(text) = kb_copy {
+                pending_copy_text = Some(text);
+            }
+            if kb_paste {
+                pending_clipboard_paste = true;
             }
         }
 
-        // Right-click to paste (instant paste, no menu)
+        // Right-click to paste (deferred until screen lock is released)
         if response.secondary_clicked() {
-            if let Ok(mut clipboard) = Clipboard::new() {
-                if let Ok(text) = clipboard.get_text() {
-                    if !text.is_empty() {
-                        output.input.extend_from_slice(text.as_bytes());
-                    }
-                }
-            }
+            pending_clipboard_paste = true;
         }
 
         // Render the terminal
@@ -380,16 +370,37 @@ impl<'a> TerminalWidget<'a> {
             self.render_cursor(ui, terminal_rect, &screen, char_size);
         }
 
+        // Release screen lock before performing blocking clipboard I/O
+        drop(screen);
+
+        if let Some(text) = pending_copy_text {
+            if let Ok(mut clipboard) = Clipboard::new() {
+                let _ = clipboard.set_text(&text);
+            }
+        }
+        if pending_clipboard_paste {
+            if let Ok(mut clipboard) = Clipboard::new() {
+                if let Ok(text) = clipboard.get_text() {
+                    if !text.is_empty() {
+                        output.input.extend_from_slice(text.as_bytes());
+                    }
+                }
+            }
+        }
+
         output
     }
 
     /// Handle keyboard input and convert to terminal bytes.
+    /// Returns `(pending_copy_text, pending_clipboard_paste)` to run outside the screen lock.
     fn handle_keyboard_input(
         &self,
         ui: &Ui,
         screen: &mut TerminalScreen,
         output: &mut TerminalWidgetOutput,
-    ) {
+    ) -> (Option<String>, bool) {
+        let mut pending_copy: Option<String> = None;
+        let mut pending_paste = false;
         let ctx = ui.ctx();
 
         // 1. Gather abstract events (Copy/Cut/Paste)
@@ -470,7 +481,7 @@ impl<'a> TerminalWidget<'a> {
 
         // Paste
         if !paste_content.is_empty() || ctrl_shift_v_pressed || ctrl_v_pressed {
-            // Prioritize explicit paste content, then clipboard fetch
+            // Prioritize explicit paste content, then defer clipboard fetch outside screen lock
             if !paste_content.is_empty() {
                 for text in &paste_content {
                     if !text.is_empty() {
@@ -478,14 +489,7 @@ impl<'a> TerminalWidget<'a> {
                     }
                 }
             } else {
-                // Fetch from clipboard
-                if let Ok(mut clipboard) = Clipboard::new() {
-                    if let Ok(text) = clipboard.get_text() {
-                        if !text.is_empty() {
-                            output.input.extend_from_slice(text.as_bytes());
-                        }
-                    }
-                }
+                pending_paste = true;
             }
         }
 
@@ -499,16 +503,12 @@ impl<'a> TerminalWidget<'a> {
 
         if ctrl_shift_c_pressed {
             if let Some(text) = &selection_text {
-                if let Ok(mut clipboard) = Clipboard::new() {
-                    let _ = clipboard.set_text(text);
-                }
+                pending_copy = Some(text.clone());
                 output.copy_text = Some(text.clone());
             }
         } else if copy_requested || ctrl_c_pressed {
             if let Some(text) = &selection_text {
-                if let Ok(mut clipboard) = Clipboard::new() {
-                    let _ = clipboard.set_text(text);
-                }
+                pending_copy = Some(text.clone());
                 output.copy_text = Some(text.clone());
             } else {
                 sigint_requested = true;
@@ -520,9 +520,7 @@ impl<'a> TerminalWidget<'a> {
         // - Else: Send Ctrl+X (0x18)
         if cut_requested || ctrl_x_pressed {
             if let Some(text) = &selection_text {
-                if let Ok(mut clipboard) = Clipboard::new() {
-                    let _ = clipboard.set_text(text);
-                }
+                pending_copy = Some(text.clone());
             } else {
                 output.input.push(0x18);
             }
@@ -587,6 +585,8 @@ impl<'a> TerminalWidget<'a> {
                 }
             });
         });
+
+        (pending_copy, pending_paste)
     }
 
     /// Convert a key press to terminal escape sequence bytes.
@@ -751,10 +751,10 @@ impl<'a> TerminalWidget<'a> {
     ) {
         let painter = ui.painter();
 
-        // Draw background with opacity
+        // Draw background with opacity (unmultiplied to avoid washing out dark themes)
         let mut bg_color = self.theme.background;
         if self.opacity < 1.0 {
-            bg_color = Color32::from_rgba_premultiplied(
+            bg_color = Color32::from_rgba_unmultiplied(
                 bg_color.r(),
                 bg_color.g(),
                 bg_color.b(),
@@ -763,9 +763,10 @@ impl<'a> TerminalWidget<'a> {
         }
         painter.rect_filled(rect, 0.0, bg_color);
 
-        // Draw breathing indicator if waiting
+        // Draw breathing indicator if waiting (throttled repaint instead of every-frame spin)
         if self.is_waiting {
-            ui.ctx().request_repaint(); // Continuous repaint for animation
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
             let time = ui.input(|i| i.time);
             let alpha = (time * 3.0).sin().abs() * 0.4 + 0.1; // 0.1 to 0.5
             let color = Color32::from_rgba_unmultiplied(
@@ -803,7 +804,15 @@ impl<'a> TerminalWidget<'a> {
         let start = end.saturating_sub(rows);
         let font_id = crate::fonts::terminal_font_id(self.font_size);
 
-        // Render each cell
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        struct SpanStyle {
+            fg: Color32,
+            underline: bool,
+            strikethrough: bool,
+            italic: bool,
+        }
+
+        // Render each row using coalesced background rects and a single LayoutJob per row
         for row_idx in 0..rows {
             let y = rect.top() + (row_idx as f32 * char_size.y);
             let line_index = start + row_idx;
@@ -817,6 +826,10 @@ impl<'a> TerminalWidget<'a> {
                 continue;
             };
 
+            // Pass 1: coalesce horizontal background runs and find last visible foreground cell
+            let mut bg_run: Option<(f32, f32, Color32)> = None;
+            let mut last_visible_col: Option<usize> = None;
+
             for (col_idx, cell) in row.iter().enumerate() {
                 if cell.wide_continuation {
                     continue;
@@ -828,10 +841,7 @@ impl<'a> TerminalWidget<'a> {
                 } else {
                     char_size.x
                 };
-                let cell_rect =
-                    Rect::from_min_size(egui::pos2(x, y), Vec2::new(cell_w, char_size.y));
 
-                // Check if cell is selected (for wide chars, selected if either column is in range)
                 let is_selected = if let Some((sel_start, sel_end)) = selection {
                     let col_end = if cell.wide { col_idx + 1 } else { col_idx };
                     if line_index > sel_start.1 && line_index < sel_end.1 {
@@ -849,7 +859,6 @@ impl<'a> TerminalWidget<'a> {
                     false
                 };
 
-                // Draw cell background
                 let mut bg = cell.bg.to_egui(
                     false,
                     &self.theme.ansi_colors,
@@ -857,98 +866,168 @@ impl<'a> TerminalWidget<'a> {
                     self.theme.background,
                 );
 
-                if is_selected {
-                    bg = self.theme.selection_bg;
-                }
-
-                if bg != Color32::TRANSPARENT {
-                    if bg == self.theme.background && self.opacity < 1.0 {
-                        bg = bg_color;
-                    }
-                    painter.rect_filled(cell_rect, 0.0, bg);
-                }
-
-                // Draw character
-                if cell.character != ' ' || is_selected {
-                    let mut fg = cell.fg.to_egui(
+                if cell.attrs.reverse && !is_selected {
+                    bg = cell.fg.to_egui(
                         true,
                         &self.theme.ansi_colors,
                         self.theme.foreground,
                         self.theme.background,
                     );
-
-                    if cell.attrs.dim {
-                        fg = Color32::from_rgba_unmultiplied(
-                            fg.r(),
-                            fg.g(),
-                            fg.b(),
-                            (fg.a() as f32 * 0.5) as u8,
-                        );
-                    }
-                    if cell.attrs.reverse {
-                        let temp_bg = cell.bg.to_egui(
-                            false,
-                            &self.theme.ansi_colors,
-                            self.theme.foreground,
-                            self.theme.background,
-                        );
-                        if temp_bg != Color32::TRANSPARENT {
-                            fg = temp_bg;
-                        } else {
-                            fg = self.theme.background;
-                        }
-                        if !is_selected {
-                            painter.rect_filled(
-                                cell_rect,
-                                0.0,
-                                cell.fg.to_egui(
-                                    true,
-                                    &self.theme.ansi_colors,
-                                    self.theme.foreground,
-                                    self.theme.background,
-                                ),
-                            );
-                        }
-                    }
-                    if cell.attrs.hidden {
-                        fg = bg_color;
-                    }
-
-                    let font = if cell.attrs.bold {
-                        crate::fonts::terminal_font_id(self.font_size)
-                    } else {
-                        font_id.clone()
-                    };
-
-                    painter.text(
-                        egui::pos2(x, y),
-                        egui::Align2::LEFT_TOP,
-                        cell.character,
-                        font,
-                        fg,
-                    );
-
-                    // Draw underline spanning full cell width
-                    if cell.attrs.underline {
-                        let underline_y = y + char_size.y - 2.0;
-                        painter.line_segment(
-                            [
-                                egui::pos2(x, underline_y),
-                                egui::pos2(x + cell_w, underline_y),
-                            ],
-                            egui::Stroke::new(1.0, fg),
-                        );
-                    }
-
-                    // Draw strikethrough spanning full cell width
-                    if cell.attrs.strikethrough {
-                        let strike_y = y + char_size.y / 2.0;
-                        painter.line_segment(
-                            [egui::pos2(x, strike_y), egui::pos2(x + cell_w, strike_y)],
-                            egui::Stroke::new(1.0, fg),
-                        );
-                    }
                 }
+
+                if is_selected {
+                    bg = self.theme.selection_bg;
+                } else if bg == self.theme.background && self.opacity < 1.0 {
+                    bg = bg_color;
+                }
+
+                if bg != Color32::TRANSPARENT {
+                    match bg_run {
+                        Some((run_x, run_w, run_color))
+                            if run_color == bg && (run_x + run_w - x).abs() < 0.5 =>
+                        {
+                            bg_run = Some((run_x, run_w + cell_w, run_color));
+                        }
+                        Some((run_x, run_w, run_color)) => {
+                            painter.rect_filled(
+                                Rect::from_min_size(
+                                    egui::pos2(run_x, y),
+                                    Vec2::new(run_w, char_size.y),
+                                ),
+                                0.0,
+                                run_color,
+                            );
+                            bg_run = Some((x, cell_w, bg));
+                        }
+                        None => {
+                            bg_run = Some((x, cell_w, bg));
+                        }
+                    }
+                } else if let Some((run_x, run_w, run_color)) = bg_run.take() {
+                    painter.rect_filled(
+                        Rect::from_min_size(egui::pos2(run_x, y), Vec2::new(run_w, char_size.y)),
+                        0.0,
+                        run_color,
+                    );
+                }
+
+                if cell.character != ' ' || cell.attrs.underline || cell.attrs.strikethrough {
+                    last_visible_col = Some(col_idx);
+                }
+            }
+
+            if let Some((run_x, run_w, run_color)) = bg_run.take() {
+                painter.rect_filled(
+                    Rect::from_min_size(egui::pos2(run_x, y), Vec2::new(run_w, char_size.y)),
+                    0.0,
+                    run_color,
+                );
+            }
+
+            // Pass 2: build a single LayoutJob per non-empty row by merging adjacent same-style spans
+            let Some(last_col) = last_visible_col else {
+                continue;
+            };
+
+            let mut job = egui::text::LayoutJob::default();
+            let mut current_style: Option<SpanStyle> = None;
+            let mut span_buf = String::new();
+
+            let flush_span = |job: &mut egui::text::LayoutJob,
+                              buf: &mut String,
+                              style: SpanStyle,
+                              font_id: &egui::FontId| {
+                if buf.is_empty() {
+                    return;
+                }
+                job.append(
+                    buf,
+                    0.0,
+                    egui::TextFormat {
+                        font_id: font_id.clone(),
+                        color: style.fg,
+                        italics: style.italic,
+                        underline: if style.underline {
+                            egui::Stroke::new(1.0, style.fg)
+                        } else {
+                            egui::Stroke::NONE
+                        },
+                        strikethrough: if style.strikethrough {
+                            egui::Stroke::new(1.0, style.fg)
+                        } else {
+                            egui::Stroke::NONE
+                        },
+                        ..Default::default()
+                    },
+                );
+                buf.clear();
+            };
+
+            for (col_idx, cell) in row.iter().enumerate() {
+                if col_idx > last_col {
+                    break;
+                }
+                if cell.wide_continuation {
+                    continue;
+                }
+
+                let mut fg = cell.fg.to_egui(
+                    true,
+                    &self.theme.ansi_colors,
+                    self.theme.foreground,
+                    self.theme.background,
+                );
+
+                if cell.attrs.dim {
+                    fg = Color32::from_rgba_unmultiplied(
+                        fg.r(),
+                        fg.g(),
+                        fg.b(),
+                        (fg.a() as f32 * 0.5) as u8,
+                    );
+                }
+                if cell.attrs.reverse {
+                    let temp_bg = cell.bg.to_egui(
+                        false,
+                        &self.theme.ansi_colors,
+                        self.theme.foreground,
+                        self.theme.background,
+                    );
+                    fg = if temp_bg != Color32::TRANSPARENT {
+                        temp_bg
+                    } else {
+                        self.theme.background
+                    };
+                }
+                if cell.attrs.hidden {
+                    fg = Color32::TRANSPARENT;
+                }
+
+                let style = SpanStyle {
+                    fg,
+                    underline: cell.attrs.underline,
+                    strikethrough: cell.attrs.strikethrough,
+                    italic: cell.attrs.italic,
+                };
+
+                if let Some(prev_style) = current_style {
+                    if prev_style != style {
+                        flush_span(&mut job, &mut span_buf, prev_style, &font_id);
+                        current_style = Some(style);
+                    }
+                } else {
+                    current_style = Some(style);
+                }
+                span_buf.push(cell.character);
+            }
+
+            if let Some(style) = current_style {
+                flush_span(&mut job, &mut span_buf, style, &font_id);
+            }
+
+            if !job.sections.is_empty() {
+                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                painter.galley(egui::pos2(rect.left(), y), galley, Color32::WHITE);
             }
         }
     }

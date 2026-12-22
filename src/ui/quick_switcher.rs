@@ -12,7 +12,7 @@
 use crate::ui::icons::phosphor_rich_text;
 use crate::ui::phosphor_icons::{self, MAGNIFYING_GLASS, TIMER};
 use crate::workspaces::FileIndexProgress;
-use eframe::egui::{self, Color32, Key, LayerId, Order, RichText, Sense};
+use eframe::egui::{self, Color32, Key, Order, RichText, Sense};
 use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
 use rust_i18n::t;
@@ -180,12 +180,24 @@ pub struct QuickSwitcherOutput {
 pub struct QuickSwitcher {
     /// Whether the quick switcher is open
     is_open: bool,
+    /// Whether the switcher was just opened (focus input on first frame only)
+    just_opened: bool,
     /// Current search query
     query: String,
     /// Currently selected result index
     selected_index: usize,
     /// Fuzzy matcher
     matcher: SkimMatcherV2,
+    /// Cached filtered/sorted results
+    cached_results: Vec<QuickSwitcherResult>,
+    /// Whether cached results are valid for current inputs
+    cache_valid: bool,
+    /// Query corresponding to `cached_results`
+    cached_query: String,
+    /// `all_files.len()` when `cached_results` was computed
+    cached_all_len: usize,
+    /// `recent_files.len()` when `cached_results` was computed
+    cached_recent_len: usize,
 }
 
 impl Default for QuickSwitcher {
@@ -199,9 +211,15 @@ impl QuickSwitcher {
     pub fn new() -> Self {
         Self {
             is_open: false,
+            just_opened: false,
             query: String::new(),
             selected_index: 0,
             matcher: SkimMatcherV2::default(),
+            cached_results: Vec::new(),
+            cache_valid: false,
+            cached_query: String::new(),
+            cached_all_len: 0,
+            cached_recent_len: 0,
         }
     }
 
@@ -213,15 +231,21 @@ impl QuickSwitcher {
     /// Open the quick switcher.
     pub fn open(&mut self) {
         self.is_open = true;
+        self.just_opened = true;
         self.query.clear();
         self.selected_index = 0;
+        self.cache_valid = false;
+        self.cached_results.clear();
     }
 
     /// Close the quick switcher.
     pub fn close(&mut self) {
         self.is_open = false;
+        self.just_opened = false;
         self.query.clear();
         self.selected_index = 0;
+        self.cache_valid = false;
+        self.cached_results.clear();
     }
 
     /// Toggle the quick switcher visibility.
@@ -249,8 +273,19 @@ impl QuickSwitcher {
             return output;
         }
 
-        // Filter and score files based on query
-        let results = self.filter_files(all_files, recent_files, workspace_root);
+        // Refresh cached results only when query or file list lengths change
+        if !self.cache_valid
+            || self.cached_query != self.query
+            || self.cached_all_len != all_files.len()
+            || self.cached_recent_len != recent_files.len()
+        {
+            self.cached_results = self.filter_files(all_files, recent_files, workspace_root);
+            self.cached_query = self.query.clone();
+            self.cached_all_len = all_files.len();
+            self.cached_recent_len = recent_files.len();
+            self.cache_valid = true;
+        }
+        let results = &self.cached_results;
 
         // Colors
         let bg_color = if is_dark {
@@ -346,12 +381,16 @@ impl QuickSwitcher {
                                     .font(egui::TextStyle::Body),
                             );
 
-                            // Auto-focus the input
-                            response.request_focus();
+                            // Auto-focus the input on open (first frame only)
+                            if self.just_opened {
+                                response.request_focus();
+                                self.just_opened = false;
+                            }
 
-                            // Reset selection when query changes
+                            // Reset selection and invalidate cache when query changes
                             if response.changed() {
                                 self.selected_index = 0;
+                                self.cache_valid = false;
                             }
 
                             ui.add_space(8.0);
@@ -380,6 +419,8 @@ impl QuickSwitcher {
                         } else {
                             for (idx, result) in results.iter().enumerate() {
                                 let is_selected = idx == self.selected_index;
+                                // Reserve a shape slot behind row content on the current Foreground layer
+                                let bg_shape_idx = ui.painter().add(egui::Shape::Noop);
 
                                 // Draw content first with horizontal layout
                                 let row_response = ui
@@ -387,7 +428,7 @@ impl QuickSwitcher {
                                         ui.add_space(16.0);
 
                                         // File icon
-                                        let icon = self.file_icon(&result.path);
+                                        let icon = Self::file_icon(&result.path);
                                         ui.label(phosphor_rich_text(icon, 14.0));
 
                                         ui.add_space(8.0);
@@ -444,18 +485,16 @@ impl QuickSwitcher {
                                     self.selected_index = idx;
                                 }
 
-                                // Draw background behind content using background layer
+                                // Paint row highlight in the reserved Foreground-layer slot
                                 let show_highlight = is_selected || response.hovered();
                                 if show_highlight {
-                                    // Paint to background layer so it appears behind text
-                                    let bg_layer = LayerId::new(
-                                        Order::Background,
-                                        ui.id().with(("row_bg", idx)),
-                                    );
-                                    ui.ctx().layer_painter(bg_layer).rect_filled(
-                                        row_rect,
-                                        4.0,
-                                        if is_selected { selected_bg } else { hover_bg },
+                                    ui.painter().set(
+                                        bg_shape_idx,
+                                        egui::epaint::RectShape::filled(
+                                            row_rect,
+                                            4.0,
+                                            if is_selected { selected_bg } else { hover_bg },
+                                        ),
                                     );
                                 }
 
@@ -605,12 +644,13 @@ impl QuickSwitcher {
     }
 
     /// Get an icon for a file based on its extension.
-    fn file_icon(&self, path: &PathBuf) -> &'static str {
+    fn file_icon(path: &std::path::Path) -> &'static str {
         phosphor_icons::file_icon_for_path(path)
     }
 }
 
 /// A single result in the quick switcher.
+#[derive(Clone)]
 struct QuickSwitcherResult {
     /// Full path to the file
     path: PathBuf,

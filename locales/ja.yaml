@@ -25,6 +25,8 @@ menu:
     label: "フォーマット"
   tools:
     label: "ツール"
+  view:
+    line_numbers: "行番号"
 
 # Toolbar buttons
 
@@ -40,10 +42,6 @@ status:
   no_file: "開いているファイルがありません"
   vim_mode: "Vim 編集モード (Esc = 通常, i = 挿入)"
   cursor_position: "行 %{line}, 列 %{col}"
-  delimiter_tooltip: "区切り文字 : %{delimiter}\n%{info}クリックして変更"
-  header_tooltip: "先頭行が見出し : %{status}\n%{info}クリックして変更"
-  rainbow_tooltip: "虹色列の色付け : %{status}\nクリックして切り替え"
-  encoding_tooltip: "ファイルのエンコーディング : %{encoding}\n%{info}クリックして変更"
   encoding_heading: "ファイルのエンコーディング"
   recent_files_heading: "最近使ったファイル"
   recent_folders_heading: "最近使ったフォルダー"
@@ -58,7 +56,6 @@ dialog:
     dont_save: "保存しない"
   confirm:
     cancel: "キャンセル"
-    close: "閉じる"
   rename_untitled_tab:
     title: "タブ名の変更"
     hint: "表示名のみ（ファイルパスではありません）。保存には「名前を付けて保存」を使います。"
@@ -129,7 +126,6 @@ settings:
   title: "設定"
   reset_all: "すべてリセット"
   reset_tooltip: "すべての設定をリセット"
-  auto_save_hint: "設定は自動的に保存されます"
   default_view_hint: "新しいタブの表示モード (既存のタブは表示モードを維持します)"
   font_size:
     small: "小"
@@ -143,6 +139,7 @@ settings:
     restore_session: "起動時に最後のセッションを復元する"
   editor:
     title: "エディタ"
+    enable_auto_save: "自動保存を既定で有効化"
     font_family: "フォント"
     font_size: "フォントサイズ"
     font_inter_desc: "モダンでクリーンなプロポーショナルフォント"
@@ -155,16 +152,6 @@ settings:
     font_not_found: "⚠フォントがシステム上で見つかりませんでした"
     cjk_preference: "CJK統合漢字の優先設定"
     cjk_preference_hint: "CJK統合漢字をどの地域のフォントで表示するか選択"
-    cjk_auto: "自動 (システムロケール)"
-    cjk_auto_desc: "システムロケールに基づいて CJK フォントの優先順位を決定"
-    cjk_korean: "韓国語 (한국어)"
-    cjk_korean_desc: "韓国語のグリフ異体を優先"
-    cjk_simplified_chinese: "中国語 (簡体字) (简体中文)"
-    cjk_simplified_chinese_desc: "中国語 (簡体字) のグリフ異体を優先"
-    cjk_traditional_chinese: "中国語 (繁体字) (繁體中文)"
-    cjk_traditional_chinese_desc: "中国語 (繁体字) のグリフ異体を優先"
-    cjk_japanese: "Japanese (日本語)"
-    cjk_japanese_desc: "日本語のグリフ異体を優先"
     tab_size: "タブサイズ"
     spaces: "スペース"
     word_wrap: "折り返し"
@@ -186,7 +173,6 @@ settings:
     auto_close_tooltip: "閉じ括弧と引用符を自動的に挿入します。開始記号を入力すると選択範囲を囲みます。"
     syntax_highlighting: "構文の強調表示"
     syntax_tooltip: "ソースコードファイル(Rust, Python, JavaScript等)の構文強調表示を有効にする"
-    sync_scroll_tooltip: "Raw表示とレンダリング表示の切り替え時にスクロール位置を同期する"
     use_spaces: "インデントにスペースを使用"
     use_spaces_tooltip: "インデントにタブの代わりにスペースを使用する"
     vim_mode: "Vim モード"
@@ -248,7 +234,6 @@ settings:
     code_execution_show_inline_output_tooltip: stdout/stderr (ANSIカラー付き) 
       をインラインで表示する。オフの場合、補完結果はトースト通知でのみ表示されます。
   preview:
-    sync_scroll: "スクロールの同期"
     default_view: "既定の表示モード"
   files:
     title: "ファイル"
@@ -338,8 +323,6 @@ settings:
     auto_focus_desc: "入力待ち状態になると自動的にターミナルに切り替わります"
     focus_on_prompt: "プロンプト時にターミナルにフォーカス"
     focus_on_prompt_tooltip: "実行状態から入力待ち状態に移行したときに、端末に自動的にフォーカスを当てます"
-    font_size_format: "%{size}px"
-    opacity_format: "%{value}%"
 
 # Find and Replace panel
 find:
@@ -441,7 +424,6 @@ about:
     shortcuts: "ショートカット"
     mermaid: "Mermaid"
   description: "Markdown、JSON などに対応した高速で軽量なテキストエディタです。"
-  close_hint: "F1 または Escape を押して閉じます"
   # Links section
   links: "リンク"
   github_label: "GitHub :"
@@ -658,7 +640,7 @@ notification:
   valid_syntax: "✔ 有効な %{file_type} 構文"
   invalid_syntax: "✗ %{error}"
   replaced: "置換済み"
-  replaced_count: "%{count} 件の出現を置換しました %{suffix}"
+  replaced_count: "%{count} 件の出現を置換しました"
   no_document_export: "エクスポートするドキュメントがありません"
   exported_to: "%{path} にエクスポートされました"
   export_failed: "エクスポートに失敗 : %{error}"
@@ -700,16 +682,6 @@ tree_viewer:
   large_file_warning: "ファイルが大きすぎます (%{size} MB)。Raw コンテンツを表示しています。"
 
 # Git integration
-git:
-  modified: "変更済み"
-  deleted: "削除済み"
-  renamed: "名前変更"
-  untracked: "未追跡"
-  staged: "ステージ済み"
-  tracked: "追跡済み"
-  staged_modified: "ステージ済み (変更あり)"
-  ignored: "無視"
-  conflict: "競合"
 
 # Accessibility
 a11y:
@@ -753,11 +725,10 @@ widgets:
       [コードの実行]）。[編集]や[コピー]と同様に、Tabキーでフォーカスを移動できます。
     run_finished: |-
       実行完了 :
-      {output}
+      %{output}
     run_failed: |-
       実行失敗 :
-      {error}
-    run_output_heading: 出力
+      %{error}
     run_status_running: 実行中
     run_status_success: 終了 0
     run_status_failure: 終了 %{code}
@@ -787,17 +758,14 @@ widgets:
     delete_column: "列 %{index} を削除"
     align_label: "整列 :"
     align_none: "整列しない"
-    delete_row: "行を削除"
     add_row_tooltip: "新しい行を追加"
     add_column_tooltip: "新しい列を追加"
-    alignment_tooltip: "%{alignment} (クリックで切り替え)"
   list:
     decrease_level: "レベルを下げる"
     increase_level: "レベルを上げる"
     remove_item: "項目を削除"
     add_item: "+ 項目を追加"
   link:
-    edit: "リンクの編集"
     open: "🔗 開く"
     copy: "📋 コピー"
     text_label: "テキスト :"
@@ -879,29 +847,17 @@ time:
 
 # Tooltips
 tooltip:
-  fullscreen_exit: "全画面表示を終了 (F10 または Esc)"
-  fullscreen_enter: "全画面表示 (F10)"
   settings: "設定 (Ctrl+,)"
   recent_items: "最近使ったファイルとフォルダーを表示\nShift+クリックでバックグラウンドで開く"
   about_help: "MDOxide について / ヘルプ (F1)"
-  git_branch: "現在の Git ブランチ"
   new_tab: "新しいタブ"
 
 # Ribbon toolbar additions
 ribbon:
   format_document: "ドキュメントを整形 (Pretty-print)"
   validate_syntax: "構文を検証"
-  pipeline: "ライブパイプライン..."
-  hide_info_panel: "情報パネルを非表示"
-  show_info_panel: "情報パネルを表示"
-  toggle_outline: "アウトラインの切り替え"
-  copy_html_tooltip: "レンダリングされた HTML をクリップボードにコピー"
-  export_pdf: "PDF としてエクスポート"
-  coming_soon: "近日公開"
-  heading_level: "見出し %{level}"
 
 # Welcome page (first launch)
-  print_preview: "印刷プレビュー..."
 welcome:
   subtitle: "エディタを設定して利用を開始しましょう。"
   section:
@@ -946,7 +902,6 @@ terminal:
   restore: "復元 ⤢"
   process_exited: "ターミナル '%{title}' プロセスが終了しました"
   tab_name: "タブ %{index}"
-  floating_title: "#%{index} %{title}"
   shell:
     powershell: "PowerShell"
     cmd: "CMD"
@@ -973,12 +928,6 @@ terminal:
     terminal_layout: "ターミナルのレイアウト"
     mdoxide_workspace: "MDOxide ワークスペース"
   error:
-    shell_not_found: "シェルがインストールされ、パスが正しいことを確認してください"
-    pty_failed: "PTYの割り当てに失敗しました。他のターミナルを閉じるか、アプリを再起動してください"
-    permission_denied: "権限が拒否されました。シェルを実行する権限があることを確認してください"
-    io_failed: "ターミナルのI/Oに失敗しました。ターミナルを閉じて再度開いてみてください"
-    layout_failed: "ターミナルレイアウトの変更に失敗しました"
-    unexpected: "予期しないエラーが発生しました。ターミナルを再起動してください"
     format: "ターミナル : %{operation} — %{hint}"
 
 # Productivity panel
@@ -987,7 +936,6 @@ productivity:
   workspace_hint: "ワークスペースを開いてタスクとメモの永続性を有効にします"
   tasks:
     title: "タスク"
-    progress: "%{completed}/%{total} 完了"
     input_hint: "タスクを入力、または - [ ] タスク…"
     add: "追加"
     tip: "ヒント : チェックボックスには [ ]、優先度には ! または !! を使用します"
@@ -998,8 +946,6 @@ productivity:
     add_first: 上に最初のタスクを追加
   pomodoro:
     title: "Pomodoro タイマー"
-    work: "作業 : %{time}"
-    break_label: "休憩 : %{time}"
     ready: "待機中"
     cycles: "回数 : %{count}"
     stop: "停止"
@@ -1008,7 +954,6 @@ productivity:
   notes:
     title: "クイックメモ"
     name_label: "名前 :"
-    note_label: "メモ :"
     confirm_rename: "名前変更の確認"
     cancel_rename: "名前変更をキャンセル"
     new_note: "新しいメモ"
@@ -1018,7 +963,6 @@ productivity:
     input_hint: "ここにメモを入力..."
     dock: "ドッキング"
     dock_tooltip: "アウトラインパネルにドッキング"
-    ok: "OK"
     confirm: "よろしいですか?"
     empty_name: "メモ名は空欄にできません"
     duplicate_name: "その名前のメモは既に存在します"
@@ -1029,7 +973,6 @@ productivity:
     work: 作業セッション
     break_label: ブレーク
 echo:
-  title: "エコーデモ (AIパネルプレースホルダー)"
   prompt: "これは非同期ワーカーのデモです。メッセージを入力してください :"
   responses: "応答 (100ミリ秒遅延) :"
   replacement_note: "このパネルはフェーズ 8 で AI チャットに置き換えられます。"
@@ -1068,7 +1011,6 @@ file_dialog:
     toml: "TOML ファイル"
     csv_tsv: "CSV/TSV ファイル"
     all: "すべてのファイル"
-    html: "HTML ファイル"
 print_preview:
   tab_title: '%{file} — 印刷プレビュー'
   untitled: 無題 — 印刷プレビュー

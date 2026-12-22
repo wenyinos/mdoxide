@@ -83,13 +83,11 @@ impl MDOxideApp {
     /// Whether cached matches no longer belong to the active tab/revision.
     fn find_matches_stale(&self) -> bool {
         match self.state.active_tab() {
-            Some(tab) => {
-                !self
-                    .state
-                    .ui
-                    .find_state
-                    .matches_bound_to(tab.id, tab.content_version())
-            }
+            Some(tab) => !self
+                .state
+                .ui
+                .find_state
+                .matches_bound_to(tab.id, tab.content_version()),
             None => true,
         }
     }
@@ -104,19 +102,19 @@ impl MDOxideApp {
             return;
         };
 
-        // Get the text to search for
-        let search_text = match tab.get_primary_selection_text() {
-            Some(text) if !text.is_empty() => text,
-            _ => {
-                // No word at cursor, try to select word under cursor first
-                let primary_pos = tab.cursors.primary().head;
-                if let Some((start, end)) = tab.word_range_at_position(primary_pos) {
-                    // Select the word under cursor
-                    tab.set_selection(start, end);
-                    debug!("Selected word at cursor: {}..{}", start, end);
-                }
-                return;
+        // First press with no selection: select the word under the primary cursor
+        if !tab.cursors.primary().is_selection() {
+            let primary_pos = tab.cursors.primary().head;
+            if let Some((start, end)) = tab.word_range_at_position(primary_pos) {
+                tab.set_selection(start, end);
+                debug!("Selected word at cursor: {}..{}", start, end);
             }
+            return;
+        }
+
+        // Get the selected text to search for
+        let Some(search_text) = tab.get_primary_selection_text().filter(|s| !s.is_empty()) else {
+            return;
         };
 
         // Get the last selection's end position to search from
@@ -155,17 +153,14 @@ impl MDOxideApp {
     /// Refresh matches for the active tab when they are missing or stale.
     /// Returns `(tab_id, content, match_count)` for the editable active tab.
     fn ensure_active_find_matches(&mut self) -> Option<(usize, String, usize)> {
-        let (tab_id, version, content, can_save) = self.state.active_tab().map(|t| {
-            (t.id, t.content_version(), t.content.clone(), t.can_save())
-        })?;
+        let (tab_id, version, content, can_save) = self
+            .state
+            .active_tab()
+            .map(|t| (t.id, t.content_version(), t.content.clone(), t.can_save()))?;
         if !can_save {
             return None;
         }
-        let stale = !self
-            .state
-            .ui
-            .find_state
-            .matches_bound_to(tab_id, version);
+        let stale = !self.state.ui.find_state.matches_bound_to(tab_id, version);
         if stale {
             let count = self
                 .state

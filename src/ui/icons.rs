@@ -6,14 +6,48 @@
 
 use eframe::egui::{self, FontFamily, FontId, RichText};
 use image::GenericImageView;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Named egui font family for Phosphor toolbar icons.
 pub const PHOSPHOR_FONT_FAMILY: &str = "phosphor";
 
+static PHOSPHOR_FONT_FAMILY_ARC: OnceLock<Arc<str>> = OnceLock::new();
+
 /// Build a [`FontId`] for rendering a Phosphor icon glyph.
 pub fn phosphor_font(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(PHOSPHOR_FONT_FAMILY.into()))
+    let family = PHOSPHOR_FONT_FAMILY_ARC
+        .get_or_init(|| Arc::from(PHOSPHOR_FONT_FAMILY))
+        .clone();
+    FontId::new(size, FontFamily::Name(family))
+}
+
+/// Truncate `text` to fit within `max_width` pixels, accounting for wide (CJK) characters.
+pub fn truncate_text_cjk(text: &str, max_width: f32, font_size: f32) -> String {
+    use unicode_width::UnicodeWidthChar;
+
+    let unit_width = (font_size * 0.55).max(1.0);
+    let max_units = (max_width / unit_width).floor().max(0.0) as usize;
+    if max_units < 4 {
+        return text.to_string();
+    }
+
+    let total_units: usize = text.chars().map(|c| c.width().unwrap_or(1).max(1)).sum();
+    if total_units <= max_units {
+        return text.to_string();
+    }
+
+    let budget = max_units.saturating_sub(2);
+    let mut used = 0usize;
+    let mut end_byte = 0usize;
+    for (idx, ch) in text.char_indices() {
+        let w = ch.width().unwrap_or(1).max(1);
+        if used + w > budget {
+            break;
+        }
+        used += w;
+        end_byte = idx + ch.len_utf8();
+    }
+    format!("{}…", &text[..end_byte])
 }
 
 /// Build [`RichText`] for a Phosphor icon at the given size.

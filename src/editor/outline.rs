@@ -823,11 +823,11 @@ fn strip_inline_formatting(text: &str) -> String {
     // Remove strikethrough (~~text~~)
     result = remove_wrapper(&result, "~~");
 
+    // Remove image syntax ![alt](url) -> alt (must run before remove_links)
+    result = remove_images(&result);
+
     // Remove link syntax [text](url) -> text
     result = remove_links(&result);
-
-    // Remove image syntax ![alt](url) -> alt
-    result = remove_images(&result);
 
     result
 }

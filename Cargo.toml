@@ -21,7 +21,6 @@ high-perf-alloc = ["mimalloc", "tikv-jemallocator"]
 # Async worker infrastructure for background operations (AI, SSH, database)
 async-workers = ["tokio"]
 # Language Server Protocol integration (diagnostics, hover, go-to-def).
-# Deferred from v0.2.8 — will ship in v0.2.9 with proper diagnostics panel.
 lsp = []
 
 [dependencies]
@@ -62,8 +61,6 @@ clap = { version = "4", features = ["derive"] }
 notify = "6"
 fuzzy-matcher = "0.3"
 walkdir = "2"
-
-# Git integration (no SSH/HTTPS - we only need local repo status)
 
 # Icon loading + markdown image rendering (PNG, JPEG, GIF, WebP, BMP)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
@@ -178,6 +175,8 @@ assets = [
     ["target/release/mdoxide", "usr/bin/mdoxide", "755"],
     # Desktop entry
     ["assets/linux/dev.mdoxide.app.desktop", "usr/share/applications/dev.mdoxide.app.desktop", "644"],
+    # AppStream metainfo
+    ["assets/linux/dev.mdoxide.app.metainfo.xml", "usr/share/metainfo/dev.mdoxide.app.metainfo.xml", "644"],
     # Icons at various sizes
     ["assets/icons/icon_16.png", "usr/share/icons/hicolor/16x16/apps/dev.mdoxide.app.png", "644"],
     ["assets/icons/icon_32.png", "usr/share/icons/hicolor/32x32/apps/dev.mdoxide.app.png", "644"],
@@ -205,6 +204,8 @@ assets = [
     { source = "target/release/mdoxide", dest = "/usr/bin/mdoxide", mode = "755" },
     # Desktop entry
     { source = "assets/linux/dev.mdoxide.app.desktop", dest = "/usr/share/applications/dev.mdoxide.app.desktop", mode = "644" },
+    # AppStream metainfo
+    { source = "assets/linux/dev.mdoxide.app.metainfo.xml", dest = "/usr/share/metainfo/dev.mdoxide.app.metainfo.xml", mode = "644" },
     # Icons at various sizes
     { source = "assets/icons/icon_16.png", dest = "/usr/share/icons/hicolor/16x16/apps/dev.mdoxide.app.png", mode = "644" },
     { source = "assets/icons/icon_32.png", dest = "/usr/share/icons/hicolor/32x32/apps/dev.mdoxide.app.png", mode = "644" },
@@ -217,14 +218,3 @@ assets = [
     { source = "README.md", dest = "/usr/share/doc/mdoxide-editor/README.md", mode = "644", doc = true },
     { source = "LICENSE", dest = "/usr/share/doc/mdoxide-editor/LICENSE", mode = "644", doc = true },
 ]
-
-# ============================================================================
-# Windows .msi installer configuration (cargo-wix)
-# Build with: cargo wix
-# ============================================================================
-[package.metadata.wix]
-name = "MDOxide"
-manufacturer = "MDOxide contributors"
-product-icon = "assets/icons/windows/app.ico"
-license = false
-eula = false

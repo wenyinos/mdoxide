@@ -10,7 +10,7 @@
 use crate::ui::phosphor_icons::{phosphor_rich_text, STOP, X};
 use eframe::egui::{self, Color32, Key, RichText, ScrollArea, TextEdit, Ui};
 use rust_i18n::t;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -169,6 +169,8 @@ pub struct TabPipelineState {
     pub status: PipelineStatus,
     /// Whether the panel is visible for this tab.
     pub panel_visible: bool,
+    /// Internal per-tab identity used to prevent cross-tab result mixups.
+    pub(crate) tab_id: u64,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -186,6 +188,51 @@ impl PipelineHandle {
     pub fn cancel(&self) {
         let _ = self.cancel_tx.send(());
     }
+}
+
+/// Read up to `max_bytes` from a pipe reader, returning `(bytes, truncated)`.
+fn read_limited<R: Read>(reader: R, max_bytes: usize) -> (Vec<u8>, bool) {
+    let limit = (max_bytes as u64).saturating_add(1);
+    let mut buf = Vec::new();
+    let mut limited = reader.take(limit);
+    if let Err(e) = limited.read_to_end(&mut buf) {
+        log::warn!("Failed to read pipe output: {}", e);
+    }
+    if buf.len() > max_bytes {
+        buf.truncate(max_bytes);
+        (buf, true)
+    } else {
+        (buf, false)
+    }
+}
+
+/// Kill the spawned process and its process group/tree, then wait to reap it.
+fn kill_and_wait(child: &mut Child) {
+    let pid = child.id();
+
+    #[cfg(unix)]
+    {
+        // Send SIGKILL to the process group (-pid) created via process_group(0).
+        let _ = Command::new("kill")
+            .args(["-KILL", &format!("-{}", pid)])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Execute a pipeline command in a background thread.
@@ -214,8 +261,13 @@ pub fn execute_pipeline(
 
         #[cfg(not(windows))]
         let mut cmd = {
+            #[cfg(unix)]
+            use std::os::unix::process::CommandExt;
+
             let mut c = Command::new("sh");
             c.args(["-c", &command]);
+            #[cfg(unix)]
+            c.process_group(0);
             c
         };
 
@@ -246,26 +298,37 @@ pub fn execute_pipeline(
             }
         };
 
-        // Write input to stdin
+        // Write input to stdin on a dedicated thread to avoid pipe-buffer deadlock
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(input.as_bytes());
-            // stdin is dropped here, closing the pipe
+            thread::spawn(move || {
+                let _ = stdin.write_all(input.as_bytes());
+            });
         }
 
-        // Read output with timeout and cancellation checking
-        let timeout = Duration::from_millis(max_runtime_ms);
-        let check_interval = Duration::from_millis(100);
-        let mut stdout_buf = Vec::new();
-        let mut stderr_buf = Vec::new();
-        let mut stdout_truncated = false;
-        let mut stderr_truncated = false;
+        // Concurrently read stdout and stderr on dedicated threads using Read::take(max + 1)
+        let stdout_handle = child
+            .stdout
+            .take()
+            .map(|stdout| thread::spawn(move || read_limited(stdout, max_output_bytes)));
+        let stderr_handle = child
+            .stderr
+            .take()
+            .map(|stderr| thread::spawn(move || read_limited(stderr, max_output_bytes)));
 
-        // We need to read stdout and stderr in a non-blocking way
-        // For simplicity, we'll wait for the process to complete with timeout
-        loop {
+        // Wait for process completion with timeout and cancellation checking
+        let timeout = Duration::from_millis(max_runtime_ms);
+        let check_interval = Duration::from_millis(50);
+
+        let exit_status = loop {
             // Check for cancellation
             if cancel_rx.try_recv().is_ok() {
-                let _ = child.kill();
+                kill_and_wait(&mut child);
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
                 let _ = result_tx.send(PipelineResult {
                     stdout: String::new(),
                     stderr: String::new(),
@@ -280,7 +343,13 @@ pub fn execute_pipeline(
 
             // Check for timeout
             if start.elapsed() > timeout {
-                let _ = child.kill();
+                kill_and_wait(&mut child);
+                if let Some(h) = stdout_handle {
+                    let _ = h.join();
+                }
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
                 let _ = result_tx.send(PipelineResult {
                     stdout: String::new(),
                     stderr: String::new(),
@@ -295,15 +364,16 @@ pub fn execute_pipeline(
 
             // Check if process has exited
             match child.try_wait() {
-                Ok(Some(_status)) => {
-                    // Process has exited, read remaining output
-                    break;
-                }
-                Ok(None) => {
-                    // Process still running, wait a bit
-                    thread::sleep(check_interval);
-                }
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => thread::sleep(check_interval),
                 Err(e) => {
+                    kill_and_wait(&mut child);
+                    if let Some(h) = stdout_handle {
+                        let _ = h.join();
+                    }
+                    if let Some(h) = stderr_handle {
+                        let _ = h.join();
+                    }
                     let _ = result_tx.send(PipelineResult {
                         stdout: String::new(),
                         stderr: String::new(),
@@ -316,49 +386,16 @@ pub fn execute_pipeline(
                     return;
                 }
             }
-        }
-
-        // Read stdout
-        if let Some(mut stdout) = child.stdout.take() {
-            let mut buf = vec![0u8; max_output_bytes + 1];
-            match stdout.read(&mut buf) {
-                Ok(n) => {
-                    if n > max_output_bytes {
-                        stdout_truncated = true;
-                        stdout_buf = buf[..max_output_bytes].to_vec();
-                    } else {
-                        stdout_buf = buf[..n].to_vec();
-                    }
-                }
-                Err(e) => {
-                    log::warn!("Failed to read stdout: {}", e);
-                }
-            }
-        }
-
-        // Read stderr
-        if let Some(mut stderr) = child.stderr.take() {
-            let mut buf = vec![0u8; max_output_bytes + 1];
-            match stderr.read(&mut buf) {
-                Ok(n) => {
-                    if n > max_output_bytes {
-                        stderr_truncated = true;
-                        stderr_buf = buf[..max_output_bytes].to_vec();
-                    } else {
-                        stderr_buf = buf[..n].to_vec();
-                    }
-                }
-                Err(e) => {
-                    log::warn!("Failed to read stderr: {}", e);
-                }
-            }
-        }
-
-        // Get exit status
-        let exit_code = match child.wait() {
-            Ok(status) => status.code(),
-            Err(_) => None,
         };
+
+        let (stdout_buf, stdout_truncated) = stdout_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        let (stderr_buf, stderr_truncated) = stderr_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+
+        let exit_code = exit_status.and_then(|s| s.code());
 
         let _ = result_tx.send(PipelineResult {
             stdout: String::from_utf8_lossy(&stdout_buf).to_string(),
@@ -392,6 +429,12 @@ pub struct PipelinePanel {
     current_handle: Option<PipelineHandle>,
     /// Receiver for pipeline results.
     result_receiver: Option<Receiver<PipelineResult>>,
+    /// Tab ID bound to the currently running pipeline task.
+    running_tab_id: Option<u64>,
+    /// Completed results buffered per tab ID until that tab's panel is shown.
+    pending_results: HashMap<u64, PipelineResult>,
+    /// Next unique tab ID counter for lazy assignment.
+    next_tab_id: u64,
     /// ID counter for unique widget IDs.
     id_counter: usize,
     /// Last command that was executed (for debounce tracking).
@@ -426,6 +469,9 @@ impl PipelinePanel {
             show_history_dropdown: false,
             current_handle: None,
             result_receiver: None,
+            running_tab_id: None,
+            pending_results: HashMap::new(),
+            next_tab_id: 1,
             id_counter: 0,
             last_executed_command: String::new(),
             last_executed_content_hash: 0,
@@ -506,11 +552,22 @@ impl PipelinePanel {
             handle.cancel();
         }
         self.result_receiver = None;
+        self.running_tab_id = None;
     }
 
     /// Check if a pipeline is currently running.
     pub fn is_running(&self) -> bool {
         self.current_handle.is_some()
+    }
+
+    /// Ensure a `TabPipelineState` has a unique non-zero `tab_id`.
+    fn ensure_tab_id(&mut self, tab_state: &mut TabPipelineState) -> u64 {
+        if tab_state.tab_id == 0 {
+            let id = self.next_tab_id;
+            self.next_tab_id = self.next_tab_id.saturating_add(1);
+            tab_state.tab_id = id;
+        }
+        tab_state.tab_id
     }
 
     /// Poll for pipeline results.
@@ -522,12 +579,14 @@ impl PipelinePanel {
                 Ok(result) => {
                     self.current_handle = None;
                     self.result_receiver = None;
+                    self.running_tab_id = None;
                     Some(result)
                 }
                 Err(mpsc::TryRecvError::Empty) => None,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.current_handle = None;
                     self.result_receiver = None;
+                    self.running_tab_id = None;
                     None
                 }
             }
@@ -536,8 +595,46 @@ impl PipelinePanel {
         }
     }
 
-    /// Execute a pipeline command.
+    /// Poll for pipeline results bound to `tab_id`, buffering results for other tabs.
+    pub fn poll_result_for_tab(&mut self, tab_id: u64) -> Option<PipelineResult> {
+        if let Some(ref rx) = self.result_receiver {
+            match rx.try_recv() {
+                Ok(result) => {
+                    let owner = self.running_tab_id.take();
+                    self.current_handle = None;
+                    self.result_receiver = None;
+                    if let Some(owner_id) = owner {
+                        if owner_id != tab_id {
+                            self.pending_results.insert(owner_id, result);
+                            return self.pending_results.remove(&tab_id);
+                        }
+                    }
+                    return Some(result);
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.current_handle = None;
+                    self.result_receiver = None;
+                    self.running_tab_id = None;
+                }
+            }
+        }
+        self.pending_results.remove(&tab_id)
+    }
+
+    /// Execute a pipeline command (bound to an optional tab ID).
     pub fn execute(&mut self, command: &str, input: &str, working_dir: Option<std::path::PathBuf>) {
+        self.execute_for_tab(0, command, input, working_dir);
+    }
+
+    /// Execute a pipeline command bound to a specific `tab_id`.
+    pub fn execute_for_tab(
+        &mut self,
+        tab_id: u64,
+        command: &str,
+        input: &str,
+        working_dir: Option<std::path::PathBuf>,
+    ) {
         // Cancel any running pipeline
         self.cancel();
 
@@ -560,6 +657,7 @@ impl PipelinePanel {
 
         self.current_handle = Some(handle);
         self.result_receiver = Some(rx);
+        self.running_tab_id = if tab_id == 0 { None } else { Some(tab_id) };
         self.last_executed_command = command.to_string();
     }
 
@@ -616,7 +714,24 @@ impl PipelinePanel {
         working_dir: Option<std::path::PathBuf>,
         is_dark: bool,
     ) -> PipelinePanelOutput {
+        let tab_id = self.ensure_tab_id(tab_state);
+        self.show_for_tab(ui, tab_id, tab_state, content, working_dir, is_dark)
+    }
+
+    /// Render the pipeline panel for an explicit `tab_id`.
+    pub fn show_for_tab(
+        &mut self,
+        ui: &mut Ui,
+        tab_id: u64,
+        tab_state: &mut TabPipelineState,
+        content: &str,
+        working_dir: Option<std::path::PathBuf>,
+        is_dark: bool,
+    ) -> PipelinePanelOutput {
         let mut output = PipelinePanelOutput::default();
+        if tab_state.tab_id == 0 && tab_id != 0 {
+            tab_state.tab_id = tab_id;
+        }
 
         // Panel colors
         let panel_bg = if is_dark {
@@ -646,8 +761,8 @@ impl PipelinePanel {
         let error_color = Color32::from_rgb(239, 68, 68);
         let success_color = Color32::from_rgb(34, 197, 94);
 
-        // Poll for results
-        if let Some(result) = self.poll_result() {
+        // Poll for results bound to this tab
+        if let Some(result) = self.poll_result_for_tab(tab_id) {
             if let Some(error) = result.error {
                 if error == "Cancelled" {
                     tab_state.status = PipelineStatus::Cancelled;
@@ -667,8 +782,9 @@ impl PipelinePanel {
             }
         }
 
-        // Update running status
-        if self.is_running() && !matches!(tab_state.status, PipelineStatus::Running) {
+        // Update running status only for the tab that owns the active task
+        let is_running_for_tab = self.is_running() && self.running_tab_id == Some(tab_id);
+        if is_running_for_tab && !matches!(tab_state.status, PipelineStatus::Running) {
             tab_state.status = PipelineStatus::Running;
         }
 
@@ -707,15 +823,13 @@ impl PipelinePanel {
                     } = &tab_state.status
                     {
                         ui.label(
-                            RichText::new(
-                                t!("pipeline.exit_code", code = exit_code).to_string(),
-                            )
-                            .small()
-                            .color(if *exit_code == 0 {
-                                success_color
-                            } else {
-                                error_color
-                            }),
+                            RichText::new(t!("pipeline.exit_code", code = exit_code).to_string())
+                                .small()
+                                .color(if *exit_code == 0 {
+                                    success_color
+                                } else {
+                                    error_color
+                                }),
                         );
                         ui.label(
                             RichText::new(format!("{}ms", duration_ms))
@@ -742,8 +856,8 @@ impl PipelinePanel {
                             tab_state.panel_visible = false;
                         }
 
-                        // Cancel button (only when running)
-                        if self.is_running() {
+                        // Cancel button (only when running for this tab)
+                        if is_running_for_tab {
                             if ui
                                 .button(phosphor_rich_text(STOP, 14.0).color(error_color))
                                 .on_hover_text(t!("pipeline.cancel_tooltip").to_string())
@@ -788,7 +902,12 @@ impl PipelinePanel {
 
                     // Execute on Enter
                     if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        self.execute(&tab_state.command, content, working_dir.clone());
+                        self.execute_for_tab(
+                            tab_id,
+                            &tab_state.command,
+                            content,
+                            working_dir.clone(),
+                        );
                         tab_state.status = PipelineStatus::Running;
                     }
 
@@ -810,7 +929,12 @@ impl PipelinePanel {
                         .on_hover_text(t!("pipeline.run_tooltip").to_string())
                         .clicked()
                     {
-                        self.execute(&tab_state.command, content, working_dir.clone());
+                        self.execute_for_tab(
+                            tab_id,
+                            &tab_state.command,
+                            content,
+                            working_dir.clone(),
+                        );
                         tab_state.status = PipelineStatus::Running;
                     }
                 });
@@ -1086,5 +1210,44 @@ mod tests {
         assert!(state.stderr.is_empty());
         assert_eq!(state.status, PipelineStatus::Idle);
         assert!(!state.panel_visible);
+    }
+
+    #[test]
+    fn test_read_limited_truncates_at_max() {
+        let data = b"hello world";
+        let (buf, truncated) = read_limited(&data[..], 5);
+        assert_eq!(buf, b"hello");
+        assert!(truncated);
+
+        let (buf2, truncated2) = read_limited(&data[..], 20);
+        assert_eq!(buf2, b"hello world");
+        assert!(!truncated2);
+    }
+
+    #[test]
+    fn test_pipeline_tab_isolation() {
+        let mut panel = PipelinePanel::new();
+        let mut tab_a = TabPipelineState::default();
+        let mut tab_b = TabPipelineState::default();
+        let id_a = panel.ensure_tab_id(&mut tab_a);
+        let id_b = panel.ensure_tab_id(&mut tab_b);
+        assert_ne!(id_a, id_b);
+
+        panel.running_tab_id = Some(id_a);
+        panel.pending_results.insert(
+            id_a,
+            PipelineResult {
+                stdout: "from_a".to_string(),
+                stderr: String::new(),
+                exit_code: Some(0),
+                duration: Duration::from_millis(1),
+                stdout_truncated: false,
+                stderr_truncated: false,
+                error: None,
+            },
+        );
+        assert!(panel.poll_result_for_tab(id_b).is_none());
+        let res_a = panel.poll_result_for_tab(id_a).unwrap();
+        assert_eq!(res_a.stdout, "from_a");
     }
 }

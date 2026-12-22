@@ -186,16 +186,7 @@ impl BacklinksPanel {
 // Helper Functions
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Truncate text to fit within a given width.
+/// Truncate text to fit within a given width (CJK wide-character aware).
 fn truncate_text(text: &str, max_width: f32, font_size: f32) -> String {
-    let char_width = font_size * 0.55;
-    let max_chars = (max_width / char_width) as usize;
-    let char_count = text.chars().count();
-
-    if char_count <= max_chars || max_chars < 4 {
-        text.to_string()
-    } else {
-        let truncated: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-        format!("{}…", truncated)
-    }
+    crate::ui::icons::truncate_text_cjk(text, max_width, font_size)
 }

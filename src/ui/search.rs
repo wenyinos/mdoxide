@@ -25,12 +25,23 @@ use crate::workspaces::FileIndexProgress;
 use eframe::egui::{self, Color32, Key, Pos2, Rect, RichText, ScrollArea, Sense, TextFormat, Vec2};
 use rust_i18n::t;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
 
 /// Maximum number of results to show per file.
 const MAX_RESULTS_PER_FILE: usize = 10;
 
 /// Maximum number of files to show results for.
 const MAX_FILES_WITH_RESULTS: usize = 50;
+
+/// Maximum single file size to search (2 MB).
+const MAX_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Maximum number of workspace files to scan per search.
+const MAX_SEARCH_FILES: usize = 10_000;
+
+/// Maximum characters shown in a search result preview line.
+const MAX_PREVIEW_CHARS: usize = 80;
 
 /// A single search match result.
 #[derive(Debug, Clone)]
@@ -86,10 +97,20 @@ pub struct SearchPanelOutput {
     pub should_search: bool,
 }
 
+/// Results returned by the background search worker.
+struct SearchWorkerResult {
+    generation: u64,
+    results: Vec<FileSearchResults>,
+    total_matches: usize,
+    error_message: Option<String>,
+}
+
 /// State for the search panel.
 pub struct SearchPanel {
     /// Whether the panel is open
     is_open: bool,
+    /// Whether the panel was just opened (focus input on first frame only)
+    just_opened: bool,
     /// Current search query
     query: String,
     /// Previous query (to detect changes)
@@ -104,6 +125,12 @@ pub struct SearchPanel {
     total_matches: usize,
     /// Error message if search failed
     error_message: Option<String>,
+    /// Whether a background search is currently running
+    is_searching: bool,
+    /// Monotonically increasing search request ID for cancellation
+    search_generation: Arc<AtomicU64>,
+    /// Receiver for background search results
+    pending_rx: Option<mpsc::Receiver<SearchWorkerResult>>,
     /// Counter for unique IDs
     id_counter: usize,
     /// Last known panel size (for persistence)
@@ -159,6 +186,7 @@ impl SearchPanel {
     pub fn new() -> Self {
         Self {
             is_open: false,
+            just_opened: false,
             query: String::new(),
             last_query: String::new(),
             use_regex: false,
@@ -166,6 +194,9 @@ impl SearchPanel {
             results: Vec::new(),
             total_matches: 0,
             error_message: None,
+            is_searching: false,
+            search_generation: Arc::new(AtomicU64::new(0)),
+            pending_rx: None,
             id_counter: 0,
             panel_size: Vec2::new(Self::DEFAULT_WIDTH, Self::DEFAULT_HEIGHT),
             panel_pos: None, // Will be computed on first show
@@ -197,11 +228,16 @@ impl SearchPanel {
     /// Open the search panel.
     pub fn open(&mut self) {
         self.is_open = true;
+        self.just_opened = true;
     }
 
     /// Close the search panel.
     pub fn close(&mut self) {
         self.is_open = false;
+        self.just_opened = false;
+        self.search_generation.fetch_add(1, Ordering::Relaxed);
+        self.pending_rx = None;
+        self.is_searching = false;
     }
 
     /// Toggle the search panel.
@@ -213,27 +249,27 @@ impl SearchPanel {
         }
     }
 
-    /// Perform search across workspace files.
+    /// Perform search across workspace files on a background thread.
     pub fn search(&mut self, files: &[PathBuf], hidden_patterns: &[String]) {
+        let generation = self.search_generation.fetch_add(1, Ordering::Relaxed) + 1;
         self.results.clear();
         self.total_matches = 0;
         self.error_message = None;
+        self.pending_rx = None;
+        self.is_searching = false;
         self.last_query = self.query.clone();
 
         if self.query.is_empty() {
             return;
         }
 
-        let query = if self.case_sensitive {
-            self.query.clone()
-        } else {
-            self.query.clone()
-        };
+        let query = self.query.clone();
+        let case_sensitive = self.case_sensitive;
 
         // Compile regex if needed
         let regex = if self.use_regex {
-            match regex::RegexBuilder::new(&self.query)
-                .case_insensitive(!self.case_sensitive)
+            match regex::RegexBuilder::new(&query)
+                .case_insensitive(!case_sensitive)
                 .build()
             {
                 Ok(r) => Some(r),
@@ -246,118 +282,47 @@ impl SearchPanel {
             None
         };
 
-        for file_path in files {
-            // Skip hidden files
-            let should_skip = file_path.components().any(|comp| {
-                if let std::path::Component::Normal(name) = comp {
-                    let name_str = name.to_string_lossy();
-                    hidden_patterns
-                        .iter()
-                        .any(|p| name_str.contains(p) || name_str == *p)
-                } else {
-                    false
-                }
-            });
-            if should_skip {
-                continue;
-            }
+        let files_owned = files.to_vec();
+        let hidden_owned = hidden_patterns.to_vec();
+        let gen_counter = Arc::clone(&self.search_generation);
+        let (tx, rx) = mpsc::channel();
+        self.pending_rx = Some(rx);
+        self.is_searching = true;
 
-            // Only search text files
-            let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            let is_text = matches!(
-                ext.to_lowercase().as_str(),
-                "md" | "markdown"
-                    | "txt"
-                    | "rs"
-                    | "toml"
-                    | "json"
-                    | "yaml"
-                    | "yml"
-                    | "js"
-                    | "ts"
-                    | "jsx"
-                    | "tsx"
-                    | "html"
-                    | "css"
-                    | "scss"
-                    | "py"
-                    | "go"
-                    | "java"
-                    | "c"
-                    | "cpp"
-                    | "h"
-                    | "hpp"
-                    | "sh"
-                    | "bash"
-                    | "zsh"
-                    | "xml"
-                    | "svg"
+        std::thread::spawn(move || {
+            let result = execute_workspace_search(
+                &files_owned,
+                &hidden_owned,
+                &query,
+                case_sensitive,
+                regex.as_ref(),
+                &gen_counter,
+                generation,
             );
-            if !is_text {
-                continue;
-            }
+            let _ = tx.send(result);
+        });
+    }
 
-            // Read file content
-            let content = match std::fs::read_to_string(file_path) {
-                Ok(c) => c,
-                Err(_) => continue, // Skip unreadable files
-            };
-
-            let mut file_results = FileSearchResults {
-                path: file_path.clone(),
-                matches: Vec::new(),
-                truncated: false,
-                expanded: true,
-            };
-
-            // Track absolute character offset from start of document
-            let mut line_start_offset = 0usize;
-
-            for (line_idx, line) in content.lines().enumerate() {
-                let line_number = line_idx + 1;
-
-                let matches_found: Vec<(usize, usize)> = if let Some(ref re) = regex {
-                    re.find_iter(line).map(|m| (m.start(), m.end())).collect()
-                } else if self.case_sensitive {
-                    find_literal_matches_case_sensitive(line, &query)
-                } else {
-                    crate::string_utils::find_case_insensitive(line, &query)
-                };
-
-                for (match_start, match_end) in matches_found {
-                    if file_results.matches.len() >= MAX_RESULTS_PER_FILE {
-                        file_results.truncated = true;
-                        break;
-                    }
-
-                    let match_len = match_end - match_start;
-                    let char_offset = line_start_offset + match_start;
-
-                    file_results.matches.push(SearchMatch {
-                        line_number,
-                        line_content: line.to_string(),
-                        match_start,
-                        match_end,
-                        char_offset,
-                        match_len,
-                    });
-                    self.total_matches += 1;
+    /// Poll for completed background search results.
+    fn poll_search_results(&mut self) {
+        let Some(ref rx) = self.pending_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(worker_result) => {
+                let current_gen = self.search_generation.load(Ordering::Relaxed);
+                if worker_result.generation == current_gen {
+                    self.results = worker_result.results;
+                    self.total_matches = worker_result.total_matches;
+                    self.error_message = worker_result.error_message;
+                    self.is_searching = false;
+                    self.pending_rx = None;
                 }
-
-                if file_results.truncated {
-                    break;
-                }
-
-                // Update offset for next line (+1 for newline character)
-                line_start_offset += line.len() + 1;
             }
-
-            if !file_results.matches.is_empty() {
-                self.results.push(file_results);
-            }
-
-            if self.results.len() >= MAX_FILES_WITH_RESULTS {
-                break;
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.is_searching = false;
+                self.pending_rx = None;
             }
         }
     }
@@ -378,6 +343,11 @@ impl SearchPanel {
 
         if !self.is_open {
             return output;
+        }
+
+        self.poll_search_results();
+        if self.is_searching {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
 
         // Handle escape key
@@ -499,8 +469,11 @@ impl SearchPanel {
                         .id(egui::Id::new("search_query_input")),
                 );
 
-                // Auto-focus on open
-                response.request_focus();
+                // Auto-focus on open (first frame only)
+                if self.just_opened {
+                    response.request_focus();
+                    self.just_opened = false;
+                }
 
                 ui.checkbox(&mut self.use_regex, t!("find.use_regex"));
                 ui.checkbox(&mut self.case_sensitive, t!("find.match_case_short"));
@@ -521,7 +494,16 @@ impl SearchPanel {
 
             // Results summary
             if !self.query.is_empty() {
-                if let Some(error) = &self.error_message {
+                if self.is_searching {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new("Searching...")
+                                .color(secondary_color)
+                                .italics(),
+                        );
+                    });
+                } else if let Some(error) = &self.error_message {
                     ui.colored_label(Color32::from_rgb(220, 80, 80), error);
                 } else if self.results.is_empty() && self.last_query == self.query {
                     ui.label(
@@ -611,7 +593,7 @@ impl SearchPanel {
                             {
                                 let _match_id = file_id.with(match_idx);
 
-                                // Build the display text
+                                // Build the display text centered around the match
                                 let line = &search_match.line_content;
                                 let line_trimmed = line.trim_start();
                                 let trim_offset = line.len() - line_trimmed.len();
@@ -621,14 +603,12 @@ impl SearchPanel {
                                     search_match.match_start.saturating_sub(trim_offset);
                                 let adj_end = search_match.match_end.saturating_sub(trim_offset);
 
-                                // Truncate display (use char boundary to avoid UTF-8 panic)
-                                let max_len = 80;
-                                let display_line = if line_trimmed.len() > max_len {
-                                    let safe_end = floor_char_boundary(line_trimmed, max_len);
-                                    format!("{}...", &line_trimmed[..safe_end])
-                                } else {
-                                    line_trimmed.to_string()
-                                };
+                                let (display_line, safe_start, safe_end) = build_centered_preview(
+                                    line_trimmed,
+                                    adj_start,
+                                    adj_end,
+                                    MAX_PREVIEW_CHARS,
+                                );
 
                                 // Create a layout job for highlighted text
                                 let mut job = egui::text::LayoutJob::default();
@@ -643,10 +623,6 @@ impl SearchPanel {
                                         ..Default::default()
                                     },
                                 );
-
-                                // Ensure indices are on UTF-8 char boundaries
-                                let safe_start = floor_char_boundary(&display_line, adj_start);
-                                let safe_end = floor_char_boundary(&display_line, adj_end);
 
                                 // Text before match
                                 if safe_start > 0 && safe_start <= display_line.len() {
@@ -770,6 +746,250 @@ impl SearchPanel {
     }
 }
 
+/// Build a centered preview window around `[match_start, match_end)` within `max_chars` characters.
+/// Returns `(display_text, adjusted_match_start, adjusted_match_end)` in byte offsets of `display_text`.
+fn build_centered_preview(
+    line_trimmed: &str,
+    match_start: usize,
+    match_end: usize,
+    max_chars: usize,
+) -> (String, usize, usize) {
+    let m_start = floor_char_boundary(line_trimmed, match_start.min(line_trimmed.len()));
+    let m_end = floor_char_boundary(line_trimmed, match_end.min(line_trimmed.len())).max(m_start);
+    let total_chars = line_trimmed.chars().count();
+
+    if total_chars <= max_chars || max_chars == 0 {
+        return (line_trimmed.to_string(), m_start, m_end);
+    }
+
+    let start_char = line_trimmed[..m_start].chars().count();
+    let match_chars = line_trimmed[m_start..m_end].chars().count();
+    let match_mid_char = start_char + match_chars / 2;
+    let half = max_chars / 2;
+
+    let mut win_start_char = match_mid_char.saturating_sub(half);
+    let mut win_end_char = win_start_char + max_chars;
+    if win_end_char > total_chars {
+        win_end_char = total_chars;
+        win_start_char = total_chars.saturating_sub(max_chars);
+    }
+
+    let win_start_byte = line_trimmed
+        .char_indices()
+        .nth(win_start_char)
+        .map(|(idx, _)| idx)
+        .unwrap_or(0);
+    let win_end_byte = if win_end_char >= total_chars {
+        line_trimmed.len()
+    } else {
+        line_trimmed
+            .char_indices()
+            .nth(win_end_char)
+            .map(|(idx, _)| idx)
+            .unwrap_or(line_trimmed.len())
+    };
+
+    let slice = &line_trimmed[win_start_byte..win_end_byte];
+    let has_left_ellipsis = win_start_char > 0;
+    let has_right_ellipsis = win_end_char < total_chars;
+
+    let mut display = String::with_capacity(
+        slice.len()
+            + if has_left_ellipsis { 3 } else { 0 }
+            + if has_right_ellipsis { 3 } else { 0 },
+    );
+    if has_left_ellipsis {
+        display.push_str("...");
+    }
+    let prefix_len = display.len();
+    display.push_str(slice);
+    if has_right_ellipsis {
+        display.push_str("...");
+    }
+
+    let slice_len = slice.len();
+    let adj_start = prefix_len + m_start.saturating_sub(win_start_byte).min(slice_len);
+    let adj_end = prefix_len + m_end.saturating_sub(win_start_byte).min(slice_len);
+    (display, adj_start, adj_end)
+}
+
+/// Search lines of a single file's content, computing true character offsets
+/// with `chars().count()` and distinguishing `\r\n` vs `\n` line endings.
+fn search_content_lines(
+    content: &str,
+    query: &str,
+    case_sensitive: bool,
+    regex: Option<&regex::Regex>,
+) -> (Vec<SearchMatch>, bool, usize) {
+    let mut matches = Vec::new();
+    let mut truncated = false;
+    let mut total_count = 0usize;
+
+    let mut line_start_char_offset = 0usize;
+    let mut line_number = 1usize;
+    let mut pos = 0usize;
+    let bytes = content.as_bytes();
+
+    while pos < content.len() {
+        let rel_nl = bytes[pos..].iter().position(|&b| b == b'\n');
+        let (line_with_cr, next_pos, newline_chars) = match rel_nl {
+            Some(idx) => (&content[pos..pos + idx], pos + idx + 1, 1usize),
+            None => (&content[pos..], content.len(), 0usize),
+        };
+        let (line, cr_chars) = if let Some(stripped) = line_with_cr.strip_suffix('\r') {
+            (stripped, 1usize)
+        } else {
+            (line_with_cr, 0usize)
+        };
+
+        let matches_found: Vec<(usize, usize)> = if let Some(re) = regex {
+            re.find_iter(line).map(|m| (m.start(), m.end())).collect()
+        } else if case_sensitive {
+            find_literal_matches_case_sensitive(line, query)
+        } else {
+            crate::string_utils::find_case_insensitive(line, query)
+        };
+
+        for (match_start, match_end) in matches_found {
+            if matches.len() >= MAX_RESULTS_PER_FILE {
+                truncated = true;
+                break;
+            }
+
+            let prefix_chars = line[..match_start].chars().count();
+            let match_char_len = line[match_start..match_end].chars().count();
+            let char_offset = line_start_char_offset + prefix_chars;
+
+            matches.push(SearchMatch {
+                line_number,
+                line_content: line.to_string(),
+                match_start,
+                match_end,
+                char_offset,
+                match_len: match_char_len,
+            });
+            total_count += 1;
+        }
+
+        if truncated {
+            break;
+        }
+
+        line_start_char_offset += line.chars().count() + cr_chars + newline_chars;
+        pos = next_pos;
+        line_number += 1;
+    }
+
+    (matches, truncated, total_count)
+}
+
+/// Execute workspace file search on a background thread with cancellation,
+/// per-file size limit (<= 2 MB), and max scanned file cap.
+fn execute_workspace_search(
+    files: &[PathBuf],
+    hidden_patterns: &[String],
+    query: &str,
+    case_sensitive: bool,
+    regex: Option<&regex::Regex>,
+    generation_counter: &AtomicU64,
+    my_generation: u64,
+) -> SearchWorkerResult {
+    let mut results = Vec::new();
+    let mut total_matches = 0usize;
+
+    for file_path in files.iter().take(MAX_SEARCH_FILES) {
+        if generation_counter.load(Ordering::Relaxed) != my_generation {
+            break;
+        }
+
+        // Skip hidden files
+        let should_skip = file_path.components().any(|comp| {
+            if let std::path::Component::Normal(name) = comp {
+                let name_str = name.to_string_lossy();
+                hidden_patterns
+                    .iter()
+                    .any(|p| name_str.contains(p) || name_str == *p)
+            } else {
+                false
+            }
+        });
+        if should_skip {
+            continue;
+        }
+
+        // Only search text files
+        let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let is_text = matches!(
+            ext.to_lowercase().as_str(),
+            "md" | "markdown"
+                | "txt"
+                | "rs"
+                | "toml"
+                | "json"
+                | "yaml"
+                | "yml"
+                | "js"
+                | "ts"
+                | "jsx"
+                | "tsx"
+                | "html"
+                | "css"
+                | "scss"
+                | "py"
+                | "go"
+                | "java"
+                | "c"
+                | "cpp"
+                | "h"
+                | "hpp"
+                | "sh"
+                | "bash"
+                | "zsh"
+                | "xml"
+                | "svg"
+        );
+        if !is_text {
+            continue;
+        }
+
+        // Skip files larger than 2 MB
+        let Ok(meta) = std::fs::metadata(file_path) else {
+            continue;
+        };
+        if meta.len() > MAX_SEARCH_FILE_BYTES {
+            continue;
+        }
+
+        // Read file content
+        let Ok(content) = std::fs::read_to_string(file_path) else {
+            continue;
+        };
+
+        let (matches, truncated, count) =
+            search_content_lines(&content, query, case_sensitive, regex);
+        if !matches.is_empty() {
+            total_matches += count;
+            results.push(FileSearchResults {
+                path: file_path.clone(),
+                matches,
+                truncated,
+                expanded: true,
+            });
+        }
+
+        if results.len() >= MAX_FILES_WITH_RESULTS {
+            break;
+        }
+    }
+
+    SearchWorkerResult {
+        generation: my_generation,
+        results,
+        total_matches,
+        error_message: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -843,7 +1063,10 @@ mod tests {
             find_literal_matches_case_sensitive("中文中文", "中文"),
             vec![(0, 6), (6, 12)]
         );
-        assert_eq!(find_literal_matches_case_sensitive("😀x😀", "😀"), vec![(0, 4), (5, 9)]);
+        assert_eq!(
+            find_literal_matches_case_sensitive("😀x😀", "😀"),
+            vec![(0, 4), (5, 9)]
+        );
         assert_eq!(
             find_literal_matches_case_sensitive("abc中文abc", "abc"),
             vec![(0, 3), (9, 12)]
@@ -854,5 +1077,40 @@ mod tests {
             vec![(0, 2), (2, 4)]
         );
         assert!(find_literal_matches_case_sensitive("abc", "").is_empty());
+    }
+
+    #[test]
+    fn test_char_offset_and_crlf_multibyte() {
+        // Line 1: "中文\r\n" -> 2 chars + 2 line-ending chars = 4 chars
+        // Line 2: "ab🎯target" -> prefix "ab🎯" is 3 chars, "target" is 6 chars
+        let content = "中文\r\nab🎯target\n";
+        let (matches, truncated, count) = search_content_lines(content, "target", true, None);
+        assert!(!truncated);
+        assert_eq!(count, 1);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].line_number, 2);
+        assert_eq!(matches[0].char_offset, 4 + 3);
+        assert_eq!(matches[0].match_len, 6);
+    }
+
+    #[test]
+    fn test_build_centered_preview_long_line() {
+        let line = format!("{}TARGET{}", "a".repeat(120), "b".repeat(120));
+        let start = 120;
+        let end = 126;
+        let (preview, adj_start, adj_end) = build_centered_preview(&line, start, end, 80);
+        assert!(preview.starts_with("..."));
+        assert!(preview.ends_with("..."));
+        assert_eq!(&preview[adj_start..adj_end], "TARGET");
+    }
+
+    #[test]
+    fn test_open_sets_just_opened() {
+        let mut panel = SearchPanel::new();
+        assert!(!panel.just_opened);
+        panel.open();
+        assert!(panel.just_opened);
+        panel.close();
+        assert!(!panel.just_opened);
     }
 }

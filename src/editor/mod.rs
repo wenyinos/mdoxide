@@ -34,7 +34,7 @@ pub use stats::{DocumentStats, TextStats};
 pub use widget::{EditorWidget, SearchHighlights};
 
 // Re-export MDOxideEditor access helpers
-pub use widget::{cleanup_mdoxide_editor, get_mdoxide_editor_mut};
+pub use widget::{cleanup_mdoxide_editor, get_mdoxide_editor_mut, sync_mdoxide_editor_version};
 
 /// Read plain text from the OS clipboard for context-menu paste.
 ///

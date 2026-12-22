@@ -39,6 +39,17 @@ pub struct WrapInfo {
     pub row_starts: Vec<usize>,
 }
 
+impl WrapInfo {
+    /// Creates wrap info for a single unwrapped line using the given line height.
+    pub fn unwrapped(line_height: f32) -> Self {
+        Self {
+            visual_rows: 1,
+            height: line_height.max(1.0),
+            row_starts: Vec::new(),
+        }
+    }
+}
+
 impl Default for WrapInfo {
     fn default() -> Self {
         Self {
@@ -855,7 +866,8 @@ impl ViewState {
         // Ensure wrap_info vector is large enough
         if line >= self.wrap_info.len() {
             let old_len = self.wrap_info.len();
-            self.wrap_info.resize(line + 1, WrapInfo::default());
+            self.wrap_info
+                .resize(line + 1, WrapInfo::unwrapped(self.line_height));
             self.wrap_info[line] = new_info;
             self.dirty_from_line = self.dirty_from_line.min(old_len);
         } else if self.wrap_info[line] != new_info {
@@ -888,7 +900,7 @@ impl ViewState {
             return;
         }
 
-        let rebuild_from = self.dirty_from_line;
+        let rebuild_from = self.dirty_from_line.min(total_lines);
         self.dirty_from_line = usize::MAX;
 
         // Incremental path: reuse cached prefix up to rebuild_from
@@ -902,9 +914,9 @@ impl ViewState {
             let mut cum_vr = self.cumulative_visual_rows[rebuild_from];
 
             self.cumulative_heights
-                .reserve(total_lines + 1 - self.cumulative_heights.len());
+                .reserve((total_lines + 1).saturating_sub(self.cumulative_heights.len()));
             self.cumulative_visual_rows
-                .reserve(total_lines + 1 - self.cumulative_visual_rows.len());
+                .reserve((total_lines + 1).saturating_sub(self.cumulative_visual_rows.len()));
 
             for i in rebuild_from..total_lines {
                 cum_h += self.get_line_height(i);
@@ -1173,8 +1185,8 @@ impl ViewState {
     pub fn truncate_wrap_info(&mut self, total_lines: usize) {
         if self.wrap_info.len() > total_lines {
             self.wrap_info.truncate(total_lines);
-            self.dirty_from_line = self.dirty_from_line.min(total_lines);
         }
+        self.dirty_from_line = self.dirty_from_line.min(total_lines);
         if self.cumulative_heights.len() > total_lines + 1 {
             self.cumulative_heights.truncate(total_lines + 1);
             self.cumulative_visual_rows.truncate(total_lines + 1);
@@ -2168,5 +2180,37 @@ mod tests {
         view.set_line_wrap_info(1, 2, 40.0);
         assert_eq!(view.get_row_starts(1), None);
         assert_eq!(view.get_row_starts(2), None);
+    }
+
+    #[test]
+    fn test_truncate_and_rebuild_after_line_deletion_no_underflow() {
+        let mut view = ViewState::new();
+        view.set_line_height(24.0);
+        view.enable_wrap(400.0);
+
+        for i in 0..10 {
+            view.set_line_wrap_info(i, 1, 24.0);
+        }
+        view.rebuild_height_cache(10);
+        assert_eq!(view.total_content_height(10), 240.0);
+
+        // Mark a higher line dirty, then delete lines down to 3
+        view.set_line_wrap_info(8, 2, 48.0);
+        view.truncate_wrap_info(3);
+        view.rebuild_height_cache(3);
+        assert_eq!(view.total_content_height(3), 72.0);
+    }
+
+    #[test]
+    fn test_sparse_wrap_info_uses_current_line_height() {
+        let mut view = ViewState::new();
+        view.set_line_height(30.0);
+        view.enable_wrap(400.0);
+
+        // Setting line 3 fills gaps 0..3 with unwrapped(30.0) instead of DEFAULT_LINE_HEIGHT
+        view.set_line_wrap_info(3, 2, 60.0);
+        assert_eq!(view.get_line_height(0), 30.0);
+        assert_eq!(view.get_line_height(2), 30.0);
+        assert_eq!(view.get_line_height(3), 60.0);
     }
 }

@@ -32,6 +32,9 @@ pub struct GanttChart {
     pub sections: Vec<GanttSection>,
 }
 
+/// Maximum supported days in a Gantt chart to prevent unbounded layout/rendering.
+const MAX_GANTT_DAYS: i32 = 3650;
+
 /// Parse a Gantt chart from source.
 pub fn parse_gantt_chart(source: &str) -> Result<GanttChart, String> {
     let mut title: Option<String> = None;
@@ -48,23 +51,25 @@ pub fn parse_gantt_chart(source: &str) -> Result<GanttChart, String> {
             continue;
         }
 
+        let line_lower = line.to_ascii_lowercase();
+
         // Parse title
-        if line.to_lowercase().starts_with("title") {
+        if line_lower.starts_with("title") {
             title = Some(line[5..].trim().to_string());
             continue;
         }
 
         // Skip dateFormat and other directives
-        if line.to_lowercase().starts_with("dateformat")
-            || line.to_lowercase().starts_with("excludes")
-            || line.to_lowercase().starts_with("todaymarker")
-            || line.to_lowercase().starts_with("axisformat")
+        if line_lower.starts_with("dateformat")
+            || line_lower.starts_with("excludes")
+            || line_lower.starts_with("todaymarker")
+            || line_lower.starts_with("axisformat")
         {
             continue;
         }
 
         // Parse section
-        if line.to_lowercase().starts_with("section") {
+        if line_lower.starts_with("section") {
             let name = line[7..].trim().to_string();
             sections.push(GanttSection { name: name.clone() });
             current_section = Some(name);
@@ -92,7 +97,7 @@ pub fn parse_gantt_chart(source: &str) -> Result<GanttChart, String> {
             let mut is_crit = false;
 
             for (i, part) in spec_parts.iter().enumerate() {
-                let part_lower = part.to_lowercase();
+                let part_lower = part.to_ascii_lowercase();
 
                 if part_lower == "done" {
                     is_done = true;
@@ -105,24 +110,25 @@ pub fn parse_gantt_chart(source: &str) -> Result<GanttChart, String> {
                     duration = 0;
                 } else if part_lower.starts_with("after") {
                     // after task_id
-                    let after_id = part[5..].trim();
+                    let after_id = part.get(5..).unwrap_or("").trim();
                     if let Some(&end_day) = task_map.get(after_id) {
                         start_day = end_day;
                     }
                 } else if part.ends_with('d') {
                     // Duration like "7d"
                     if let Ok(d) = part[..part.len() - 1].parse::<i32>() {
-                        duration = d;
+                        duration = d.clamp(0, MAX_GANTT_DAYS);
                     }
                 } else if i == 0 && !part.contains(' ') {
                     // First part might be ID
                     id = part.to_string();
                 } else if let Ok(d) = part.parse::<i32>() {
                     // Plain number as duration
-                    duration = d;
+                    duration = d.clamp(0, MAX_GANTT_DAYS);
                 }
             }
 
+            let end_day = start_day.saturating_add(duration);
             let task = GanttTask {
                 id: id.clone(),
                 name,
@@ -135,8 +141,8 @@ pub fn parse_gantt_chart(source: &str) -> Result<GanttChart, String> {
                 is_crit,
             };
 
-            task_map.insert(id, start_day + duration);
-            current_day = start_day + duration;
+            task_map.insert(id, end_day);
+            current_day = end_day;
             tasks.push(task);
         }
     }
@@ -165,9 +171,10 @@ pub fn render_gantt_chart(ui: &mut Ui, chart: &GanttChart, dark_mode: bool, font
     let max_day = chart
         .tasks
         .iter()
-        .map(|t| t.start_day + t.duration)
+        .map(|t| t.start_day.saturating_add(t.duration))
         .max()
-        .unwrap_or(10);
+        .unwrap_or(10)
+        .clamp(1, MAX_GANTT_DAYS);
 
     let total_width = margin * 2.0 + label_width + (max_day as f32 + 2.0) * day_width;
     let total_height =
@@ -236,8 +243,28 @@ pub fn render_gantt_chart(ui: &mut Ui, chart: &GanttChart, dark_mode: bool, font
     );
     painter.rect_filled(grid_rect, 0.0, bg_color);
 
-    // Draw vertical grid lines (days)
-    for day in 0..=max_day {
+    // Draw vertical grid lines (days) with dynamic step for large ranges
+    let grid_step = if max_day <= 30 {
+        1usize
+    } else if max_day <= 180 {
+        5
+    } else if max_day <= 730 {
+        30
+    } else {
+        90
+    };
+    let label_step = if max_day <= 10 {
+        1
+    } else if max_day <= 60 {
+        5
+    } else if max_day <= 365 {
+        30
+    } else if max_day <= 1460 {
+        90
+    } else {
+        180
+    };
+    for day in (0..=max_day).step_by(grid_step) {
         let x = offset.x + margin + label_width + day as f32 * day_width;
         painter.line_segment(
             [
@@ -247,8 +274,8 @@ pub fn render_gantt_chart(ui: &mut Ui, chart: &GanttChart, dark_mode: bool, font
             Stroke::new(1.0, grid_color),
         );
 
-        // Day labels (every 5 days or if small chart)
-        if day % 5 == 0 || max_day <= 10 {
+        // Day labels (scaled by total span)
+        if day % label_step == 0 {
             painter.text(
                 Pos2::new(
                     x + day_width / 2.0,
@@ -360,5 +387,27 @@ pub fn render_gantt_chart(ui: &mut Ui, chart: &GanttChart, dark_mode: bool, font
         }
 
         y += row_height + row_spacing;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_gantt_clamps_huge_duration_and_negative_duration() {
+        let src = "gantt\n    title Huge\n    Task1 :a, 10000000d\n    Task2 :b, after a, -5d\n";
+        let chart = parse_gantt_chart(src).expect("should parse gantt");
+        assert_eq!(chart.tasks.len(), 2);
+        assert_eq!(chart.tasks[0].duration, MAX_GANTT_DAYS);
+        assert_eq!(chart.tasks[1].start_day, MAX_GANTT_DAYS);
+        assert_eq!(chart.tasks[1].duration, 0);
+    }
+
+    #[test]
+    fn parse_gantt_after_with_non_ascii_prefix_does_not_panic() {
+        let src = "gantt\n    Task1 :a, 3d\n    Task2 :b, after a, 2d\n";
+        let chart = parse_gantt_chart(src).expect("should parse");
+        assert_eq!(chart.tasks[1].start_day, 3);
     }
 }

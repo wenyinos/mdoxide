@@ -48,19 +48,22 @@ impl MDOxideApp {
                             _ => None,
                         };
 
-                        // Collect tab IDs for cleanup before the action mutates state
-                        let tab_ids_to_cleanup: Vec<usize> = match self.state.ui.pending_action {
-                            Some(PendingAction::CloseTab(index)) => self
-                                .state
-                                .tabs()
-                                .get(index)
-                                .map(|t| vec![t.id])
-                                .unwrap_or_default(),
-                            Some(PendingAction::CloseAllTabs) => {
-                                self.state.tabs().iter().map(|t| t.id).collect()
-                            }
-                            _ => Vec::new(),
-                        };
+                        // Collect tab IDs and paths for cleanup before the action mutates state
+                        let tabs_to_cleanup: Vec<(usize, Option<std::path::PathBuf>)> =
+                            match self.state.ui.pending_action {
+                                Some(PendingAction::CloseTab(tab_id)) => self
+                                    .state
+                                    .tab_by_id(tab_id)
+                                    .map(|t| vec![(t.id, t.path.clone())])
+                                    .unwrap_or_default(),
+                                Some(PendingAction::CloseAllTabs) => self
+                                    .state
+                                    .tabs()
+                                    .iter()
+                                    .map(|t| (t.id, t.path.clone()))
+                                    .collect(),
+                                _ => Vec::new(),
+                            };
 
                         // "Save" button - save then proceed with action
                         if ui
@@ -69,26 +72,36 @@ impl MDOxideApp {
                         {
                             if is_tab_close {
                                 // Save the tab first
-                                if let Some(PendingAction::CloseTab(index)) =
+                                if let Some(PendingAction::CloseTab(tab_id)) =
                                     self.state.ui.pending_action
                                 {
-                                    // Switch to that tab to save it
-                                    self.state.set_active_tab(index);
+                                    if let Some(index) =
+                                        self.state.tabs().iter().position(|t| t.id == tab_id)
+                                    {
+                                        // Switch to that tab to save it
+                                        self.state.set_active_tab(index);
+                                        self.handle_save_file();
+                                    } else {
+                                        self.state.cancel_pending_action();
+                                    }
                                 }
-                                self.handle_save_file();
                                 // If save succeeded (tab is no longer modified), close it
-                                if let Some(PendingAction::CloseTab(index)) =
+                                if let Some(PendingAction::CloseTab(tab_id)) =
                                     self.state.ui.pending_action
                                 {
                                     if !self
                                         .state
-                                        .tab(index)
+                                        .tab_by_id(tab_id)
                                         .map(|t| t.is_modified())
                                         .unwrap_or(true)
                                     {
                                         self.state.handle_confirmed_action();
-                                        for id in &tab_ids_to_cleanup {
-                                            self.cleanup_tab_state(*id, Some(ui.ctx()));
+                                        for (id, path) in &tabs_to_cleanup {
+                                            self.cleanup_tab_state(
+                                                *id,
+                                                path.as_deref(),
+                                                Some(ui.ctx()),
+                                            );
                                         }
                                     } else {
                                         // Save was cancelled or failed, cancel the close
@@ -101,8 +114,7 @@ impl MDOxideApp {
                                 if !self.state.has_unsaved_changes() {
                                     self.state.handle_confirmed_action();
                                     self.should_exit = true;
-                                } else if let Some(index) =
-                                    self.state.first_modified_untitled_tab()
+                                } else if let Some(index) = self.state.first_modified_untitled_tab()
                                 {
                                     self.state.set_active_tab(index);
                                     self.handle_save_as_file();
@@ -114,11 +126,14 @@ impl MDOxideApp {
                                 self.state.save_all_modified_path_tabs();
                                 if !self.state.has_unsaved_changes() {
                                     self.state.handle_confirmed_action();
-                                    for id in &tab_ids_to_cleanup {
-                                        self.cleanup_tab_state(*id, Some(ui.ctx()));
+                                    for (id, path) in &tabs_to_cleanup {
+                                        self.cleanup_tab_state(
+                                            *id,
+                                            path.as_deref(),
+                                            Some(ui.ctx()),
+                                        );
                                     }
-                                } else if let Some(index) =
-                                    self.state.first_modified_untitled_tab()
+                                } else if let Some(index) = self.state.first_modified_untitled_tab()
                                 {
                                     self.state.set_active_tab(index);
                                     self.handle_save_as_file();
@@ -187,12 +202,16 @@ impl MDOxideApp {
                                     2.0,
                                 );
                             }
-                            for id in &tab_ids_to_cleanup {
-                                self.cleanup_tab_state(*id, Some(ui.ctx()));
+                            for (id, path) in &tabs_to_cleanup {
+                                self.cleanup_tab_state(*id, path.as_deref(), Some(ui.ctx()));
                             }
                             if is_exit {
-                                // Clear recovery data since user explicitly chose not to save
+                                // Stop the background writer before clearing recovery files so an
+                                // in-flight snapshot cannot recreate them, and skip writing dirty
+                                // buffers on exit.
+                                self.recovery_writer.shutdown();
                                 crate::config::clear_all_recovery_data();
+                                self.discard_all_on_exit = true;
                                 self.should_exit = true;
                             }
                         }
@@ -323,8 +342,8 @@ impl MDOxideApp {
                                     .position(|t| t.id == conflict.tab_id)
                                 {
                                     self.state.set_active_tab(index);
+                                    self.handle_save_as_file();
                                 }
-                                self.handle_save_as_file();
                             }
                             if ui
                                 .button(t!("dialog.external_conflict.overwrite").to_string())
@@ -339,8 +358,8 @@ impl MDOxideApp {
                                     .position(|t| t.id == conflict.tab_id)
                                 {
                                     self.state.set_active_tab(index);
+                                    self.handle_save_file_with_force(true);
                                 }
-                                self.handle_save_file_with_force(true);
                             }
                             if ui.button(t!("dialog.confirm.cancel").to_string()).clicked() {
                                 self.state.ui.show_external_conflict_dialog = false;
@@ -389,7 +408,10 @@ impl MDOxideApp {
 
                     // Copy command button
                     ui.horizontal(|ui| {
-                        if ui.button(t!("dialog.copy_install_command").to_string()).clicked() {
+                        if ui
+                            .button(t!("dialog.copy_install_command").to_string())
+                            .clicked()
+                        {
                             let cmd = self.state.ui.portal_error_command.clone();
                             // Set clipboard via egui's output
                             ui.copy_text(cmd.clone());
@@ -607,7 +629,11 @@ impl MDOxideApp {
                         .selected_text(opts.image_handling.label_localized())
                         .show_ui(ui, |ui| {
                             for h in ImageHandling::all() {
-                                ui.selectable_value(&mut opts.image_handling, *h, h.label_localized());
+                                ui.selectable_value(
+                                    &mut opts.image_handling,
+                                    *h,
+                                    h.label_localized(),
+                                );
                             }
                         });
                 }
@@ -724,7 +750,11 @@ impl MDOxideApp {
                             .selected_text(opts.page_size.label_localized())
                             .show_ui(ui, |ui| {
                                 for size in PdfPageSize::all() {
-                                    ui.selectable_value(&mut opts.page_size, *size, size.label_localized());
+                                    ui.selectable_value(
+                                        &mut opts.page_size,
+                                        *size,
+                                        size.label_localized(),
+                                    );
                                 }
                             });
                         ui.end_row();

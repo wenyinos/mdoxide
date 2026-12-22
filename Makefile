@@ -1,7 +1,7 @@
 # MDOxide Build Makefile
 # Simple build automation for local development
 
-.PHONY: build release run clean check fmt clippy test all
+.PHONY: build release run run-release clean check fmt fmt-check clippy test lint precommit size help all
 
 # Default target
 all: check build
@@ -30,6 +30,10 @@ check:
 fmt:
 	cargo fmt
 
+# Check code formatting
+fmt-check:
+	cargo fmt --all -- --check
+
 # Run clippy lints
 clippy:
 	cargo clippy --all-targets -- -D warnings
@@ -42,11 +46,11 @@ test:
 clean:
 	cargo clean
 
-# Full lint check (format + clippy)
-lint: fmt clippy
+# Full lint check (format check + clippy)
+lint: fmt-check clippy
 
-# Pre-commit check (format, clippy, test, build)
-precommit: fmt clippy test build
+# Pre-commit check (format check, clippy, test, build)
+precommit: fmt-check clippy test build
 	@echo "All checks passed!"
 
 # Show binary size after release build
@@ -66,6 +70,7 @@ help:
 	@echo "  make run-release- Run release build"
 	@echo "  make check      - Check for errors"
 	@echo "  make fmt        - Format code"
+	@echo "  make fmt-check  - Check code formatting"
 	@echo "  make clippy     - Run lints"
 	@echo "  make test       - Run tests"
 	@echo "  make clean      - Clean build artifacts"

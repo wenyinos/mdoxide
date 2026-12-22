@@ -10,8 +10,42 @@ use super::cursor::Cursor;
 use super::editor::MDOxideEditor;
 
 impl MDOxideEditor {
+    /// Looks up a cached galley from `LineCache` or builds it once on miss.
+    fn peek_or_layout_galley(
+        &self,
+        line_content: &str,
+        font_id: &egui::FontId,
+        text_color: Color32,
+        wrap_width: Option<f32>,
+        ui: &Ui,
+    ) -> std::sync::Arc<egui::Galley> {
+        if self.syntax_enabled && self.syntax_language.is_some() {
+            if let Some(galley) = self.line_cache.peek_galley_highlighted(
+                line_content,
+                font_id,
+                text_color,
+                self.syntax_theme_hash,
+                wrap_width,
+            ) {
+                return galley;
+            }
+        }
+        if let Some(galley) =
+            self.line_cache
+                .peek_galley(line_content, font_id, text_color, wrap_width)
+        {
+            return galley;
+        }
+        ui.fonts_mut(|f| match wrap_width {
+            Some(w) if w > 0.0 => {
+                f.layout(line_content.to_string(), font_id.clone(), text_color, w)
+            }
+            _ => f.layout_no_wrap(line_content.to_string(), font_id.clone(), text_color),
+        })
+    }
+
     /// Calculates the column position from click coordinates.
-    /// For wrapped text, uses both x and y_in_line to find the correct character.
+    /// Reuses cached `Arc<Galley>` from `LineCache` and calls `galley.cursor_from_pos` (O(log L)).
     pub(crate) fn calculate_column_from_pos(
         &self,
         x: f32,
@@ -23,24 +57,20 @@ impl MDOxideEditor {
     ) -> usize {
         if let Some(line_content) = self.buffer.get_line(line) {
             let line_content = line_content.trim_end_matches(['\r', '\n']);
+            let text_color = ui.visuals().text_color();
 
-            if self.wrap_enabled && wrap_width > 0.0 {
-                // For wrapped text, create a wrapped galley and use cursor_from_pos
-                let galley = ui.fonts_mut(|f| {
-                    f.layout(
-                        line_content.to_string(),
-                        font_id.clone(),
-                        Color32::WHITE,
-                        wrap_width,
-                    )
-                });
-
-                // cursor_from_pos takes a Vec2 position relative to the galley
+            if self.view.is_wrap_enabled() && wrap_width > 0.0 {
+                let galley = self.peek_or_layout_galley(
+                    line_content,
+                    font_id,
+                    text_color,
+                    Some(wrap_width),
+                    ui,
+                );
                 let pos = egui::vec2(x.max(0.0), y_in_line.max(0.0));
                 let cursor = galley.cursor_from_pos(pos);
-                cursor.index
+                cursor.index.min(line_content.chars().count())
             } else {
-                // For non-wrapped text, use x-based calculation
                 if x <= 0.0 {
                     return 0;
                 }
@@ -58,29 +88,10 @@ impl MDOxideEditor {
                     }
                 }
 
-                let chars: Vec<char> = line_content.chars().collect();
-                let mut best_col = 0;
-                let mut prev_width = 0.0;
-
-                for (i, _) in chars.iter().enumerate() {
-                    let prefix: String = chars[..=i].iter().collect();
-                    let galley =
-                        ui.fonts_mut(|f| f.layout_no_wrap(prefix, font_id.clone(), Color32::WHITE));
-                    let width = galley.size().x;
-
-                    let mid_point = (prev_width + width) / 2.0;
-                    if x > mid_point {
-                        best_col = i + 1;
-                    }
-
-                    prev_width = width;
-
-                    if width > x {
-                        break;
-                    }
-                }
-
-                best_col.min(chars.len())
+                let galley =
+                    self.peek_or_layout_galley(line_content, font_id, text_color, None, ui);
+                let cursor = galley.cursor_from_pos(egui::vec2(x.max(0.0), 0.0));
+                cursor.index.min(line_content.chars().count())
             }
         } else {
             0
@@ -155,18 +166,17 @@ impl MDOxideEditor {
                     continue;
                 }
 
-                let line_height = if self.wrap_enabled {
-                    // For wrapped text, calculate actual line height from galley
+                let line_height = if self.view.is_wrap_enabled() && wrap_width > 0.0 {
+                    // For wrapped text, reuse cached galley when available
                     if let Some(line_content) = self.buffer.get_line(line_idx) {
                         let display_content = line_content.trim_end_matches(['\r', '\n']);
-                        let galley = ui.fonts_mut(|f| {
-                            f.layout(
-                                display_content.to_string(),
-                                font_id.clone(),
-                                text_color,
-                                wrap_width,
-                            )
-                        });
+                        let galley = self.peek_or_layout_galley(
+                            display_content,
+                            font_id,
+                            text_color,
+                            Some(wrap_width),
+                            ui,
+                        );
                         galley.size().y
                     } else {
                         self.view.line_height()

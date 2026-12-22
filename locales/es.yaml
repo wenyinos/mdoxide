@@ -23,6 +23,8 @@ menu:
     label: "Formato"
   tools:
     label: "Herramientas"
+  view:
+    line_numbers: "Números de línea"
 
 # Toolbar buttons
 
@@ -42,18 +44,6 @@ status:
   recent_files_heading: Archivos recientes
   vim_mode: Modo de edición Vim (Esc = Normal, i = Insertar)
   cursor_position: Ln %{line}, Col %{col}
-  delimiter_tooltip: |-
-    Delimitador: %{delimiter}
-    %{info}Pulse para cambiar
-  header_tooltip: |-
-    Primera fila como cabeceras: %{status}
-    %{info}Pulse para cambiar
-  rainbow_tooltip: |-
-    Coloración de columnas con arcoíris: %{status}
-    Pulse para alternar
-  encoding_tooltip: |-
-    Codificación de archivo: %{encoding}
-    %{info}Pulse para cambiar
   recent_folders_heading: Carpetas recientes
   file_tooltip: |-
     %{path}
@@ -71,7 +61,6 @@ dialog:
     dont_save: "No guardar"
   confirm:
     cancel: "Cancelar"
-    close: "Cerrar"
   # File operation dialogs
   file:
     new_file: "Nuevo Archivo"
@@ -103,7 +92,6 @@ settings:
   title: "Ajustes"
   reset_all: "Restablecer todo"
   reset_tooltip: "Restablecer todas las configuraciones a los valores predeterminados"
-  auto_save_hint: "Los ajustes se guardan automáticamente"
   default_view_hint: "Modo de visualización para nuevas pestañas (las pestañas existentes
     conservan su modo de visualización guardado)"
   font_size:
@@ -118,6 +106,7 @@ settings:
     restore_session: "Restaurar sesión anterior al iniciar"
   editor:
     title: "Editor"
+    enable_auto_save: "Habilitar guardado automático por defecto"
     # CJK Paragraph Indentation
 
 # Find and Replace panel
@@ -212,18 +201,6 @@ settings:
     cjk_preference: Preferencia regional CJK
     cjk_preference_hint: Elija cual tipografía CJK toma prioridad para variantes
       de glifos regionales
-    cjk_auto: Auto (Local del sistema)
-    cjk_auto_desc: Utilizar sistema local para determinar la prioridad de 
-      tipografía CJK
-    cjk_korean: Coreano
-    cjk_korean_desc: Prioridad de variantes de glifo coreano
-    cjk_simplified_chinese: Chino simplificado
-    cjk_simplified_chinese_desc: Priorizar variantes de glifo chino simplificado
-    cjk_traditional_chinese: Chino tradicional
-    cjk_traditional_chinese_desc: Priorizar variantes de glifo de chino 
-      tradicional
-    cjk_japanese: Japonés
-    cjk_japanese_desc: Priorizar variantes de glifo japonesas
     complex_scripts: Script adicionales
     complex_scripts_hint: Preseleccionar tipografías para árabe, bengalí, 
       devanagari, tailandés, hebreo, tamil, georgiano, armenio, etíope, y otros 
@@ -260,8 +237,6 @@ settings:
       guardados/nuevos cuando ningún lenguaje es detectado desde la ruta del 
       archivo
     default_language_auto: Auto (ninguno)
-    sync_scroll_tooltip: Sincronizar posición de arrastre cuando intercambia 
-      entre vistas Cruda y Renderizada
     use_spaces: Usar espacios para sangrado
     use_spaces_tooltip: Utilizar espacios en vez de tabuladores para sangrado
     vim_mode: Modo Vim
@@ -305,7 +280,6 @@ settings:
     header_spacing_hint: Espaciado vertical entre cabeceras (H1-H6) en vista 
       interpretada
   preview:
-    sync_scroll: Arrastre síncrono
     default_view: Modo de vista por defecto
   files:
     title: Archivos
@@ -397,9 +371,7 @@ settings:
       terminal detecte una solicitud (esperando entrada)
     custom_sound: Archivo de sonido personalizado (opcional)
     custom_sound_hint: Déjelo vacío para que el sistema emita un pitido
-    opacity_format: '%{value}%'
     focus_on_prompt: Foco de terminal en apuntador
-    font_size_format: '%{size}px'
     auto_focus: Auto‐foco en Entrada
     auto_focus_desc: Intercambiado automáticamente para terminal cuando inicia 
       esperando para entrada
@@ -536,7 +508,7 @@ notification:
   not_structured: No un archivo de datos estructurados
   document_formatted: Documento formateado
   format_failed: 'Formato incorrecto: %{error}'
-  replaced_count: Sustituyó %{count} suceso %{suffix}
+  replaced_count: Sustituyó %{count} ocurrencias
   no_document_export: Ningún documento para exportar
   exported_to: Exportado a %{path}
   export_failed: 'Exportación incorrecta: %{error}'
@@ -552,7 +524,6 @@ notification:
   wikilink_open_failed: 'No se pudo abrir [[%{target}]]: %{error}'
 productivity:
   notes:
-    ok: Aceptar
     confirm: ¿Confirma?
     empty_name: Note que el nombre no puede estar vacío
     duplicate_name: Ya existe una nota con ese nombre
@@ -566,15 +537,12 @@ productivity:
     dock_tooltip: Muelle en panel de línea externa
     title: Notaciones
     name_label: 'Nombre:'
-    note_label: 'Nota:'
     confirm_rename: Confirma renombrado
   pomodoro:
     stop: Detener
     start_work: Inicio de función (25m)
     start_break: Inicio interrumpido (5m)
     title: Cronómetro Pomodoro
-    work: 'Trabajo: %{time}'
-    break_label: 'Interrupción: %{time}'
     ready: Preparado
     cycles: 'Ciclos: %{count}'
   tasks:
@@ -585,7 +553,6 @@ productivity:
     move_up: Subir
     input_hint: Tipo de tarea o - [ ] tarea…
     title: Tareas
-    progress: '%{completed}/%{total} completado'
   workspace_hint: Abre un pupitre para habilitar persistencia de tarea y nota
   title: Centro de Productividad
 file_dialog:
@@ -598,14 +565,12 @@ file_dialog:
     toml: Archivos TOML
     csv_tsv: Archivos CSV/TSV
     all: Todos los archivos
-    html: Archivos HTML
     supported: Archivos admitidos
   open_workspace: Abrir carpeta del pupitre
   open_files: Abrir archivos
 echo:
   responses: 'Respuesta (100ms de retraso):'
   replacement_note: Este panel será remplazado por charla IA en la Fase 8.
-  title: Demo Eco (Contenedor del Panel de IA)
   prompt: 'Esta demuestra trabajadores asíncronos. Teclee un mensaje:'
   demo_note: 'Demuestra: generación de trabajadores perezosos, comunicación MPSC,
     IU no bloqueante.'
@@ -716,16 +681,8 @@ shortcuts:
     toggle_tree: Conmutar Árbol del Archivo
   title: Atajos del Teclado
 ribbon:
-  show_info_panel: Mostrar panel de informe
-  hide_info_panel: Ocultar panel de informe
   format_document: Formato del documento (Impresión detallista)
   validate_syntax: Validar sintaxis
-  pipeline: Conducto en vivo…
-  toggle_outline: Conmutar línea saliente
-  copy_html_tooltip: Copiar HTML interpretado al portapapeles
-  export_pdf: Exportar como PDF
-  coming_soon: Vendrá pronto
-  heading_level: Cabecera %{level}
 recovery:
   auto_save:
     discard: Descartar
@@ -763,7 +720,6 @@ about:
     about: Acerca de
     shortcuts: Recortes
   description: Un editor de texto rápido, ligero para Markdown, JSON, y más.
-  close_hint: Pulse F1 o Escape para cerrar
   links: Enlaces
   github_label: 'GitHub:'
   view_on_github: Vista en GitHub
@@ -810,16 +766,6 @@ tree_viewer:
   parse_error: '⚠ Error de intérprete:'
   large_file_warning: El archivo es grande (%{size} Mb). Mostrando contenido en 
     bruto.
-git:
-  modified: modificado
-  deleted: eliminado
-  renamed: renombrado
-  untracked: sin seguimiento
-  staged: escenificado
-  tracked: seguido
-  staged_modified: escenificado con cambios
-  ignored: ignorado
-  conflict: conflicto
 a11y:
   close_button: Cerrar
   minimize_button: Minimizar
@@ -843,17 +789,14 @@ widgets:
     delete_column: Eliminar columna %{index}
     align_label: 'Alinear:'
     align_none: No alineado
-    delete_row: Eliminar fila
     add_row_tooltip: Agregar una fila nueva
     add_column_tooltip: Agrega una columna nueva
-    alignment_tooltip: '%{alignment} (pulse para ciclar)'
   list:
     decrease_level: Decrementar nivel
     increase_level: Incrementar nivel
     remove_item: Retirar elemento
     add_item: + Agregar elemento
   link:
-    edit: Editar enlace
     open: 🔗 Abrir
     copy: 📋 Copiar
     text_label: 'Texto:'
@@ -890,14 +833,11 @@ time:
   hours_ago: Hace %{count} horas
   days_ago: Hace %{count} días
 tooltip:
-  fullscreen_exit: Salir de pantalla completa (F10 o Esc)
-  fullscreen_enter: Pantalla completa (F10)
   settings: Ajustes (Ctrl+,)
   recent_items: |-
     Pulse para archivos y carpetas recientes
     Mayús+Pulsación para abrir en segundo plano
   about_help: Acerca de / Ayuda (F1)
-  git_branch: Rama Git actual
   new_tab: Lengüeta nueva
 welcome:
   subtitle: Configure su editor para comenzar.
@@ -937,7 +877,6 @@ terminal:
   cancel: Cancelar
   no_terminal: Ningún terminal. Pulse + para crear uno.
   restore: Restaurar ⤢
-  floating_title: '#%{index} %{title}'
   shell:
     powershell: PowerShell
     cmd: CMD
@@ -964,15 +903,6 @@ terminal:
     terminal_layout: Distribución de terminal
     mdoxide_workspace: Pupitre MDOxide
   error:
-    shell_not_found: Compruebe que el intérprete esté instalado y la ruta sea 
-      correcta
-    pty_failed: Asignación de PTY incorrecta. Intente cerrar otros terminales o 
-      reiniciar la app
-    permission_denied: Permisos denegados. Compruebe que tenga acceso para 
-      ejecutar el intérprete
-    io_failed: E/S del terminal incorrecta. Intente cerrar y reabrir el terminal
-    layout_failed: Incorrecto al modificar la distribución del terminal
-    unexpected: Ocurrió un error inesperado. Intente restaurar el terminal
     format: 'Terminal: %{operation} — %{hint}'
   pop_out: Aparece un terminal
   process_exited: Proceso del terminal '%{title} terminado

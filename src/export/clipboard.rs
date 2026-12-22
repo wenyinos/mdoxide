@@ -80,8 +80,8 @@ pub fn copy_html_to_clipboard(markdown: &str) -> Result<(), ClipboardError> {
     // Generate HTML fragment from markdown
     let html = generate_html_fragment(markdown)?;
 
-    // Copy HTML to clipboard
-    copy_text_to_clipboard(&html)
+    // Copy HTML with plain-text markdown fallback to clipboard
+    copy_html_with_fallback(&html, markdown)
 }
 
 /// Copy plain text to clipboard.

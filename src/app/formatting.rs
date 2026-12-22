@@ -14,100 +14,15 @@ use rust_i18n::t;
 impl MDOxideApp {
     /// Handle a markdown formatting command.
     ///
-    /// Applies the formatting to the current selection in the active editor.
-    /// Uses MDOxideEditor when available for better undo/redo integration,
-    /// falling back to TabState-based formatting for legacy code paths.
+    /// Uses `tab.content` as the single source of truth so Rendered-mode edits
+    /// are never overwritten by a stale `MDOxideEditor` buffer. Records a
+    /// range-based undo operation and advances `content_version`.
     pub(crate) fn handle_format_command(
         &mut self,
         ctx: &egui::Context,
         cmd: MarkdownFormatCommand,
     ) {
-        use crate::editor::get_mdoxide_editor_mut;
-
-        // Get tab_id before borrowing state mutably
-        let tab_id = self.state.active_tab().map(|t| t.id);
-
-        if let Some(tab_id) = tab_id {
-            // Try to use MDOxideEditor (preferred path)
-            let mdoxide_result = get_mdoxide_editor_mut(ctx, tab_id, |editor| {
-                let applied = editor.apply_markdown_format(cmd);
-                if applied {
-                    // Return new content and cursor state for syncing back to TabState
-                    let content = editor.buffer().to_string();
-                    let cursor = editor.cursor();
-                    let selection = if editor.has_selection() {
-                        let sel = editor.selection();
-                        let (start, end) = sel.ordered();
-                        // Convert cursors to char indices (with bounds checking)
-                        let start_char = editor.buffer().try_line_to_char(start.line).unwrap_or(0)
-                            + start.column;
-                        let end_char =
-                            editor.buffer().try_line_to_char(end.line).unwrap_or(0) + end.column;
-                        Some((start_char, end_char))
-                    } else {
-                        None
-                    };
-                    Some((content, (cursor.line, cursor.column), selection))
-                } else {
-                    None
-                }
-            });
-
-            // Sync result back to TabState if MDOxideEditor was used
-            if let Some(Some((content, cursor_pos, selection))) = mdoxide_result {
-                if let Some(tab) = self.state.active_tab_mut() {
-                    tab.content = content;
-                    tab.notify_external_content_change();
-                    tab.cursor_position = cursor_pos;
-                    tab.selection = selection;
-                    // Note: is_modified() automatically detects changes via content comparison
-                    debug!(
-                        "Applied formatting via MDOxideEditor: {:?}, selection={:?}",
-                        cmd, tab.selection
-                    );
-                }
-                return;
-            }
-        }
-
-        // Fallback: Use TabState-based formatting (legacy path)
-        if let Some(tab) = self.state.active_tab_mut() {
-            let content = tab.content.clone();
-
-            // Use actual selection if available, otherwise use cursor position
-            let selection = if let Some((start, end)) = tab.selection {
-                Some((start, end))
-            } else {
-                // Fall back to cursor position (no selection = insertion point)
-                let cursor_pos = tab.cursor_position;
-                let char_index = line_col_to_char_index(&content, cursor_pos.0, cursor_pos.1);
-                Some((char_index, char_index))
-            };
-
-            // Apply formatting
-            let result = apply_raw_format(&content, selection, cmd);
-
-            // Update content through tab to maintain undo history
-            tab.set_content(result.text.clone());
-
-            // Update cursor position and clear selection
-            if let Some((sel_start, sel_end)) = result.selection {
-                // There's a new selection to set
-                let (line, col) = char_index_to_line_col(&result.text, sel_end);
-                tab.cursor_position = (line, col);
-                tab.selection = Some((sel_start, sel_end));
-            } else {
-                // Just move cursor to result position
-                let (line, col) = char_index_to_line_col(&result.text, result.cursor);
-                tab.cursor_position = (line, col);
-                tab.selection = None;
-            }
-
-            debug!(
-                "Applied formatting via TabState: {:?}, applied={}, selection={:?}",
-                cmd, result.applied, tab.selection
-            );
-        }
+        self.apply_format_to_active_tab(ctx, cmd, None);
     }
 
     /// Handle a markdown formatting command with a pre-captured selection.
@@ -120,62 +35,136 @@ impl MDOxideApp {
         cmd: MarkdownFormatCommand,
         captured_selection: Option<(usize, usize)>,
     ) {
-        use crate::editor::get_mdoxide_editor_mut;
+        self.apply_format_to_active_tab(ctx, cmd, captured_selection);
+    }
 
-        // Get tab_id before borrowing state mutably
-        let tab_id = self.state.active_tab().map(|t| t.id);
+    fn apply_format_to_active_tab(
+        &mut self,
+        ctx: &egui::Context,
+        cmd: MarkdownFormatCommand,
+        captured_selection: Option<(usize, usize)>,
+    ) {
+        use crate::editor::{get_mdoxide_editor_mut, EditOperation};
 
-        if let Some(tab_id) = tab_id {
-            if let Some(selection) = captured_selection {
-                debug!(
-                    "Using captured selection {:?} for tab_id {}",
-                    selection, tab_id
-                );
-                // Use the pre-captured selection with MDOxideEditor
-                let mdoxide_result = get_mdoxide_editor_mut(ctx, tab_id, |editor| {
-                    let applied = editor.apply_markdown_format_with_selection(cmd, selection);
-                    if applied {
-                        let content = editor.buffer().to_string();
-                        let cursor = editor.cursor();
-                        let new_selection = if editor.has_selection() {
-                            let sel = editor.selection();
-                            let (start, end) = sel.ordered();
-                            // Use try_line_to_char for bounds safety
-                            let start_char =
-                                editor.buffer().try_line_to_char(start.line).unwrap_or(0)
-                                    + start.column;
-                            let end_char = editor.buffer().try_line_to_char(end.line).unwrap_or(0)
-                                + end.column;
-                            Some((start_char, end_char))
-                        } else {
-                            None
-                        };
-                        Some((content, (cursor.line, cursor.column), new_selection))
+        // In Raw/Split mode, query MDOxideEditor read-only for the latest selection/cursor
+        // if no explicit selection was captured — never read buffer text back from it.
+        let editor_selection = if captured_selection.is_none()
+            && self.state.ui.view_mode.shows_raw()
+        {
+            self.state.active_tab().and_then(|tab| {
+                get_mdoxide_editor_mut(ctx, tab.id, |editor| {
+                    if editor.has_selection() {
+                        let sel = editor.selection();
+                        let (start, end) = sel.ordered();
+                        let start_char = editor.buffer().try_line_to_char(start.line).unwrap_or(0)
+                            + start.column;
+                        let end_char =
+                            editor.buffer().try_line_to_char(end.line).unwrap_or(0) + end.column;
+                        Some((start_char, end_char))
                     } else {
-                        None
+                        let cursor = editor.cursor();
+                        let pos = editor.buffer().try_line_to_char(cursor.line).unwrap_or(0)
+                            + cursor.column;
+                        Some((pos, pos))
                     }
-                });
+                })
+                .flatten()
+            })
+        } else {
+            None
+        };
 
-                // Sync result back to TabState
-                if let Some(Some((content, cursor_pos, selection))) = mdoxide_result {
-                    if let Some(tab) = self.state.active_tab_mut() {
-                        tab.content = content;
-                        tab.notify_external_content_change();
-                        tab.cursor_position = cursor_pos;
-                        tab.selection = selection;
-                        debug!(
-                            "Applied formatting via MDOxideEditor with captured selection: {:?}",
-                            cmd
-                        );
-                    }
-                    return;
+        let Some(tab) = self.state.active_tab_mut() else {
+            return;
+        };
+
+        let selection = captured_selection
+            .or(editor_selection)
+            .or(tab.selection)
+            .or_else(|| {
+                let cursor_pos = tab.cursor_position;
+                let char_index = line_col_to_char_index(&tab.content, cursor_pos.0, cursor_pos.1);
+                Some((char_index, char_index))
+            });
+
+        let result = apply_raw_format(&tab.content, selection, cmd);
+
+        if result.text != tab.content {
+            // Compute minimal prefix/suffix range replacement on `tab.content`
+            let old_bytes = tab.content.as_bytes();
+            let new_bytes = result.text.as_bytes();
+            let mut prefix_bytes = 0usize;
+            let mut prefix_chars = 0usize;
+            for (oc, nc) in tab.content.chars().zip(result.text.chars()) {
+                if oc != nc {
+                    break;
                 }
+                prefix_bytes += oc.len_utf8();
+                prefix_chars += 1;
             }
+
+            let mut suffix_bytes = 0usize;
+            let old_rem = &old_bytes[prefix_bytes..];
+            let new_rem = &new_bytes[prefix_bytes..];
+            let max_suffix = old_rem.len().min(new_rem.len());
+            while suffix_bytes < max_suffix
+                && old_rem[old_rem.len() - 1 - suffix_bytes]
+                    == new_rem[new_rem.len() - 1 - suffix_bytes]
+            {
+                suffix_bytes += 1;
+            }
+            // Snap suffix_bytes down to UTF-8 char boundaries in both strings
+            while suffix_bytes > 0
+                && (!tab
+                    .content
+                    .is_char_boundary(tab.content.len() - suffix_bytes)
+                    || !result
+                        .text
+                        .is_char_boundary(result.text.len() - suffix_bytes))
+            {
+                suffix_bytes -= 1;
+            }
+
+            let old_end_bytes = tab.content.len() - suffix_bytes;
+            let new_end_bytes = result.text.len() - suffix_bytes;
+            let old_mid = tab.content[prefix_bytes..old_end_bytes].to_string();
+            let new_mid = &result.text[prefix_bytes..new_end_bytes];
+
+            let mut ops = Vec::with_capacity(2);
+            if !old_mid.is_empty() {
+                ops.push(EditOperation::Delete {
+                    pos: prefix_chars,
+                    text: old_mid,
+                });
+            }
+            if !new_mid.is_empty() {
+                ops.push(EditOperation::Insert {
+                    pos: prefix_chars,
+                    text: new_mid.to_string(),
+                });
+            }
+
+            tab.apply_edit_range(prefix_bytes..old_end_bytes, new_mid);
+            tab.record_operations_external(ops);
+            tab.break_undo_group();
         }
 
-        // Fallback: use the standard method (will read current selection)
-        debug!("Fallback: using handle_format_command for {:?}", cmd);
-        self.handle_format_command(ctx, cmd);
+        if let Some((sel_start, sel_end)) = result.selection {
+            let (line, col) = char_index_to_line_col(&tab.content, sel_end);
+            tab.cursor_position = (line, col);
+            tab.selection = Some((sel_start, sel_end));
+            tab.pending_cursor_restore = Some(sel_end);
+        } else {
+            let (line, col) = char_index_to_line_col(&tab.content, result.cursor);
+            tab.cursor_position = (line, col);
+            tab.selection = None;
+            tab.pending_cursor_restore = Some(result.cursor);
+        }
+
+        debug!(
+            "Applied formatting via tab.content: {:?}, applied={}, selection={:?}",
+            cmd, result.applied, tab.selection
+        );
     }
 
     /// Handle Table of Contents insertion/update.
@@ -280,10 +269,8 @@ impl MDOxideApp {
                     Ok(formatted) => {
                         // Update the tab content
                         if let Some(tab) = self.state.active_tab_mut() {
-                            let old_content = tab.content.clone();
                             let old_cursor = tab.cursors.primary().head;
-                            tab.content = formatted;
-                            tab.record_edit(old_content, old_cursor);
+                            tab.replace_content_with_undo(formatted, old_cursor);
                         }
                         let time = self.get_app_time();
                         self.state.show_toast(

@@ -4,4 +4,5 @@
 
 pub mod cursor;
 pub mod gutter;
+pub(super) mod scrollbar;
 pub mod text;

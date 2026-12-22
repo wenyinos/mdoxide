@@ -55,15 +55,34 @@ const WORKSPACE_CONFIG_DIR: &str = ".mdoxide";
 /// The state file name.
 const STATE_FILE: &str = "state.json";
 
+/// Maximum workspace state file size (1 MB).
+const MAX_WORKSPACE_STATE_BYTES: u64 = 1024 * 1024;
+
 /// Load workspace state from disk.
 ///
-/// Returns `None` if the state file doesn't exist or is invalid.
+/// Returns `None` if the state file doesn't exist, exceeds 1 MB, or is invalid.
 pub fn load_workspace_state(workspace_root: &Path) -> Option<WorkspaceState> {
     let state_path = workspace_root.join(WORKSPACE_CONFIG_DIR).join(STATE_FILE);
 
     if !state_path.exists() {
         log::debug!("No workspace state file at {:?}", state_path);
         return None;
+    }
+
+    match std::fs::metadata(&state_path) {
+        Ok(meta) if meta.len() > MAX_WORKSPACE_STATE_BYTES => {
+            log::warn!(
+                "Workspace state file {:?} exceeds 1 MB limit ({} bytes), ignoring",
+                state_path,
+                meta.len()
+            );
+            return None;
+        }
+        Err(e) => {
+            log::warn!("Failed to stat workspace state {:?}: {}", state_path, e);
+            return None;
+        }
+        Ok(_) => {}
     }
 
     match std::fs::read_to_string(&state_path) {
@@ -101,21 +120,9 @@ pub fn save_workspace_state(
     }
 
     let state_path = config_dir.join(STATE_FILE);
-    let temp_path = state_path.with_extension("tmp");
     let content = serde_json::to_string_pretty(state)?;
 
-    // Atomic write: write to temp file, then rename
-    if let Err(e) = std::fs::write(&temp_path, &content) {
-        log::error!("Failed to write workspace state temp file: {}", e);
-        return Err(e);
-    }
-
-    if let Err(e) = std::fs::rename(&temp_path, &state_path) {
-        log::error!("Failed to rename workspace state temp file: {}", e);
-        // Clean up temp file on failure
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(e);
-    }
+    crate::files::atomic::write_atomic(&state_path, content.as_bytes())?;
 
     log::debug!(
         "Saved workspace state to {:?} ({} recent files, {} expanded paths)",

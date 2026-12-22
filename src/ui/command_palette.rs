@@ -8,7 +8,7 @@
 use crate::app::commands::{all_palette_commands, PaletteCommand};
 use crate::config::{KeyboardShortcuts, ShortcutCommand};
 use crate::ui::icons::phosphor_rich_text;
-use eframe::egui::{self, Color32, Key, LayerId, Order, Pos2, RichText, Sense};
+use eframe::egui::{self, Color32, Key, Order, Pos2, RichText, Sense};
 use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
 use rust_i18n::t;
@@ -29,6 +29,7 @@ pub struct CommandPaletteOutput {
 /// Persistent state for the command palette.
 pub struct CommandPalette {
     is_open: bool,
+    just_opened: bool,
     query: String,
     selected_index: usize,
     matcher: SkimMatcherV2,
@@ -38,6 +39,12 @@ pub struct CommandPalette {
     all_commands: Vec<PaletteCommand>,
     /// Last known mouse position — hover only updates selection when mouse moves.
     last_mouse_pos: Option<Pos2>,
+    /// Cached filtered/sorted results
+    cached_results: Vec<PaletteResult>,
+    /// Whether cached results are valid for `cached_query`
+    cache_valid: bool,
+    /// Query corresponding to `cached_results`
+    cached_query: String,
 }
 
 impl Default for CommandPalette {
@@ -50,12 +57,16 @@ impl CommandPalette {
     pub fn new() -> Self {
         Self {
             is_open: false,
+            just_opened: false,
             query: String::new(),
             selected_index: 0,
             matcher: SkimMatcherV2::default(),
             recent_commands: VecDeque::with_capacity(MAX_RECENT),
             all_commands: all_palette_commands(),
             last_mouse_pos: None,
+            cached_results: Vec::new(),
+            cache_valid: false,
+            cached_query: String::new(),
         }
     }
 
@@ -65,15 +76,21 @@ impl CommandPalette {
 
     pub fn open(&mut self) {
         self.is_open = true;
+        self.just_opened = true;
         self.query.clear();
         self.selected_index = 0;
         self.last_mouse_pos = None;
+        self.cache_valid = false;
+        self.cached_results.clear();
     }
 
     pub fn close(&mut self) {
         self.is_open = false;
+        self.just_opened = false;
         self.query.clear();
         self.selected_index = 0;
+        self.cache_valid = false;
+        self.cached_results.clear();
     }
 
     pub fn toggle(&mut self) {
@@ -91,6 +108,7 @@ impl CommandPalette {
         if self.recent_commands.len() > MAX_RECENT {
             self.recent_commands.pop_back();
         }
+        self.cache_valid = false;
     }
 
     /// Get recent commands list for persistence.
@@ -101,6 +119,7 @@ impl CommandPalette {
     /// Restore recent commands from persisted data.
     pub fn set_recent_commands(&mut self, recent: VecDeque<ShortcutCommand>) {
         self.recent_commands = recent;
+        self.cache_valid = false;
     }
 
     /// Render the command palette and return output for this frame.
@@ -116,7 +135,12 @@ impl CommandPalette {
             return output;
         }
 
-        let results = self.filter_commands();
+        if !self.cache_valid || self.cached_query != self.query {
+            self.cached_results = self.filter_commands();
+            self.cached_query = self.query.clone();
+            self.cache_valid = true;
+        }
+        let results = &self.cached_results;
 
         // Theme colors (mirrors QuickSwitcher)
         let bg_color = if is_dark {
@@ -225,10 +249,14 @@ impl CommandPalette {
                                     .desired_width(470.0)
                                     .font(egui::TextStyle::Body),
                             );
-                            response.request_focus();
+                            if self.just_opened {
+                                response.request_focus();
+                                self.just_opened = false;
+                            }
 
                             if response.changed() {
                                 self.selected_index = 0;
+                                self.cache_valid = false;
                             }
                             ui.add_space(8.0);
                         });
@@ -274,6 +302,9 @@ impl CommandPalette {
                                         prev_category = Some(cat);
                                     }
                                 }
+
+                                // Reserve a shape slot behind row content on the current Foreground layer
+                                let bg_shape_idx = ui.painter().add(egui::Shape::Noop);
 
                                 // Row content
                                 let row_response = ui
@@ -344,14 +375,13 @@ impl CommandPalette {
 
                                 let show_highlight = is_selected || response.hovered();
                                 if show_highlight {
-                                    let bg_layer = LayerId::new(
-                                        Order::Background,
-                                        ui.id().with(("palette_bg", idx)),
-                                    );
-                                    ui.ctx().layer_painter(bg_layer).rect_filled(
-                                        row_rect,
-                                        4.0,
-                                        if is_selected { selected_bg } else { hover_bg },
+                                    ui.painter().set(
+                                        bg_shape_idx,
+                                        egui::epaint::RectShape::filled(
+                                            row_rect,
+                                            4.0,
+                                            if is_selected { selected_bg } else { hover_bg },
+                                        ),
                                     );
                                 }
 
@@ -476,6 +506,7 @@ impl CommandPalette {
 }
 
 /// A single result row in the command palette.
+#[derive(Clone)]
 struct PaletteResult {
     command: PaletteCommand,
     is_recent: bool,

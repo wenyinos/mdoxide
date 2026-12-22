@@ -236,6 +236,39 @@ pub fn byte_index_to_char_index(s: &str, byte_index: usize) -> usize {
     s[..byte_index].chars().count()
 }
 
+/// Convert a 0-based line and character column to a byte offset.
+///
+/// Supports both `\n` and `\r\n` line endings, skips trailing `\r`,
+/// clamps out-of-bounds positions to `content.len()`, and guarantees the
+/// returned offset lies on a valid UTF-8 character boundary.
+pub fn line_col_to_byte_offset(content: &str, line: usize, col: usize) -> usize {
+    let mut current_line = 0;
+    let mut line_start = 0;
+
+    for raw_line in content.split('\n') {
+        let line_text = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if current_line == line {
+            let col_offset = char_to_byte_index(line_text, col);
+            return (line_start + col_offset).min(content.len());
+        }
+        line_start += raw_line.len() + 1;
+        current_line += 1;
+    }
+
+    content.len()
+}
+
+/// Convert a character index to a byte index (clamped to `text.len()`).
+pub fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
+    char_index_to_byte_index(text, char_idx)
+}
+
+/// Convert a byte index to a character index (clamped to UTF-8 char boundaries).
+pub fn byte_to_char_index(text: &str, byte_idx: usize) -> usize {
+    let safe_byte = floor_char_boundary(text, byte_idx.min(text.len()));
+    text[..safe_byte].chars().count()
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests
 // ─────────────────────────────────────────────────────────────────────────────
@@ -468,6 +501,45 @@ mod tests {
             let _ = &s[ceil..];
         }
     }
+
+    #[test]
+    fn test_char_and_byte_index_conversions() {
+        let s = "中文🎉a";
+        assert_eq!(char_to_byte_index(s, 0), 0);
+        assert_eq!(char_to_byte_index(s, 1), 3);
+        assert_eq!(char_to_byte_index(s, 2), 6);
+        assert_eq!(char_to_byte_index(s, 3), 10);
+        assert_eq!(char_to_byte_index(s, 4), s.len());
+        assert_eq!(char_to_byte_index(s, 100), s.len());
+
+        assert_eq!(byte_to_char_index(s, 0), 0);
+        assert_eq!(byte_to_char_index(s, 2), 0); // Mid-char floors to 0
+        assert_eq!(byte_to_char_index(s, 3), 1);
+        assert_eq!(byte_to_char_index(s, 8), 2); // Mid-emoji floors to 6
+        assert_eq!(byte_to_char_index(s, 10), 3);
+        assert_eq!(byte_to_char_index(s, 999), 4);
+    }
+
+    #[test]
+    fn test_line_col_to_byte_offset() {
+        // LF endings with multi-byte characters
+        let lf = "中文\n🎉a\nend";
+        assert_eq!(line_col_to_byte_offset(lf, 0, 0), 0);
+        assert_eq!(line_col_to_byte_offset(lf, 0, 1), 3);
+        assert_eq!(line_col_to_byte_offset(lf, 0, 99), 6);
+        assert_eq!(line_col_to_byte_offset(lf, 1, 0), 7);
+        assert_eq!(line_col_to_byte_offset(lf, 1, 1), 11);
+        assert_eq!(line_col_to_byte_offset(lf, 2, 2), 15);
+        assert_eq!(line_col_to_byte_offset(lf, 10, 0), lf.len());
+
+        // CRLF endings skip trailing '\r'
+        let crlf = "abc\r\n中文\r\n";
+        assert_eq!(line_col_to_byte_offset(crlf, 0, 3), 3);
+        assert_eq!(line_col_to_byte_offset(crlf, 0, 10), 3);
+        assert_eq!(line_col_to_byte_offset(crlf, 1, 1), 8);
+        assert_eq!(line_col_to_byte_offset(crlf, 1, 10), 11);
+        assert!(crlf.is_char_boundary(line_col_to_byte_offset(crlf, 1, 1)));
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -482,35 +554,111 @@ pub fn case_fold_char(ch: char) -> char {
     ch.to_lowercase().next().unwrap_or(ch)
 }
 
+/// Compute a deterministic 64-bit FNV-1a hash for in-memory cache keys.
+#[inline]
+pub fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
 /// Find all non-overlapping case-insensitive literal matches.
 ///
 /// Returns byte ranges into `haystack`. Whole-word filtering is left to callers.
 pub fn find_case_insensitive(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
-    let needle: Vec<char> = needle.chars().map(case_fold_char).collect();
     if needle.is_empty() {
         return Vec::new();
     }
-    let haystack: Vec<(char, usize, usize)> = haystack
-        .char_indices()
-        .map(|(start, ch)| (case_fold_char(ch), start, start + ch.len_utf8()))
-        .collect();
 
+    // Zero-allocation ASCII fast path
+    if haystack.is_ascii() && needle.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = needle.as_bytes();
+        let mut matches = Vec::new();
+        let mut i = 0;
+        while i + n.len() <= h.len() {
+            if h[i..i + n.len()].eq_ignore_ascii_case(n) {
+                matches.push((i, i + n.len()));
+                i += n.len();
+            } else {
+                i += 1;
+            }
+        }
+        return matches;
+    }
+
+    // Streaming char_indices scan without allocating a haystack Vec
+    let needle_chars: Vec<char> = needle.chars().map(case_fold_char).collect();
+    if needle_chars.is_empty() {
+        return Vec::new();
+    }
+
+    let first = needle_chars[0];
+    let rest = &needle_chars[1..];
     let mut matches = Vec::new();
-    let mut index = 0;
-    while index + needle.len() <= haystack.len() {
-        let matched = needle
-            .iter()
-            .enumerate()
-            .all(|(offset, ch)| haystack[index + offset].0 == *ch);
+    let mut iter = haystack.char_indices();
+
+    while let Some((start, ch)) = iter.next() {
+        if case_fold_char(ch) != first {
+            continue;
+        }
+        if rest.is_empty() {
+            matches.push((start, start + ch.len_utf8()));
+            continue;
+        }
+
+        let mut lookahead = iter.clone();
+        let mut end = start + ch.len_utf8();
+        let mut matched = true;
+        for &expected in rest {
+            if let Some((next_start, next_ch)) = lookahead.next() {
+                if case_fold_char(next_ch) != expected {
+                    matched = false;
+                    break;
+                }
+                end = next_start + next_ch.len_utf8();
+            } else {
+                matched = false;
+                break;
+            }
+        }
         if matched {
-            matches.push((
-                haystack[index].1,
-                haystack[index + needle.len() - 1].2,
-            ));
-            index += needle.len();
-        } else {
-            index += 1;
+            matches.push((start, end));
+            iter = lookahead;
         }
     }
+
     matches
+}
+
+#[cfg(test)]
+mod case_insensitive_tests {
+    use super::*;
+
+    #[test]
+    fn test_fnv1a_64_deterministic() {
+        assert_eq!(fnv1a_64(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a_64(b"hello"), fnv1a_64(b"hello"));
+        assert_ne!(fnv1a_64(b"hello"), fnv1a_64(b"world"));
+    }
+
+    #[test]
+    fn test_find_case_insensitive_ascii_and_unicode() {
+        assert_eq!(
+            find_case_insensitive("Hello HELLO hello", "hello"),
+            vec![(0, 5), (6, 11), (12, 17)]
+        );
+        assert_eq!(
+            find_case_insensitive("İstanbul and istanbul", "istanbul"),
+            vec![(0, 9), (14, 22)]
+        );
+        assert_eq!(
+            find_case_insensitive("straße", "strasse"),
+            Vec::<(usize, usize)>::new()
+        );
+        assert_eq!(find_case_insensitive("aaaa", "aa"), vec![(0, 2), (2, 4)]);
+    }
 }

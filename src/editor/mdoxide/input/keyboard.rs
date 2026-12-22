@@ -348,10 +348,15 @@ fn delete_backward(buffer: &mut TextBuffer, cursor: &mut Cursor) -> bool {
         cursor.column = prev_col;
         true
     } else if cursor.line > 0 {
-        // At start of line — join with previous line (remove newline)
+        // At start of line — join with previous line (remove newline or CRLF pair)
         let prev_line_len = InputHandler::line_length(buffer, cursor.line - 1);
         let char_pos = InputHandler::cursor_to_char_pos(buffer, cursor);
-        buffer.remove(char_pos - 1, 1);
+        let remove_len = if char_pos >= 2 && buffer.slice(char_pos - 2, char_pos) == "\r\n" {
+            2
+        } else {
+            1
+        };
+        buffer.remove(char_pos - remove_len, remove_len);
         cursor.line -= 1;
         cursor.column = prev_line_len;
         true
@@ -378,8 +383,14 @@ fn delete_forward(buffer: &mut TextBuffer, cursor: &mut Cursor) -> bool {
         };
         buffer.remove(char_pos, chars_to_delete);
     } else {
-        // At end of line — remove newline to join lines
-        buffer.remove(char_pos, 1);
+        // At end of line — remove newline (or CRLF pair) to join lines
+        let remove_len =
+            if char_pos + 2 <= buffer.len() && buffer.slice(char_pos, char_pos + 2) == "\r\n" {
+                2
+            } else {
+                1
+            };
+        buffer.remove(char_pos, remove_len);
     }
     true
 }
@@ -517,8 +528,8 @@ pub fn move_cursor_up_visual(buffer: &TextBuffer, cursor: &mut Cursor, view: &Vi
         if prev_visual_rows > 1 {
             let chars_per_row = (prev_line_len + prev_visual_rows - 1) / prev_visual_rows;
             let last_row_start = (prev_visual_rows - 1) * chars_per_row;
-            cursor.column = (last_row_start + (cursor.column % chars_per_row.max(1)))
-                .min(prev_line_len);
+            cursor.column =
+                (last_row_start + (cursor.column % chars_per_row.max(1))).min(prev_line_len);
         } else {
             cursor.column = cursor.column.min(prev_line_len);
         }

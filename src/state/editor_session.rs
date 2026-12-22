@@ -237,12 +237,18 @@ impl TransientHighlight {
 /// - Always contains at least one selection
 /// - Selections are sorted by start position
 /// - Selections do not overlap (merged if they would)
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct MultiCursor {
     /// All active selections/cursors (sorted, non-overlapping).
     selections: Vec<Selection>,
     /// Index of the primary selection (for status bar display, scroll anchoring).
     primary_index: usize,
+}
+
+impl Default for MultiCursor {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MultiCursor {
@@ -799,5 +805,17 @@ impl FoldState {
     /// Get the number of collapsed folds.
     pub fn collapsed_count(&self) -> usize {
         self.regions.iter().filter(|r| r.collapsed).count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_multi_cursor_default_has_single_cursor_at_zero() {
+        let mc = MultiCursor::default();
+        assert_eq!(mc.selections().len(), 1);
+        assert_eq!(mc.primary(), &Selection::cursor(0));
     }
 }

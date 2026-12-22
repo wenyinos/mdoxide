@@ -6,7 +6,7 @@
 
 use super::file_tree;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use walkdir::WalkDir;
@@ -15,6 +15,10 @@ use walkdir::WalkDir;
 const PROGRESS_INTERVAL: usize = 250;
 /// Batch size for incremental file list updates sent to the UI thread.
 const FILE_BATCH_SIZE: usize = 128;
+/// Maximum directory recursion depth when indexing a workspace.
+const MAX_INDEX_DEPTH: usize = 32;
+/// Maximum number of files indexed per workspace scan.
+const MAX_INDEXED_FILES: usize = 100_000;
 
 /// Progress snapshot for UI (quick switcher / search panel).
 #[derive(Debug, Clone, Copy)]
@@ -42,7 +46,7 @@ enum FileIndexMsg {
 /// Background workspace file index.
 pub struct WorkspaceFileIndex {
     root: Option<PathBuf>,
-    generation: u64,
+    generation: Arc<AtomicU64>,
     needs_rebuild: bool,
     entries_scanned: usize,
     files: Vec<PathBuf>,
@@ -67,7 +71,7 @@ impl WorkspaceFileIndex {
         let (_tx, rx) = mpsc::channel();
         Self {
             root: None,
-            generation: 0,
+            generation: Arc::new(AtomicU64::new(0)),
             needs_rebuild: false,
             entries_scanned: 0,
             files: Vec::new(),
@@ -89,8 +93,9 @@ impl WorkspaceFileIndex {
     pub fn reset(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::new(AtomicBool::new(false));
+        self.worker_active = Arc::new(AtomicBool::new(false));
         self.root = None;
-        self.generation = self.generation.wrapping_add(1);
+        self.generation.fetch_add(1, Ordering::Relaxed);
         self.needs_rebuild = false;
         self.last_invalidate = None;
         self.entries_scanned = 0;
@@ -121,8 +126,11 @@ impl WorkspaceFileIndex {
         self.root = Some(root.to_path_buf());
         self.needs_rebuild = false;
         self.last_invalidate = None;
-        self.generation = self.generation.wrapping_add(1);
-        let generation = self.generation;
+        let generation = self
+            .generation
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
+        let gen_counter = Arc::clone(&self.generation);
         self.entries_scanned = 0;
         self.files.clear();
         self.is_complete = false;
@@ -138,13 +146,14 @@ impl WorkspaceFileIndex {
         let root_owned = root.to_path_buf();
         let patterns = hidden_patterns.to_vec();
         std::thread::spawn(move || {
-            index_workspace_thread(root_owned, patterns, generation, tx, cancel);
+            index_workspace_thread(root_owned, patterns, generation, gen_counter, tx, cancel);
             worker_active.store(false, Ordering::Relaxed);
         });
     }
 
     /// Drain background messages. Returns true if state changed (repaint needed).
     pub fn poll(&mut self) -> bool {
+        let current_gen = self.generation.load(Ordering::Relaxed);
         let mut changed = false;
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
@@ -152,7 +161,7 @@ impl WorkspaceFileIndex {
                     generation,
                     entries_scanned,
                     files,
-                } if generation == self.generation => {
+                } if generation == current_gen => {
                     self.entries_scanned = entries_scanned;
                     self.files.extend(files);
                     changed = true;
@@ -161,7 +170,7 @@ impl WorkspaceFileIndex {
                     generation,
                     entries_scanned,
                     total_files,
-                } if generation == self.generation => {
+                } if generation == current_gen => {
                     self.entries_scanned = entries_scanned;
                     debug_assert_eq!(self.files.len(), total_files);
                     self.is_complete = true;
@@ -217,13 +226,19 @@ pub fn collect_markdown_files(root: &Path, hidden_patterns: &[String]) -> Vec<Pa
 }
 
 fn walk_files(root: &Path, hidden_patterns: &[String], mut on_file: impl FnMut(&Path)) {
+    let mut count = 0usize;
     for entry in WalkDir::new(root)
+        .max_depth(MAX_INDEX_DEPTH)
         .into_iter()
         .filter_entry(|entry| !should_skip_walk_entry(entry, root, hidden_patterns))
         .filter_map(|e| e.ok())
     {
         if entry.file_type().is_file() {
             on_file(entry.path());
+            count += 1;
+            if count >= MAX_INDEXED_FILES {
+                break;
+            }
         }
     }
 }
@@ -245,6 +260,7 @@ fn index_workspace_thread(
     root: PathBuf,
     hidden_patterns: Vec<String>,
     generation: u64,
+    gen_counter: Arc<AtomicU64>,
     tx: Sender<FileIndexMsg>,
     cancel: Arc<AtomicBool>,
 ) {
@@ -253,10 +269,11 @@ fn index_workspace_thread(
     let mut total_files = 0usize;
 
     for entry in WalkDir::new(&root)
+        .max_depth(MAX_INDEX_DEPTH)
         .into_iter()
         .filter_entry(|entry| !should_skip_walk_entry(entry, &root, &hidden_patterns))
     {
-        if cancel.load(Ordering::Relaxed) {
+        if cancel.load(Ordering::Relaxed) || gen_counter.load(Ordering::Relaxed) != generation {
             return;
         }
         entries_scanned += 1;
@@ -281,6 +298,9 @@ fn index_workspace_thread(
                     entries_scanned,
                     files: std::mem::take(&mut batch),
                 });
+            }
+            if total_files >= MAX_INDEXED_FILES {
+                break;
             }
         }
 

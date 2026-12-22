@@ -187,14 +187,14 @@ fn score_delimiter(lines: &[&str], delimiter: u8) -> usize {
             .flexible(true)
             .from_reader(line.as_bytes());
 
-        match reader.records().next() {
+        match reader.byte_records().next() {
             Some(Ok(record)) => {
                 let col_count = record.len();
                 column_counts.push(col_count);
 
                 // Count non-empty cells
                 for field in record.iter() {
-                    if !field.trim().is_empty() {
+                    if !String::from_utf8_lossy(field).trim().is_empty() {
                         total_non_empty_cells += 1;
                     }
                 }
@@ -506,10 +506,13 @@ pub fn parse_csv_with_delimiter(content: &str, delimiter: u8) -> Result<CsvData,
     // Sample first N rows for column width calculation (optimization for large files)
     const WIDTH_SAMPLE_ROWS: usize = 1000;
 
-    for (line_num, result) in reader.records().enumerate() {
+    for (line_num, result) in reader.byte_records().enumerate() {
         match result {
             Ok(record) => {
-                let row: Vec<String> = record.iter().map(|s| s.to_string()).collect();
+                let row: Vec<String> = record
+                    .iter()
+                    .map(|b| String::from_utf8_lossy(b).into_owned())
+                    .collect();
                 max_columns = max_columns.max(row.len());
                 rows.push(row);
             }
@@ -758,10 +761,13 @@ pub fn parse_csv_row_range(
     let expected_count = end_row - start_row;
     let mut rows = Vec::with_capacity(expected_count);
 
-    for result in reader.records() {
+    for result in reader.byte_records() {
         match result {
             Ok(record) => {
-                let mut row: Vec<String> = record.iter().map(|s| s.to_string()).collect();
+                let mut row: Vec<String> = record
+                    .iter()
+                    .map(|b| String::from_utf8_lossy(b).into_owned())
+                    .collect();
                 // Normalize to num_columns
                 while row.len() < index.num_columns {
                     row.push(String::new());
@@ -811,6 +817,8 @@ pub struct CsvViewerState {
     /// Cached raw view text to avoid per-frame `.to_string()` allocation.
     /// Rebuilt only when content hash changes.
     raw_view_text: String,
+    /// Line start byte offsets for virtualized large-file raw view.
+    raw_line_offsets: Vec<usize>,
     /// Blake3 hash (truncated to u64) of content when `raw_view_text` was last built.
     raw_view_hash: u64,
     /// Selected cell `(file_row_index, col_index)` for keyboard navigation.
@@ -1155,7 +1163,13 @@ fn cancel_cell_edit(state: &mut CsvViewerState) {
     state.edit_buffer.clear();
 }
 
-fn move_selected_cell(state: &mut CsvViewerState, row_count: usize, col_count: usize, dr: i32, dc: i32) {
+fn move_selected_cell(
+    state: &mut CsvViewerState,
+    row_count: usize,
+    col_count: usize,
+    dr: i32,
+    dc: i32,
+) {
     let col_count = col_count.max(1);
     let row_count = row_count.max(1);
     let (mut r, mut c) = state.selected_cell.unwrap_or((0, 0));
@@ -1166,6 +1180,47 @@ fn move_selected_cell(state: &mut CsvViewerState, row_count: usize, col_count: u
         c = (c as i32 + dc).clamp(0, col_count as i32 - 1) as usize;
     }
     state.selected_cell = Some((r, c));
+}
+
+/// Compute the visible column range `[start_col, end_col)` and horizontal
+/// spacer widths `(leading_skip, trailing_skip)` for the given viewport X span.
+fn compute_visible_col_window(
+    pixel_widths: &[f32],
+    viewport_min_x: f32,
+    viewport_max_x: f32,
+) -> (usize, usize, f32, f32) {
+    const TABLE_LEFT_PADDING: f32 = 8.0;
+    let total_cols = pixel_widths.len();
+    if total_cols == 0 {
+        return (0, 0, 0.0, 0.0);
+    }
+
+    let mut x = TABLE_LEFT_PADDING;
+    let mut first_col: Option<usize> = None;
+    let mut last_col = 0usize;
+    let mut leading_skip = 0.0f32;
+    let mut trailing_skip = 0.0f32;
+
+    for (col_idx, &col_width) in pixel_widths.iter().enumerate() {
+        let cell_width = col_width + COLUMN_PADDING;
+        let col_end = x + cell_width;
+        if col_end >= viewport_min_x && x <= viewport_max_x {
+            if first_col.is_none() {
+                first_col = Some(col_idx);
+            }
+            last_col = col_idx + 1;
+        } else if first_col.is_none() {
+            leading_skip += cell_width;
+        } else {
+            trailing_skip += cell_width;
+        }
+        x = col_end;
+    }
+
+    match first_col {
+        Some(start) => (start, last_col, leading_skip, trailing_skip),
+        None => (0, 0, leading_skip, 0.0),
+    }
 }
 
 /// Render a single row of CSV cells (standalone function for use by both full and lazy paths).
@@ -1180,6 +1235,7 @@ fn render_row_cells(
     row_height: f32,
     font_size: f32,
     mut edit: Option<&mut CsvCellEditParams<'_>>,
+    visible_cols: Option<(usize, usize, f32, f32)>,
 ) {
     const TABLE_LEFT_PADDING: f32 = 8.0;
     const TEXT_H_PADDING: f32 = 4.0;
@@ -1188,8 +1244,14 @@ fn render_row_cells(
 
     let editing_enabled = edit.as_ref().map(|e| e.editing_enabled).unwrap_or(false);
 
-    ui.add_space(TABLE_LEFT_PADDING);
-    for (col_idx, cell) in row.iter().enumerate() {
+    let (start_col, end_col, leading_skip, trailing_skip) =
+        visible_cols.unwrap_or((0, row.len(), 0.0, 0.0));
+    let clamped_start = start_col.min(row.len());
+    let clamped_end = end_col.min(row.len());
+
+    ui.add_space(TABLE_LEFT_PADDING + leading_skip);
+    for col_idx in clamped_start..clamped_end {
+        let cell = &row[col_idx];
         let col_width = pixel_widths
             .get(col_idx)
             .copied()
@@ -1207,10 +1269,7 @@ fn render_row_cells(
         let is_selected = editing_enabled
             && edit.as_ref().and_then(|e| e.state.selected_cell) == Some((row_idx, col_idx));
         let is_editing = editing_enabled
-            && edit
-                .as_ref()
-                .and_then(|e| e.state.editing_cell)
-                == Some((row_idx, col_idx));
+            && edit.as_ref().and_then(|e| e.state.editing_cell) == Some((row_idx, col_idx));
 
         let mut cell_bg = colors.cell_background(row_bg, col_idx, COLUMN_COLOR_BLEND);
         if is_selected && !is_editing {
@@ -1254,10 +1313,8 @@ fn render_row_cells(
                 );
                 if edit_response.has_focus() {
                     ui.input_mut(|i| {
-                        enter_pressed =
-                            i.consume_key(egui::Modifiers::NONE, Key::Enter);
-                        escape_pressed =
-                            i.consume_key(egui::Modifiers::NONE, Key::Escape);
+                        enter_pressed = i.consume_key(egui::Modifiers::NONE, Key::Enter);
+                        escape_pressed = i.consume_key(egui::Modifiers::NONE, Key::Escape);
                     });
                 }
 
@@ -1266,9 +1323,7 @@ fn render_row_cells(
                     queue_cell_commit(&mut params.state, row_idx, col_idx, new_value);
                 } else if escape_pressed {
                     cancel_cell_edit(&mut params.state);
-                } else if edit_response.lost_focus()
-                    && !ui.input(|i| i.pointer.any_pressed())
-                {
+                } else if edit_response.lost_focus() && !ui.input(|i| i.pointer.any_pressed()) {
                     let new_value = params.state.edit_buffer.clone();
                     queue_cell_commit(&mut params.state, row_idx, col_idx, new_value);
                 }
@@ -1289,15 +1344,13 @@ fn render_row_cells(
                 rect.min.x + TEXT_H_PADDING,
                 rect.center().y - font_size / 2.0,
             );
-            ui.painter()
-                .with_clip_rect(text_clip)
-                .text(
-                    text_pos,
-                    egui::Align2::LEFT_TOP,
-                    &display_text,
-                    font_id,
-                    text_color,
-                );
+            ui.painter().with_clip_rect(text_clip).text(
+                text_pos,
+                egui::Align2::LEFT_TOP,
+                &display_text,
+                font_id,
+                text_color,
+            );
 
             if is_truncated && response.hovered() {
                 let tooltip_id = if is_header {
@@ -1318,7 +1371,7 @@ fn render_row_cells(
             }
         }
     }
-    ui.add_space(TABLE_LEFT_PADDING);
+    ui.add_space(trailing_skip + TABLE_LEFT_PADDING);
 }
 
 /// Render the table view for large files using lazy row parsing.
@@ -1431,6 +1484,10 @@ fn show_table_view_lazy(
 
             let cache = state.cached_visible.as_ref().unwrap();
 
+            // Compute visible column window for horizontal virtualization
+            let col_window =
+                compute_visible_col_window(&pixel_widths, viewport.min.x, viewport.max.x);
+
             // Render header row (always at top of content)
             if let Some(header) = header_row {
                 let header_bg = colors.header_bg;
@@ -1447,6 +1504,7 @@ fn show_table_view_lazy(
                         row_height,
                         font_size,
                         None,
+                        Some(col_window),
                     );
                 });
                 ui.separator();
@@ -1487,6 +1545,7 @@ fn show_table_view_lazy(
                             row_height,
                             font_size,
                             None,
+                            Some(col_window),
                         );
                     });
                 }
@@ -1756,8 +1815,51 @@ impl<'a> CsvViewer<'a> {
         // Hash-guarded rebuild: only allocate when content actually changes
         let current_hash = blake3_content_hash(self.content.as_bytes());
         if self.state.raw_view_hash != current_hash {
-            self.state.raw_view_text = self.content.to_string();
+            if self.content.len() >= LARGE_FILE_THRESHOLD {
+                self.state.raw_view_text.clear();
+                self.state.raw_line_offsets.clear();
+                self.state.raw_line_offsets.push(0);
+                for (idx, b) in self.content.as_bytes().iter().enumerate() {
+                    if *b == b'\n' && idx + 1 < self.content.len() {
+                        self.state.raw_line_offsets.push(idx + 1);
+                    }
+                }
+            } else {
+                self.state.raw_view_text = self.content.to_string();
+                self.state.raw_line_offsets.clear();
+            }
             self.state.raw_view_hash = current_hash;
+        }
+
+        if self.content.len() >= LARGE_FILE_THRESHOLD {
+            let line_count = self.state.raw_line_offsets.len().max(1);
+            let row_height = (self.font_size * 1.35).max(16.0);
+            let scroll_output = ScrollArea::both().auto_shrink([false, false]).show_rows(
+                ui,
+                row_height,
+                line_count,
+                |ui, row_range| {
+                    for line_idx in row_range {
+                        let start = self
+                            .state
+                            .raw_line_offsets
+                            .get(line_idx)
+                            .copied()
+                            .unwrap_or(self.content.len());
+                        let end = self
+                            .state
+                            .raw_line_offsets
+                            .get(line_idx + 1)
+                            .copied()
+                            .unwrap_or(self.content.len());
+                        let line = self.content[start..end]
+                            .trim_end_matches('\n')
+                            .trim_end_matches('\r');
+                        ui.label(RichText::new(line).monospace().size(self.font_size));
+                    }
+                },
+            );
+            return scroll_output.state.offset.y;
         }
 
         let scroll_output = ScrollArea::vertical()
@@ -1843,8 +1945,7 @@ impl<'a> CsvViewer<'a> {
                         viewport.min,
                         egui::vec2(viewport.width(), viewport.height()),
                     );
-                    let table_response =
-                        ui.interact(table_rect, table_focus_id, Sense::click());
+                    let table_response = ui.interact(table_rect, table_focus_id, Sense::click());
                     if table_response.clicked() {
                         ui.memory_mut(|mem| mem.request_focus(table_focus_id));
                     }
@@ -1908,6 +2009,10 @@ impl<'a> CsvViewer<'a> {
                     None
                 };
 
+                // Compute visible column window for horizontal virtualization
+                let col_window =
+                    compute_visible_col_window(&pixel_widths, viewport.min.x, viewport.max.x);
+
                 // Render header row (always at top of content)
                 if has_header_row {
                     let header_bg = colors.header_bg;
@@ -1924,6 +2029,7 @@ impl<'a> CsvViewer<'a> {
                             row_height,
                             self.font_size,
                             edit_params.as_mut(),
+                            Some(col_window),
                         );
                     });
                     ui.separator();
@@ -1936,11 +2042,7 @@ impl<'a> CsvViewer<'a> {
 
                 // Render only visible rows
                 for row_idx in render_start..render_end {
-                    let file_row_idx = if has_header_row {
-                        row_idx + 1
-                    } else {
-                        row_idx
-                    };
+                    let file_row_idx = if has_header_row { row_idx + 1 } else { row_idx };
 
                     let bg_color = if row_idx % 2 == 0 {
                         colors.row_even_bg
@@ -1961,6 +2063,7 @@ impl<'a> CsvViewer<'a> {
                             row_height,
                             self.font_size,
                             edit_params.as_mut(),
+                            Some(col_window),
                         );
                     });
                 }
@@ -2498,9 +2601,7 @@ mod tests {
             for (color, &(r, g, b)) in got.iter().zip(fixture.iter()) {
                 let diff = |a: u8, b: u8| a.abs_diff(b);
                 assert!(
-                    diff(color.r(), r) <= 1
-                        && diff(color.g(), g) <= 1
-                        && diff(color.b(), b) <= 1,
+                    diff(color.r(), r) <= 1 && diff(color.g(), g) <= 1 && diff(color.b(), b) <= 1,
                     "dark_mode={dark_mode} got ({},{},{}) expected ({r},{g},{b})",
                     color.r(),
                     color.g(),
@@ -3020,13 +3121,40 @@ mod tests {
     fn test_serialize_preserves_quotes_and_commas() {
         let rows = vec![
             vec!["name".to_string(), "desc".to_string()],
-            vec![
-                "Alice".to_string(),
-                "Has a comma, in field".to_string(),
-            ],
+            vec!["Alice".to_string(), "Has a comma, in field".to_string()],
         ];
         let serialized = serialize_csv_rows(&rows, b',').unwrap();
         let reparsed = parse_csv_with_delimiter(&serialized, b',').unwrap();
         assert_eq!(reparsed.rows[1][1], "Has a comma, in field");
+    }
+
+    #[test]
+    fn test_compute_visible_col_window_crops_horizontal_columns() {
+        // Each column width 100.0 + COLUMN_PADDING
+        let widths = vec![100.0; 10];
+        let cell_stride = 100.0 + COLUMN_PADDING;
+        // Viewport covers roughly columns 2..5
+        let min_x = 8.0 + cell_stride * 2.1;
+        let max_x = 8.0 + cell_stride * 4.5;
+        let (start, end, lead, trail) = compute_visible_col_window(&widths, min_x, max_x);
+        assert_eq!(start, 2);
+        assert_eq!(end, 5);
+        assert!((lead - cell_stride * 2.0).abs() < 0.01);
+        assert!((trail - cell_stride * 5.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_parse_csv_row_range_handles_non_utf8_bytes() {
+        let raw = b"a,b\n\xff\xfe,ok\n";
+        let index = CsvRowIndex {
+            row_offsets: vec![0, 4, raw.len()],
+            row_count: 2,
+            num_columns: 2,
+            column_widths: vec![10, 10],
+        };
+        let rows = parse_csv_row_range(raw, b',', &index, 1, 2);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][1], "ok");
+        assert!(rows[0][0].contains('\u{FFFD}'));
     }
 }

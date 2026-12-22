@@ -38,7 +38,9 @@ pub fn parse_pie_chart(source: &str) -> Result<PieChart, String> {
             let label = line[..colon_pos].trim().trim_matches('"').to_string();
             let value_str = line[colon_pos + 1..].trim();
             if let Ok(value) = value_str.parse::<f32>() {
-                chart.slices.push(PieSlice { label, value });
+                if value.is_finite() && value >= 0.0 {
+                    chart.slices.push(PieSlice { label, value });
+                }
             }
         }
     }
@@ -99,7 +101,7 @@ pub fn render_pie_chart(ui: &mut Ui, chart: &PieChart, dark_mode: bool, font_siz
 
     // Calculate total and draw pie
     let total: f32 = chart.slices.iter().map(|s| s.value).sum();
-    if total <= 0.0 {
+    if !total.is_finite() || total <= 0.0 {
         return;
     }
 
@@ -117,48 +119,29 @@ pub fn render_pie_chart(ui: &mut Ui, chart: &PieChart, dark_mode: bool, font_siz
         let color = colors[i % colors.len()];
         let end_angle = start_angle + sweep_angle;
 
-        // Build path for this slice
-        let mut path = vec![center];
-
-        // Add arc points - use enough segments for smooth curve
-        let arc_segments = ((sweep_angle / (2.0 * PI)) * 100.0).max(8.0) as usize;
+        // Add arc points - use enough segments for smooth curve, clamped to [1, 256]
+        let arc_segments = (((sweep_angle / (2.0 * PI)) * 100.0).round() as usize).clamp(1, 256);
+        let mut mesh = egui::Mesh::default();
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: center,
+            uv: egui::epaint::WHITE_UV,
+            color,
+        });
         for j in 0..=arc_segments {
             let t = j as f32 / arc_segments as f32;
             let angle = start_angle + sweep_angle * t;
-            path.push(center + Vec2::new(angle.cos(), angle.sin()) * pie_radius);
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: center + Vec2::new(angle.cos(), angle.sin()) * pie_radius,
+                uv: egui::epaint::WHITE_UV,
+                color,
+            });
         }
-
-        // Draw the slice as a filled mesh (handles non-convex shapes)
-        // We'll use triangles from center to each pair of adjacent arc points
-        for j in 0..path.len() - 2 {
-            let p0 = path[0]; // center
-            let p1 = path[j + 1];
-            let p2 = path[j + 2];
-
-            // Create a mesh for this triangle
-            let mesh = egui::Mesh {
-                indices: vec![0, 1, 2],
-                vertices: vec![
-                    egui::epaint::Vertex {
-                        pos: p0,
-                        uv: egui::epaint::WHITE_UV,
-                        color,
-                    },
-                    egui::epaint::Vertex {
-                        pos: p1,
-                        uv: egui::epaint::WHITE_UV,
-                        color,
-                    },
-                    egui::epaint::Vertex {
-                        pos: p2,
-                        uv: egui::epaint::WHITE_UV,
-                        color,
-                    },
-                ],
-                texture_id: egui::TextureId::default(),
-            };
-            painter.add(egui::Shape::mesh(mesh));
+        for j in 1..=arc_segments {
+            mesh.indices.push(0);
+            mesh.indices.push(j as u32);
+            mesh.indices.push((j + 1) as u32);
         }
+        painter.add(egui::Shape::mesh(mesh));
 
         // Draw slice border lines
         let start_edge = center + Vec2::new(start_angle.cos(), start_angle.sin()) * pie_radius;
@@ -197,5 +180,26 @@ pub fn render_pie_chart(ui: &mut Ui, chart: &PieChart, dark_mode: bool, font_siz
         );
 
         legend_y += 20.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_pie_rejects_negative_nan_and_inf_values() {
+        let src =
+            "pie\n    \"Neg\" : -10\n    \"NaN\" : NaN\n    \"Inf\" : inf\n    \"Valid\" : 25\n";
+        let chart = parse_pie_chart(src).expect("should keep valid slice");
+        assert_eq!(chart.slices.len(), 1);
+        assert_eq!(chart.slices[0].label, "Valid");
+        assert_eq!(chart.slices[0].value, 25.0);
+    }
+
+    #[test]
+    fn parse_pie_all_invalid_returns_err() {
+        let src = "pie\n    \"Neg\" : -5\n    \"NaN\" : NaN\n";
+        assert!(parse_pie_chart(src).is_err());
     }
 }

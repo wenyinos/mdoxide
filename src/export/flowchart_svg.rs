@@ -332,3 +332,43 @@ fn flowchart_layout_to_svg(
     out.push_str("</svg>");
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn svg_escape_escapes_all_xml_special_chars() {
+        let raw = r#"<script attr="a&b" single='c'>"#;
+        let escaped = svg_escape(raw);
+        assert_eq!(
+            escaped,
+            "&lt;script attr=&quot;a&amp;b&quot; single=&#39;c&#39;&gt;"
+        );
+    }
+
+    #[test]
+    fn try_flowchart_svg_snippet_escapes_node_edge_and_subgraph_text() {
+        let src = concat!(
+            "flowchart TD\n",
+            "subgraph sg1[\"Sub & <Title>\"]\n",
+            "  A[\"<script>alert('xss')</script>\"] -->|\"a & b\"| B[\"ok \\\"quote\\\"\"]\n",
+            "end\n",
+        );
+        let svg = try_flowchart_svg_snippet(src, &FlowchartColors::dark(), 600.0)
+            .expect("flowchart svg should render");
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.ends_with("</svg>"));
+        assert!(!svg.contains("<script>"));
+        assert!(svg.contains("&lt;script&gt;"));
+        assert!(svg.contains("&amp;"));
+    }
+
+    #[test]
+    fn try_flowchart_svg_snippet_returns_none_for_empty_input() {
+        let colors = FlowchartColors::dark();
+        assert!(try_flowchart_svg_snippet("", &colors, 600.0).is_none());
+        assert!(try_flowchart_svg_snippet("   \n  ", &colors, 600.0).is_none());
+        assert!(try_flowchart_svg_snippet("flowchart TD\n", &colors, 600.0).is_none());
+    }
+}

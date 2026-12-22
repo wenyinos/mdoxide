@@ -21,7 +21,10 @@
 // Allow dead code - this module has more features than currently used by the rendered editor
 #![allow(dead_code)]
 
-use eframe::egui::{Color32, FontId, RichText};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use eframe::egui::{self, Color32, FontId, RichText};
 use log::{debug, trace, warn};
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{Style, Theme, ThemeSet};
@@ -432,7 +435,144 @@ fn style_to_segment(style: Style, text: &str) -> HighlightedSegment {
 // Global Highlighter Instance
 // ─────────────────────────────────────────────────────────────────────────────
 
-use std::sync::OnceLock;
+// ─────────────────────────────────────────────────────────────────────────────
+// Highlight LayoutJob LRU Cache
+// ─────────────────────────────────────────────────────────────────────────────
+
+const HIGHLIGHT_CACHE_MAX_ENTRIES: usize = 128;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct HighlightCacheKey {
+    code_hash: u64,
+    code_len: usize,
+    language: String,
+    theme: String,
+    font_size_tenths: u32,
+}
+
+struct HighlightCacheEntry {
+    job: Arc<egui::text::LayoutJob>,
+    last_used: u64,
+}
+
+#[derive(Default)]
+struct HighlightLayoutCache {
+    entries: HashMap<HighlightCacheKey, HighlightCacheEntry>,
+    tick: u64,
+}
+
+impl HighlightLayoutCache {
+    fn get(&mut self, key: &HighlightCacheKey) -> Option<Arc<egui::text::LayoutJob>> {
+        let entry = self.entries.get_mut(key)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.last_used = self.tick;
+        Some(Arc::clone(&entry.job))
+    }
+
+    fn insert(&mut self, key: HighlightCacheKey, job: Arc<egui::text::LayoutJob>) {
+        if !self.entries.contains_key(&key) {
+            while self.entries.len() >= HIGHLIGHT_CACHE_MAX_ENTRIES {
+                let oldest = self
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_used)
+                    .map(|(k, _)| k.clone());
+                if let Some(oldest_key) = oldest {
+                    self.entries.remove(&oldest_key);
+                } else {
+                    break;
+                }
+            }
+        }
+        self.tick = self.tick.wrapping_add(1);
+        self.entries.insert(
+            key,
+            HighlightCacheEntry {
+                job,
+                last_used: self.tick,
+            },
+        );
+    }
+}
+
+fn highlight_layout_cache() -> &'static Mutex<HighlightLayoutCache> {
+    static CACHE: OnceLock<Mutex<HighlightLayoutCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HighlightLayoutCache::default()))
+}
+
+fn build_layout_job_from_lines(
+    lines: &[HighlightedLine],
+    font_size: f32,
+) -> Arc<egui::text::LayoutJob> {
+    let mut job = egui::text::LayoutJob::default();
+    let font_id = FontId::monospace(font_size);
+    for line in lines {
+        for segment in &line.segments {
+            let mut format = egui::text::TextFormat {
+                font_id: font_id.clone(),
+                color: segment.foreground,
+                ..Default::default()
+            };
+            if segment.italic {
+                format.italics = true;
+            }
+            if segment.underline {
+                format.underline = egui::Stroke::new(1.0, segment.foreground);
+            }
+            job.append(&segment.text, 0.0, format);
+        }
+    }
+    Arc::new(job)
+}
+
+/// Highlight code into a single cached [`egui::text::LayoutJob`] using the
+/// default dark/light theme.
+pub fn highlight_code_layout_job(
+    code: &str,
+    language: &str,
+    dark_mode: bool,
+    font_size: f32,
+) -> Arc<egui::text::LayoutJob> {
+    let theme_name = if dark_mode {
+        DEFAULT_DARK_THEME
+    } else {
+        DEFAULT_LIGHT_THEME
+    };
+    highlight_code_layout_job_with_theme(code, language, theme_name, dark_mode, font_size)
+}
+
+/// Highlight code into a single cached [`egui::text::LayoutJob`] using a
+/// specific theme name (with dark/light fallback).
+pub fn highlight_code_layout_job_with_theme(
+    code: &str,
+    language: &str,
+    theme_name: &str,
+    dark_mode: bool,
+    font_size: f32,
+) -> Arc<egui::text::LayoutJob> {
+    let key = HighlightCacheKey {
+        code_hash: crate::string_utils::fnv1a_64(code.as_bytes()),
+        code_len: code.len(),
+        language: language.to_string(),
+        theme: format!("{theme_name}:{}", u8::from(dark_mode)),
+        font_size_tenths: (font_size * 10.0).round().max(10.0) as u32,
+    };
+
+    if let Ok(mut cache) = highlight_layout_cache().lock() {
+        if let Some(hit) = cache.get(&key) {
+            return hit;
+        }
+    }
+
+    let lines = highlight_code_with_theme(code, language, theme_name, dark_mode);
+    let job = build_layout_job_from_lines(&lines, font_size);
+
+    if let Ok(mut cache) = highlight_layout_cache().lock() {
+        cache.insert(key, Arc::clone(&job));
+    }
+
+    job
+}
 
 /// Global syntax highlighter instance.
 ///
@@ -955,5 +1095,27 @@ mod tests {
 
         let fg = highlighter.get_theme_foreground(theme);
         assert!(fg.is_some());
+    }
+
+    #[test]
+    fn test_highlight_layout_job_preserves_text_and_cache_bounded() {
+        let code = "fn main() {\n    println!(\"hi\");\n}\n";
+        let job1 = highlight_code_layout_job(code, "rust", true, 14.0);
+        let job2 = highlight_code_layout_job(code, "rust", true, 14.0);
+        assert_eq!(job1.text, code);
+        assert!(Arc::ptr_eq(&job1, &job2));
+
+        let mut cache = HighlightLayoutCache::default();
+        for i in 0..(HIGHLIGHT_CACHE_MAX_ENTRIES + 16) {
+            let key = HighlightCacheKey {
+                code_hash: i as u64,
+                code_len: i,
+                language: "rust".to_string(),
+                theme: "dark".to_string(),
+                font_size_tenths: 140,
+            };
+            cache.insert(key, Arc::new(egui::text::LayoutJob::default()));
+        }
+        assert_eq!(cache.entries.len(), HIGHLIGHT_CACHE_MAX_ENTRIES);
     }
 }

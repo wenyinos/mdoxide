@@ -19,7 +19,7 @@ use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -200,6 +200,9 @@ impl RunStatus {
     }
 }
 
+/// Maximum number of concurrent background code execution runs.
+pub const MAX_CONCURRENT_RUNS: usize = 4;
+
 /// Live mutable state for a single run, shared between worker thread and UI.
 pub struct RunState {
     pub status: RunStatus,
@@ -207,6 +210,8 @@ pub struct RunState {
     pub stdout: Vec<u8>,
     /// Raw stderr bytes received so far. Parsed for ANSI in the UI layer.
     pub stderr: Vec<u8>,
+    /// Monotonically increasing revision bumped whenever `stdout` or `stderr` changes.
+    pub output_rev: u64,
     pub started_at: Instant,
     pub finished_at: Option<Instant>,
     /// Configured timeout for this run; surfaced to the UI to format
@@ -224,6 +229,7 @@ impl RunState {
             status: RunStatus::Running,
             stdout: Vec::new(),
             stderr: Vec::new(),
+            output_rev: 0,
             started_at: Instant::now(),
             finished_at: None,
             timeout_secs,
@@ -247,6 +253,79 @@ impl RunState {
 /// Cheaply-cloneable handle to live run state.
 pub type RunHandle = Arc<Mutex<RunState>>;
 
+struct ActiveRunEntry {
+    id: u64,
+    tab_id: Option<usize>,
+    cancel: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct ActiveRunRegistry {
+    next_id: u64,
+    runs: Vec<ActiveRunEntry>,
+}
+
+impl ActiveRunRegistry {
+    fn try_register(&mut self, tab_id: Option<usize>, cancel: Arc<AtomicBool>) -> Option<u64> {
+        if self.runs.len() >= MAX_CONCURRENT_RUNS {
+            return None;
+        }
+        self.next_id = self.next_id.wrapping_add(1);
+        let id = self.next_id;
+        self.runs.push(ActiveRunEntry { id, tab_id, cancel });
+        Some(id)
+    }
+
+    fn unregister(&mut self, id: u64) {
+        self.runs.retain(|entry| entry.id != id);
+    }
+
+    fn cancel_for_tab(&self, tab_id: usize) {
+        for entry in &self.runs {
+            if entry.tab_id == Some(tab_id) {
+                entry.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    fn cancel_all(&self) {
+        for entry in &self.runs {
+            entry.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+fn active_runs_registry() -> &'static Mutex<ActiveRunRegistry> {
+    static REGISTRY: OnceLock<Mutex<ActiveRunRegistry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(ActiveRunRegistry::default()))
+}
+
+struct ActiveRunGuard {
+    id: u64,
+}
+
+impl Drop for ActiveRunGuard {
+    fn drop(&mut self) {
+        if let Ok(mut reg) = active_runs_registry().lock() {
+            reg.unregister(self.id);
+        }
+    }
+}
+
+/// Request cancellation for all active runs associated with `tab_id`.
+pub fn cancel_for_tab(tab_id: usize) {
+    if let Ok(reg) = active_runs_registry().lock() {
+        reg.cancel_for_tab(tab_id);
+    }
+}
+
+/// Request cancellation for all active runs across all tabs (e.g. on app exit).
+pub fn cancel_all() {
+    if let Ok(reg) = active_runs_registry().lock() {
+        reg.cancel_all();
+    }
+}
+
 /// Request cancellation for an in-flight run. Idempotent; safe to call from
 /// the UI thread. The worker observes the flag inside its `wait_child` loop
 /// (`<= 100 ms` poll cadence) and kills the spawned child.
@@ -268,11 +347,50 @@ pub fn spawn_run(
     timeout: Duration,
     egui_ctx: egui::Context,
 ) -> RunHandle {
+    spawn_run_for_tab(None, code, fence_lang, working_directory, timeout, egui_ctx)
+}
+
+/// Spawn a code-execution worker associated with an optional `tab_id`.
+///
+/// Enforces [`MAX_CONCURRENT_RUNS`]; when the limit is reached, returns a
+/// failed [`RunHandle`] immediately without spawning a subprocess.
+pub fn spawn_run_for_tab(
+    tab_id: Option<usize>,
+    code: String,
+    fence_lang: String,
+    working_directory: Option<PathBuf>,
+    timeout: Duration,
+    egui_ctx: egui::Context,
+) -> RunHandle {
     let timeout_secs = timeout.as_secs().min(u32::MAX as u64) as u32;
     let handle: RunHandle = Arc::new(Mutex::new(RunState::new(timeout_secs)));
+    let cancel_flag = handle
+        .lock()
+        .map(|s| Arc::clone(&s.cancel))
+        .unwrap_or_else(|_| Arc::new(AtomicBool::new(false)));
+
+    let run_id = active_runs_registry()
+        .lock()
+        .ok()
+        .and_then(|mut reg| reg.try_register(tab_id, cancel_flag));
+
+    let Some(run_id) = run_id else {
+        if let Ok(mut state) = handle.lock() {
+            state.finished_at = Some(Instant::now());
+            state.status = RunStatus::Failed {
+                message: format!(
+                    "Too many concurrent code executions (max {MAX_CONCURRENT_RUNS}). Please wait or stop an active run."
+                ),
+            };
+        }
+        egui_ctx.request_repaint();
+        return handle;
+    };
+
     let worker_handle = Arc::clone(&handle);
 
     thread::spawn(move || {
+        let _guard = ActiveRunGuard { id: run_id };
         let result = run_snippet_inner(
             &code,
             &fence_lang,
@@ -353,8 +471,9 @@ impl TempScript {
             }
             match options.open(&path) {
                 Ok(mut file) => {
+                    let guard = Self { path: path.clone() };
                     file.write_all(code.as_bytes())?;
-                    return Ok((Self { path: path.clone() }, path));
+                    return Ok((guard, path));
                 }
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
@@ -410,7 +529,12 @@ fn shell_args(exe: &str, script: &Path) -> Vec<std::ffi::OsString> {
             "-File".into(),
             script.as_os_str().to_owned(),
         ],
-        "cmd" => vec!["/C".into(), script.as_os_str().to_owned()],
+        "cmd" => vec![
+            "/D".into(),
+            "/S".into(),
+            "/C".into(),
+            script.as_os_str().to_owned(),
+        ],
         _ => vec![script.as_os_str().to_owned()],
     }
 }
@@ -426,8 +550,8 @@ fn run_shell(
 
     let mut last_io_err: Option<String> = None;
     for exe in interpreters {
-        let (_guard, path) =
-            TempScript::write(shell_suffix(exe), code).map_err(|e| RunError::Spawn(e.to_string()))?;
+        let (_guard, path) = TempScript::write(shell_suffix(exe), code)
+            .map_err(|e| RunError::Spawn(e.to_string()))?;
         let args = shell_args(exe, &path);
 
         let mut cmd = Command::new(exe);
@@ -547,37 +671,56 @@ fn wait_child(
     let cancel_flag: Option<Arc<AtomicBool>> =
         handle.and_then(|h| h.lock().ok().map(|state| Arc::clone(&state.cancel)));
 
+    const PIPE_DRAIN_GRACE: Duration = Duration::from_millis(200);
     let start = Instant::now();
     let mut readers_done = 0usize;
     let mut exit_status: Option<std::process::ExitStatus> = None;
+    let mut exited_at: Option<Instant> = None;
 
     loop {
-        if cancel_flag
-            .as_ref()
-            .is_some_and(|c| c.load(Ordering::Relaxed))
-        {
-            kill_child_tree(&mut child);
-            return Err(RunError::Cancelled);
-        }
-
-        if start.elapsed() > timeout {
-            kill_child_tree(&mut child);
-            return Err(RunError::TimedOut);
-        }
-
         while done_rx.try_recv().is_ok() {
             readers_done += 1;
         }
 
-        if exit_status.is_none() {
+        if let Some(status) = exit_status {
+            if readers_done >= expected_readers {
+                // Child exited and all output pipes reached EOF.
+                break;
+            }
+            if exited_at.is_some_and(|t| t.elapsed() >= PIPE_DRAIN_GRACE) {
+                // Child already exited and a descendant is still holding the pipe
+                // past the grace period; finish cleanly with the child's exit code.
+                break;
+            }
+            if cancel_flag
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Relaxed))
+                || start.elapsed() > timeout
+            {
+                return Ok(status.code().unwrap_or(-1));
+            }
+        } else {
+            if cancel_flag
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Relaxed))
+            {
+                kill_child_tree(&mut child);
+                return Err(RunError::Cancelled);
+            }
+
+            if start.elapsed() > timeout {
+                kill_child_tree(&mut child);
+                return Err(RunError::TimedOut);
+            }
+
             match child.try_wait() {
-                Ok(Some(status)) => exit_status = Some(status),
+                Ok(Some(status)) => {
+                    exit_status = Some(status);
+                    exited_at = Some(Instant::now());
+                }
                 Ok(None) => {}
                 Err(e) => return Err(RunError::Io(e.to_string())),
             }
-        } else if readers_done >= expected_readers {
-            // Child exited and all output pipes reached EOF.
-            break;
         }
 
         thread::sleep(Duration::from_millis(20));
@@ -611,6 +754,7 @@ fn push_chunk(handle: Option<&RunHandle>, bytes: &[u8], is_stderr: bool) {
         let remaining = MAX_CAPTURE_BYTES.saturating_sub(buffer.len());
         if remaining > 0 {
             buffer.extend_from_slice(&bytes[..bytes.len().min(remaining)]);
+            state.output_rev = state.output_rev.wrapping_add(1);
         }
     }
 }
@@ -635,9 +779,10 @@ fn kill_child_tree(child: &mut std::process::Child) {
     {
         if pid > 0 {
             let pid_arg = pid.to_string();
-            let _ = Command::new("taskkill")
-                .args(["/PID", pid_arg.as_str(), "/T", "/F"])
-                .status();
+            let mut taskkill_cmd = Command::new("taskkill");
+            taskkill_cmd.args(["/PID", pid_arg.as_str(), "/T", "/F"]);
+            suppress_console_window(&mut taskkill_cmd);
+            let _ = taskkill_cmd.status();
         }
     }
     let _ = child.kill();
@@ -739,24 +884,27 @@ mod tests {
     fn cancelled_status_is_terminal() {
         let cancelled = RunStatus::Cancelled;
         assert!(!cancelled.is_running());
-        assert!(!matches!(cancelled, RunStatus::Completed { exit_code: Some(0) }));
+        assert!(!matches!(
+            cancelled,
+            RunStatus::Completed { exit_code: Some(0) }
+        ));
     }
 
     #[cfg(unix)]
     #[test]
-    fn timeout_covers_pipe_drain_after_child_exit() {
+    fn pipe_drain_grace_returns_exit_code_when_descendant_holds_pipe() {
         let start = Instant::now();
         let result = run_snippet_inner(
             "sleep 30 & echo done",
             "sh",
             None,
-            Duration::from_millis(300),
+            Duration::from_secs(5),
             None,
         );
-        assert!(matches!(result, Err(RunError::TimedOut)));
+        assert_eq!(result.expect("child exited cleanly"), 0);
         assert!(
-            start.elapsed() < Duration::from_secs(3),
-            "wait_child did not respect the deadline during pipe drain: {:?}",
+            start.elapsed() < Duration::from_secs(2),
+            "wait_child did not apply the 200ms pipe-drain grace period: {:?}",
             start.elapsed()
         );
     }
@@ -801,11 +949,7 @@ mod tests {
                 let stat_path = format!("/proc/{descendant_pid}/stat");
                 let alive = std::fs::read_to_string(&stat_path)
                     .ok()
-                    .and_then(|s| {
-                        s.split_whitespace()
-                            .nth(2)
-                            .map(|state| state != "Z")
-                    })
+                    .and_then(|s| s.split_whitespace().nth(2).map(|state| state != "Z"))
                     .unwrap_or(false);
                 if !alive {
                     break;
@@ -819,5 +963,56 @@ mod tests {
         }
         #[cfg(not(target_os = "linux"))]
         let _ = descendant_pid;
+    }
+
+    #[test]
+    fn active_run_registry_enforces_concurrency_limit_and_tab_cancel() {
+        let mut reg = ActiveRunRegistry::default();
+        let flags: Vec<Arc<AtomicBool>> = (0..=MAX_CONCURRENT_RUNS)
+            .map(|_| Arc::new(AtomicBool::new(false)))
+            .collect();
+
+        let mut ids = Vec::new();
+        for (i, flag) in flags.iter().take(MAX_CONCURRENT_RUNS).enumerate() {
+            let tab = if i < 2 { Some(10) } else { Some(20) };
+            let id = reg
+                .try_register(tab, Arc::clone(flag))
+                .expect("slot should be available");
+            ids.push(id);
+        }
+
+        // Exceeding MAX_CONCURRENT_RUNS must be rejected.
+        assert!(reg
+            .try_register(Some(30), Arc::clone(&flags[MAX_CONCURRENT_RUNS]))
+            .is_none());
+
+        // Cancelling tab 10 only flips tab 10's flags.
+        reg.cancel_for_tab(10);
+        assert!(flags[0].load(Ordering::Relaxed));
+        assert!(flags[1].load(Ordering::Relaxed));
+        assert!(!flags[2].load(Ordering::Relaxed));
+        assert!(!flags[3].load(Ordering::Relaxed));
+
+        // Unregistering one slot allows a new run to register.
+        reg.unregister(ids[0]);
+        assert!(reg
+            .try_register(Some(30), Arc::clone(&flags[MAX_CONCURRENT_RUNS]))
+            .is_some());
+
+        // cancel_all flips every remaining run.
+        reg.cancel_all();
+        assert!(flags[2].load(Ordering::Relaxed));
+        assert!(flags[3].load(Ordering::Relaxed));
+        assert!(flags[MAX_CONCURRENT_RUNS].load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn push_chunk_bumps_output_rev() {
+        let handle: RunHandle = Arc::new(Mutex::new(RunState::new(30)));
+        assert_eq!(handle.lock().unwrap().output_rev, 0);
+        push_chunk(Some(&handle), b"hello\n", false);
+        assert_eq!(handle.lock().unwrap().output_rev, 1);
+        push_chunk(Some(&handle), b"err\n", true);
+        assert_eq!(handle.lock().unwrap().output_rev, 2);
     }
 }

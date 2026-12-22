@@ -7,7 +7,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -155,9 +155,7 @@ impl SyntaxHighlighterAdapter for MDOxideHtmlHighlighter<'_> {
                     output.write_all(line_html.as_bytes())?;
                 }
                 Err(_) => {
-                    for b in line.as_bytes() {
-                        output.write_all(&[*b])?;
-                    }
+                    output.write_all(html_escape(line).as_bytes())?;
                 }
             }
         }
@@ -256,13 +254,8 @@ fn extract_mermaid_fences(markdown: &str, prefix: &str) -> (String, Vec<String>)
 fn render_math_for_html(latex: &str, display: bool) -> Option<String> {
     const DPR: f32 = 2.0;
     const FONT_SIZE: f32 = 16.0;
-    let png = crate::markdown::math_render::render_latex_png(
-        latex,
-        FONT_SIZE,
-        [33, 37, 41],
-        DPR,
-    )
-    .ok()?;
+    let png =
+        crate::markdown::math_render::render_latex_png(latex, FONT_SIZE, [33, 37, 41], DPR).ok()?;
     let (_, height) = crate::export::png_dimensions(&png)?;
     let b64 = base64_std_encode(&png);
     let alt = html_escape(latex.trim());
@@ -346,6 +339,63 @@ fn replace_math_with_images(
             }
             i += 1;
             continue;
+        }
+
+        // Skip Markdown link/image destination `](...)` (URL and optional title)
+        // so `$...$` inside link URLs or titles is never turned into `<img>`.
+        if c == ']' && i + 1 < chars.len() && chars[i + 1] == '(' {
+            out.push(']');
+            out.push('(');
+            i += 2;
+            let mut paren_depth = 1usize;
+            let mut quote: Option<char> = None;
+            while i < chars.len() && paren_depth > 0 {
+                let ch = chars[i];
+                if ch == '\n' {
+                    break;
+                }
+                out.push(ch);
+                if ch == '\\' && i + 1 < chars.len() && chars[i + 1] != '\n' {
+                    i += 1;
+                    out.push(chars[i]);
+                    i += 1;
+                    continue;
+                }
+                if let Some(q) = quote {
+                    if ch == q {
+                        quote = None;
+                    }
+                } else {
+                    match ch {
+                        '"' | '\'' => quote = Some(ch),
+                        '(' => paren_depth += 1,
+                        ')' => paren_depth -= 1,
+                        _ => {}
+                    }
+                }
+                i += 1;
+            }
+            continue;
+        }
+
+        // Skip autolinks like `<http://example.com/$x$>`
+        if c == '<' && i + 1 < chars.len() {
+            let rest: String = chars[i + 1..].iter().take(12).collect();
+            let rest_lower = rest.to_ascii_lowercase();
+            if rest_lower.starts_with("http://") || rest_lower.starts_with("https://") {
+                while i < chars.len() {
+                    let ch = chars[i];
+                    out.push(ch);
+                    i += 1;
+                    if ch == '>' || ch == '\n' {
+                        if ch == '\n' {
+                            at_line_start = true;
+                        }
+                        break;
+                    }
+                }
+                continue;
+            }
         }
 
         // Display math: $$ ... $$
@@ -586,9 +636,157 @@ fn local_path_from_url(src: &str) -> String {
     percent_decode(path)
 }
 
+const MAX_EMBED_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_TOTAL_EMBED_BYTES: usize = 50 * 1024 * 1024;
+
+fn is_remote_or_data_or_anchor(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("data:")
+        || lower.starts_with('#')
+}
+
+fn is_blocked_scheme(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("file:") || lower.starts_with("javascript:") || lower.starts_with("vbscript:")
+}
+
+fn minimal_percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '"' => out.push_str("%22"),
+            '\'' => out.push_str("%27"),
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
+            ' ' => out.push_str("%20"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn mime_from_image_bytes(bytes: &[u8]) -> Option<&'static str> {
+    match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Png) => Some("image/png"),
+        Ok(image::ImageFormat::Jpeg) => Some("image/jpeg"),
+        Ok(image::ImageFormat::Gif) => Some("image/gif"),
+        Ok(image::ImageFormat::WebP) => Some("image/webp"),
+        Ok(image::ImageFormat::Bmp) => Some("image/bmp"),
+        _ => None,
+    }
+}
+
+/// Resolve the trust root directory for local image embedding and link resolution.
+///
+/// Priority:
+/// 1. Explicit `options.link_base_path`
+/// 2. `workspace_root` (when `source_path` is inside `workspace_root`, or document is unsaved)
+/// 3. `source_path.parent()` (`doc_dir`)
+fn resolve_image_trust_root(
+    options: &HtmlExportOptions,
+    source_path: Option<&Path>,
+    workspace_root: Option<&Path>,
+) -> Option<PathBuf> {
+    let custom_base = options.link_base_path.trim();
+    if !custom_base.is_empty() {
+        return Some(PathBuf::from(custom_base));
+    }
+
+    if let Some(ws) = workspace_root {
+        if let Some(src) = source_path {
+            if let Ok(canon_ws) = ws.canonicalize() {
+                let src_in_ws = src
+                    .canonicalize()
+                    .ok()
+                    .or_else(|| src.parent().and_then(|p| p.canonicalize().ok()))
+                    .map(|p| p.starts_with(&canon_ws))
+                    .unwrap_or(false);
+                if src_in_ws {
+                    return Some(ws.to_path_buf());
+                }
+            }
+        } else {
+            return Some(ws.to_path_buf());
+        }
+    }
+
+    source_path.and_then(|p| p.parent().map(|d| d.to_path_buf()))
+}
+
+fn try_read_trusted_image(
+    trust_root: &Path,
+    local_rel: &str,
+    total_embedded: &mut usize,
+) -> Result<(Vec<u8>, &'static str), String> {
+    if local_rel.is_empty() {
+        return Err("empty image path".to_string());
+    }
+    let rel_path = Path::new(local_rel);
+    if rel_path.is_absolute() || local_rel.starts_with('/') || local_rel.starts_with('\\') {
+        return Err(format!("absolute image path rejected: '{}'", local_rel));
+    }
+
+    let canon_root = trust_root
+        .canonicalize()
+        .map_err(|e| format!("cannot canonicalize trust root: {}", e))?;
+    let candidate = trust_root.join(rel_path);
+    let canon_path = candidate
+        .canonicalize()
+        .map_err(|e| format!("cannot canonicalize image '{}': {}", local_rel, e))?;
+
+    if !canon_path.starts_with(&canon_root) {
+        return Err(format!(
+            "image path '{}' escapes trust root '{}'",
+            canon_path.display(),
+            canon_root.display()
+        ));
+    }
+
+    let meta = std::fs::metadata(&canon_path)
+        .map_err(|e| format!("cannot stat image '{}': {}", canon_path.display(), e))?;
+    if !meta.is_file() {
+        return Err(format!(
+            "image path '{}' is not a regular file",
+            canon_path.display()
+        ));
+    }
+
+    let file = std::fs::File::open(&canon_path)
+        .map_err(|e| format!("cannot open image '{}': {}", canon_path.display(), e))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_EMBED_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read image '{}': {}", canon_path.display(), e))?;
+
+    if bytes.len() as u64 > MAX_EMBED_IMAGE_BYTES {
+        return Err(format!(
+            "image '{}' exceeds 10 MB single-file limit",
+            canon_path.display()
+        ));
+    }
+    if total_embedded.saturating_add(bytes.len()) > MAX_TOTAL_EMBED_BYTES {
+        return Err(format!(
+            "embedding '{}' would exceed 50 MB total embed limit",
+            canon_path.display()
+        ));
+    }
+
+    let mime = mime_from_image_bytes(&bytes).ok_or_else(|| {
+        format!(
+            "image '{}' has unsupported or unrecognized bitmap format",
+            canon_path.display()
+        )
+    })?;
+
+    *total_embedded += bytes.len();
+    Ok((bytes, mime))
+}
+
 fn postprocess_images(
     html: &str,
-    base_dir: Option<&Path>,
+    trust_root: Option<&Path>,
     embed: bool,
     image_handling: ImageHandling,
 ) -> Result<String, HtmlExportError> {
@@ -596,64 +794,85 @@ fn postprocess_images(
         .map_err(|e| HtmlExportError::ConversionError(e.to_string()))?;
     let mut buf = String::with_capacity(html.len() + 256);
     let mut last = 0usize;
+    let mut total_embedded: usize = 0;
+    let mut skipped_count: usize = 0;
+
     for cap in re.captures_iter(html) {
         let whole = cap.get(0).unwrap();
         buf.push_str(&html[last..whole.start()]);
         let pfx = cap.get(1).unwrap().as_str();
         let src = cap.get(2).unwrap().as_str();
         let suf = cap.get(3).unwrap().as_str();
-        let is_remote = src.starts_with("http://")
-            || src.starts_with("https://")
-            || src.starts_with("data:");
-        let local = local_path_from_url(src);
-        let new_src = if embed {
-            if is_remote {
-                src.to_string()
-            } else {
-                let path = match base_dir {
-                    Some(b) => b.join(&local),
-                    None => PathBuf::from(&local),
-                };
-                match std::fs::read(&path) {
-                    Ok(bytes) => {
-                        let mime = guess_mime(&path);
+
+        let new_src = if is_blocked_scheme(src) {
+            log::warn!("HTML export: blocked unsafe image URL scheme in '{}'", src);
+            skipped_count += 1;
+            String::new()
+        } else if is_remote_or_data_or_anchor(src) {
+            minimal_percent_encode(src)
+        } else if embed {
+            let local = local_path_from_url(src);
+            match trust_root {
+                Some(root) => match try_read_trusted_image(root, &local, &mut total_embedded) {
+                    Ok((bytes, mime)) => {
                         let b64 = base64_std_encode(&bytes);
                         format!("data:{mime};base64,{b64}")
                     }
-                    Err(_) => {
-                        log::warn!(
-                            "HTML export: could not read image '{}' (from src '{}')",
-                            path.display(),
-                            src
-                        );
-                        src.to_string()
+                    Err(reason) => {
+                        log::warn!("HTML export: skipped embedding image '{}': {}", src, reason);
+                        skipped_count += 1;
+                        minimal_percent_encode(src)
                     }
+                },
+                None => {
+                    log::warn!(
+                        "HTML export: skipped embedding local image '{}' (no trust root for unsaved document)",
+                        src
+                    );
+                    skipped_count += 1;
+                    minimal_percent_encode(src)
                 }
             }
-        } else if is_remote || src.starts_with('#') {
-            src.to_string()
         } else {
-            let path = match base_dir {
-                Some(b) => b.join(&local),
-                None => PathBuf::from(&local),
-            };
-            match image_handling {
-                ImageHandling::AbsolutePaths => path
-                    .canonicalize()
-                    .unwrap_or(path)
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-                ImageHandling::RelativePaths | ImageHandling::EmbedBase64 => {
-                    path.to_string_lossy().replace('\\', "/")
-                }
+            let local = local_path_from_url(src);
+            let rel_path = Path::new(&local);
+            if rel_path.is_absolute() || local.starts_with('/') || local.starts_with('\\') {
+                log::warn!("HTML export: rejected absolute local image path '{}'", src);
+                skipped_count += 1;
+                minimal_percent_encode(src)
+            } else {
+                let path = match trust_root {
+                    Some(b) => b.join(rel_path),
+                    None => PathBuf::from(rel_path),
+                };
+                let raw = match image_handling {
+                    ImageHandling::AbsolutePaths => path
+                        .canonicalize()
+                        .unwrap_or(path)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                    ImageHandling::RelativePaths | ImageHandling::EmbedBase64 => {
+                        path.to_string_lossy().replace('\\', "/")
+                    }
+                };
+                html_escape(&minimal_percent_encode(&raw))
             }
         };
+
         buf.push_str(pfx);
         buf.push_str(&new_src);
         buf.push_str(suf);
         last = whole.end();
     }
     buf.push_str(&html[last..]);
+
+    if skipped_count > 0 {
+        log::warn!(
+            "HTML export: skipped {} local/unsafe image(s)",
+            skipped_count
+        );
+    }
+
     Ok(buf)
 }
 
@@ -668,16 +887,35 @@ fn postprocess_links(html: &str, base_dir: Option<&Path>) -> Result<String, Html
         let pfx = cap.get(1).unwrap().as_str();
         let href = cap.get(2).unwrap().as_str();
         let suf = cap.get(3).unwrap().as_str();
-        let new_href =
-            if href.contains("://") || href.starts_with('#') || href.starts_with("mailto:") {
-                href.to_string()
-            } else if let Some(b) = base_dir {
-                b.join(local_path_from_url(href))
-                    .to_string_lossy()
-                    .replace('\\', "/")
+        let lower = href.trim().to_ascii_lowercase();
+
+        let new_href = if lower.starts_with("javascript:") || lower.starts_with("vbscript:") {
+            log::warn!("HTML export: blocked unsafe link scheme in '{}'", href);
+            "#".to_string()
+        } else if lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("mailto:")
+            || lower.starts_with("file:")
+            || href.starts_with('#')
+            || href.contains("://")
+        {
+            minimal_percent_encode(href)
+        } else if let Some(b) = base_dir {
+            let split_idx = href.find(['?', '#']).unwrap_or(href.len());
+            let (raw_path, suffix) = href.split_at(split_idx);
+            let local = local_path_from_url(raw_path);
+            let rel = Path::new(&local);
+            if rel.is_absolute() || local.starts_with('/') || local.starts_with('\\') {
+                minimal_percent_encode(href)
             } else {
-                href.to_string()
-            };
+                let joined = b.join(rel).to_string_lossy().replace('\\', "/");
+                let combined = format!("{joined}{suffix}");
+                html_escape(&minimal_percent_encode(&combined))
+            }
+        } else {
+            minimal_percent_encode(href)
+        };
+
         buf.push_str(pfx);
         buf.push_str(&new_href);
         buf.push_str(suf);
@@ -719,18 +957,30 @@ fn extract_frontmatter_comment_raw(md: &str) -> Option<String> {
 }
 
 fn build_header_comment(opts: &HtmlExportOptions, source_path: Option<&Path>) -> String {
+    if !opts.include_html_comments {
+        return String::new();
+    }
     use std::time::{SystemTime, UNIX_EPOCH};
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let path = source_path
-        .map(|p| p.display().to_string())
+    let file_name = source_path
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().replace("--", "- -"))
+        .map(|s| html_escape(&s))
         .unwrap_or_default();
     format!(
-        "<!-- mdoxide-html-export: theme={:?} self_contained={} path={} ts={ts} -->\n",
-        opts.theme, opts.self_contained, path
+        "<!-- mdoxide-html-export: theme={:?} self_contained={} file={} ts={ts} -->\n",
+        opts.theme, opts.self_contained, file_name
     )
+}
+
+fn sanitize_custom_css(css: &str) -> String {
+    static STYLE_CLOSE_RE: OnceLock<Regex> = OnceLock::new();
+    let re =
+        STYLE_CLOSE_RE.get_or_init(|| Regex::new(r"(?i)<\s*/\s*style").expect("style close regex"));
+    re.replace_all(css, "\\3c /style").into_owned()
 }
 
 fn theme_rules_inner(colors: &ThemeColors) -> String {
@@ -812,9 +1062,7 @@ body {{
     );
     // Formulas are rasterized once in near-black; invert them on dark themes.
     if colors.is_dark() {
-        format!(
-            "{rules}\n.mdoxide-math-inline, .mdoxide-math-block img {{ filter: invert(1); }}"
-        )
+        format!("{rules}\n.mdoxide-math-inline, .mdoxide-math-block img {{ filter: invert(1); }}")
     } else {
         rules
     }
@@ -998,11 +1246,42 @@ pub fn generate_html_document_export(
     options: &HtmlExportOptions,
     source_path: Option<&Path>,
 ) -> Result<String, HtmlExportError> {
+    generate_html_document_export_with_workspace(
+        markdown,
+        title,
+        resolution,
+        paragraph_indent,
+        syntax_theme_name,
+        syntax_dark_mode,
+        options,
+        source_path,
+        None,
+    )
+}
+
+/// Full HTML export with explicit workspace trust root for local image resolution.
+pub fn generate_html_document_export_with_workspace(
+    markdown: &str,
+    title: Option<&str>,
+    resolution: HtmlThemeResolution,
+    paragraph_indent: ParagraphIndent,
+    syntax_theme_name: &str,
+    syntax_dark_mode: bool,
+    options: &HtmlExportOptions,
+    source_path: Option<&Path>,
+    workspace_root: Option<&Path>,
+) -> Result<String, HtmlExportError> {
     let header_comment = build_header_comment(options, source_path);
 
     let fm_note = if options.include_html_comments {
         extract_frontmatter_comment_raw(markdown)
-            .map(|fm| format!("<!-- mdoxide:frontmatter\n{}\n-->\n\n", html_escape(&fm)))
+            .map(|fm| {
+                let sanitized = fm.replace("--", "- -");
+                format!(
+                    "<!-- mdoxide:frontmatter\n{}\n-->\n\n",
+                    html_escape(&sanitized)
+                )
+            })
             .unwrap_or_default()
     } else {
         String::new()
@@ -1040,18 +1319,12 @@ pub fn generate_html_document_export(
         let token = trusted_token(&prefix, "MERMAID", i);
         trusted.push((
             token,
-            mermaid_export_html(
-                src,
-                820.0,
-                &fc,
-                syntax_theme_name,
-                syntax_dark_mode,
-            ),
+            mermaid_export_html(src, 820.0, &fc, syntax_theme_name, syntax_dark_mode),
         ));
     }
     body = inject_trusted_components(&body, &trusted);
 
-    let base = options.resolved_link_base(source_path.and_then(|p| p.parent()));
+    let base = resolve_image_trust_root(options, source_path, workspace_root);
     let base_ref = base.as_deref();
 
     let img_handling = if options.self_contained {
@@ -1083,9 +1356,9 @@ pub fn generate_html_document_export(
     let indent_css = generate_paragraph_indent_css(paragraph_indent);
     let custom = options
         .custom_css
-        .as_ref()
-        .map(|s| s.as_str())
-        .unwrap_or("");
+        .as_deref()
+        .map(sanitize_custom_css)
+        .unwrap_or_default();
 
     let doc_title = title.unwrap_or("Exported Document");
     let use_theme = options.use_theme_colors;
@@ -1178,29 +1451,12 @@ pub fn generate_html_fragment(markdown: &str) -> Result<String, HtmlExportError>
     comrak_opts.extension.tasklist = true;
     comrak_opts.extension.footnotes = true;
     comrak_opts.extension.header_ids = Some(String::new());
-    comrak_opts.render.unsafe_ = true;
+    comrak_opts.render.unsafe_ = false;
     let prefix = trusted_token_prefix(markdown);
     let mut trusted = Vec::new();
     let markdown = replace_math_with_images(markdown, &prefix, &mut trusted);
     let html = comrak::markdown_to_html(&markdown, &comrak_opts);
     Ok(inject_trusted_components(&html, &trusted))
-}
-
-pub fn export_to_html_file(
-    source_path: &Path,
-    output_path: &Path,
-    theme_colors: &ThemeColors,
-    paragraph_indent: ParagraphIndent,
-) -> Result<(), HtmlExportError> {
-    let markdown = std::fs::read_to_string(source_path)?;
-    let title = source_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Document");
-    let html =
-        generate_html_document(&markdown, Some(title), theme_colors, true, paragraph_indent)?;
-    std::fs::write(output_path, html)?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1245,8 +1501,12 @@ mod tests {
         let placeholder = replace_math_with_images(md, &prefix, &mut trusted);
         assert!(!placeholder.contains("$x^2$"));
         assert_eq!(trusted.len(), 2);
-        assert!(trusted.iter().any(|(_, h)| h.contains("mdoxide-math-inline")));
-        assert!(trusted.iter().any(|(_, h)| h.contains("mdoxide-math-block")));
+        assert!(trusted
+            .iter()
+            .any(|(_, h)| h.contains("mdoxide-math-inline")));
+        assert!(trusted
+            .iter()
+            .any(|(_, h)| h.contains("mdoxide-math-block")));
         assert!(trusted
             .iter()
             .all(|(_, h)| h.contains("data:image/png;base64,")));
@@ -1285,10 +1545,7 @@ mod tests {
             html.contains("mdoxide-math-block"),
             "block math missing:\n{html}"
         );
-        assert!(
-            html.contains("mdoxide-mermaid"),
-            "mermaid missing:\n{html}"
-        );
+        assert!(html.contains("mdoxide-mermaid"), "mermaid missing:\n{html}");
         assert!(!html.contains("<script>"), "raw script leaked");
         assert!(!html.contains("onclick="), "raw html leaked");
     }
@@ -1304,9 +1561,17 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
+        // Minimal valid 1x1 transparent PNG so bitmap magic-number validation passes.
+        let valid_1x1_png: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
         let names = ["中文图片.png", "space name.png", "ascii.png"];
         for name in names {
-            std::fs::write(dir.join(name), b"fake-png-bytes").unwrap();
+            std::fs::write(dir.join(name), valid_1x1_png).unwrap();
         }
         let md = "![a](中文图片.png)\n\n![b](<space name.png>)\n\n![c](ascii.png)\n";
         let source = dir.join("doc.md");
@@ -1339,11 +1604,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "manual walkthrough; writes a mermaid sample to the temp dir"]
     fn walkthrough_render_mermaid_sample() {
         let markdown = "# Mermaid\n\n```mermaid\nflowchart TD\n    A[开始] --> B{判断}\n    B -->|是| C[执行]\n    B -->|否| D[结束]\n```\n";
-        let dir = std::env::temp_dir().join("mdoxide-export-walkthrough");
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let html = generate_html_document(
             markdown,
             Some("Mermaid"),
@@ -1352,17 +1615,15 @@ mod tests {
             ParagraphIndent::Off,
         )
         .expect("mermaid HTML generation must succeed");
-        let path = dir.join("walkthrough-mermaid.html");
+        let path = dir.path().join("walkthrough-mermaid.html");
         std::fs::write(&path, &html).unwrap();
-        println!("wrote {} ({} bytes)", path.display(), html.len());
+        assert!(path.exists());
         assert!(html.contains("<svg"), "flowchart should be embedded as SVG");
     }
 
     #[test]
-    #[ignore = "manual walkthrough; writes a sample HTML file to the temp dir"]
     fn walkthrough_render_sample() {
-        let dir = std::env::temp_dir().join("mdoxide-export-walkthrough");
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let html = generate_html_document(
             crate::export::WALKTHROUGH_MARKDOWN,
             Some("导出走查"),
@@ -1371,8 +1632,163 @@ mod tests {
             ParagraphIndent::Off,
         )
         .expect("walkthrough HTML generation must succeed");
-        let path = dir.join("walkthrough.html");
+        let path = dir.path().join("walkthrough.html");
         std::fs::write(&path, &html).unwrap();
-        println!("wrote {} ({} bytes)", path.display(), html.len());
+        assert!(path.exists());
+        assert!(!html.is_empty());
+    }
+
+    #[test]
+    fn blocks_absolute_and_traversal_images_and_unsaved_local_images() {
+        let dir =
+            std::env::temp_dir().join(format!("mdoxide-html-sec-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret = dir.join("secret.png");
+        let valid_1x1_png: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(&secret, valid_1x1_png).unwrap();
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let doc = sub.join("doc.md");
+
+        let md = "![abs](/etc/passwd)\n\n![trav](../secret.png)\n";
+        let opts = HtmlExportOptions::default();
+        let html = generate_html_document_export(
+            md,
+            Some("T"),
+            HtmlThemeResolution::Single(ThemeColors::light()),
+            ParagraphIndent::Off,
+            "InspiredGitHub",
+            false,
+            &opts,
+            Some(&doc),
+        )
+        .unwrap();
+        assert!(!html.contains("data:image/png;base64,"));
+
+        // Unsaved document without workspace_root must never read local disk images
+        let unsaved_html = generate_html_document_export(
+            "![local](secret.png)",
+            Some("T"),
+            HtmlThemeResolution::Single(ThemeColors::light()),
+            ParagraphIndent::Off,
+            "InspiredGitHub",
+            false,
+            &opts,
+            None,
+        )
+        .unwrap();
+        assert!(!unsaved_html.contains("data:image/png;base64,"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn math_not_replaced_inside_link_url_or_title() {
+        let md = "[a](http://x/$x$ \"title $y$\")\n\nInline $z$\n";
+        let prefix = trusted_token_prefix(md);
+        let mut trusted = Vec::new();
+        let out = replace_math_with_images(md, &prefix, &mut trusted);
+        assert!(out.contains("[a](http://x/$x$ \"title $y$\")"));
+        assert_eq!(trusted.len(), 1);
+    }
+
+    #[test]
+    fn sanitizes_custom_css_style_escape_and_attribute_quotes() {
+        let mut opts = HtmlExportOptions::default();
+        opts.custom_css = Some("body { color: red; }</StYlE><script>alert(1)</script>".to_string());
+        opts.self_contained = false;
+        let md = "![x](foo%22%20onclick=alert(1))\n\n[lnk](sub/doc.md?a=1#sec)";
+        let html = generate_html_document_export(
+            md,
+            Some("T"),
+            HtmlThemeResolution::Single(ThemeColors::light()),
+            ParagraphIndent::Off,
+            "InspiredGitHub",
+            false,
+            &opts,
+            Some(Path::new("/tmp/doc.md")),
+        )
+        .unwrap();
+        assert!(!html.to_ascii_lowercase().contains("</style><script>"));
+        assert!(!html.contains(r#"src="/tmp/foo" onclick="#));
+        assert!(html.contains("sub/doc.md?a=1#sec"));
+    }
+
+    #[test]
+    fn header_comment_hides_full_path_and_escapes_comment_close() {
+        let mut opts = HtmlExportOptions::default();
+        opts.include_html_comments = true;
+        let comment = build_header_comment(&opts, Some(Path::new("/home/user/secret--name-->.md")));
+        assert!(!comment.contains("/home/user/"));
+        assert!(comment.contains("secret- -name- -&gt;.md"));
+        assert!(!comment.contains("--&gt; -->") || !comment.contains("name-->"));
+
+        opts.include_html_comments = false;
+        assert!(build_header_comment(&opts, Some(Path::new("/home/user/a.md"))).is_empty());
+    }
+
+    #[test]
+    fn self_contained_export_excludes_local_svg_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid_1x1_png: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(
+            dir.path().join("icon.svg"),
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("ok.png"), valid_1x1_png).unwrap();
+
+        let doc = dir.path().join("doc.md");
+        let opts = HtmlExportOptions::default();
+        let html = generate_html_document_export(
+            "![s](icon.svg)\n\n![p](ok.png)\n",
+            Some("T"),
+            HtmlThemeResolution::Single(ThemeColors::light()),
+            ParagraphIndent::Off,
+            "InspiredGitHub",
+            false,
+            &opts,
+            Some(&doc),
+        )
+        .unwrap();
+
+        assert_eq!(html.matches("data:image/png;base64,").count(), 1);
+        assert!(!html.contains("data:image/svg+xml"));
+        assert!(!html.contains("<script>alert(1)</script>"));
+    }
+
+    #[test]
+    fn math_in_link_url_does_not_inject_dom_on_export() {
+        let md = "[click](https://example.com/$x^2$)\n\nInline $y^2$\n";
+        let opts = HtmlExportOptions::default();
+        let html = generate_html_document_export(
+            md,
+            Some("T"),
+            HtmlThemeResolution::Single(ThemeColors::light()),
+            ParagraphIndent::Off,
+            "InspiredGitHub",
+            false,
+            &opts,
+            None,
+        )
+        .unwrap();
+
+        assert!(
+            html.contains(r#"href="https://example.com/$x%5E2$""#)
+                || html.contains(r#"href="https://example.com/$x^2$""#)
+        );
+        assert_eq!(html.matches("mdoxide-math-inline").count(), 1);
     }
 }

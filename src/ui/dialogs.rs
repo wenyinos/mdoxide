@@ -26,18 +26,21 @@ pub enum FileOperationDialog {
         parent_dir: PathBuf,
         name_input: String,
         error_message: Option<String>,
+        just_opened: bool,
     },
     /// Create a new folder in the specified directory
     NewFolder {
         parent_dir: PathBuf,
         name_input: String,
         error_message: Option<String>,
+        just_opened: bool,
     },
     /// Rename a file or folder
     Rename {
         target_path: PathBuf,
         new_name_input: String,
         error_message: Option<String>,
+        just_opened: bool,
     },
     /// Confirm deletion of a file or folder
     Delete { target_path: PathBuf },
@@ -67,6 +70,7 @@ impl FileOperationDialog {
             parent_dir,
             name_input: String::new(),
             error_message: None,
+            just_opened: true,
         }
     }
 
@@ -76,6 +80,7 @@ impl FileOperationDialog {
             parent_dir,
             name_input: String::new(),
             error_message: None,
+            just_opened: true,
         }
     }
 
@@ -90,6 +95,7 @@ impl FileOperationDialog {
             target_path,
             new_name_input: current_name,
             error_message: None,
+            just_opened: true,
         }
     }
 
@@ -120,6 +126,7 @@ impl FileOperationDialog {
                 parent_dir,
                 name_input,
                 error_message,
+                just_opened,
             } => {
                 result = show_create_dialog(
                     ctx,
@@ -129,6 +136,7 @@ impl FileOperationDialog {
                     parent_dir,
                     name_input,
                     error_message,
+                    just_opened,
                     is_dark,
                     bg_color,
                     border_color,
@@ -139,6 +147,7 @@ impl FileOperationDialog {
                 parent_dir,
                 name_input,
                 error_message,
+                just_opened,
             } => {
                 result = show_create_dialog(
                     ctx,
@@ -148,6 +157,7 @@ impl FileOperationDialog {
                     parent_dir,
                     name_input,
                     error_message,
+                    just_opened,
                     is_dark,
                     bg_color,
                     border_color,
@@ -158,12 +168,14 @@ impl FileOperationDialog {
                 target_path,
                 new_name_input,
                 error_message,
+                just_opened,
             } => {
                 result = show_rename_dialog(
                     ctx,
                     target_path,
                     new_name_input,
                     error_message,
+                    just_opened,
                     is_dark,
                     bg_color,
                     border_color,
@@ -186,6 +198,7 @@ fn show_create_dialog(
     parent_dir: &PathBuf,
     name_input: &mut String,
     error_message: &mut Option<String>,
+    just_opened: &mut bool,
     is_dark: bool,
     bg_color: Color32,
     border_color: Color32,
@@ -230,9 +243,10 @@ fn show_create_dialog(
                     .desired_width(330.0),
             );
 
-            // Auto-focus
-            if response.gained_focus() || name_input.is_empty() {
+            // Auto-focus on first frame only
+            if *just_opened {
                 response.request_focus();
+                *just_opened = false;
             }
 
             // Show error message if any
@@ -302,6 +316,7 @@ fn show_rename_dialog(
     target_path: &PathBuf,
     new_name_input: &mut String,
     error_message: &mut Option<String>,
+    just_opened: &mut bool,
     _is_dark: bool,
     bg_color: Color32,
     border_color: Color32,
@@ -344,8 +359,11 @@ fn show_rename_dialog(
             // Text input
             let response = ui.add(egui::TextEdit::singleline(new_name_input).desired_width(330.0));
 
-            // Auto-focus and select all
-            response.request_focus();
+            // Auto-focus on first frame only
+            if *just_opened {
+                response.request_focus();
+                *just_opened = false;
+            }
 
             // Show error message if any
             if let Some(error) = error_message {
@@ -519,6 +537,8 @@ pub struct GoToLineDialog {
     pub max_line: usize,
     /// Error message if input is invalid
     pub error_message: Option<String>,
+    /// Whether the dialog was just opened (focus input on first frame only)
+    just_opened: bool,
 }
 
 /// Result from showing the Go to Line dialog.
@@ -540,6 +560,7 @@ impl GoToLineDialog {
             current_line,
             max_line,
             error_message: None,
+            just_opened: true,
         }
     }
 
@@ -599,8 +620,11 @@ impl GoToLineDialog {
                         .desired_width(260.0),
                 );
 
-                // Auto-focus on first frame
-                response.request_focus();
+                // Auto-focus on first frame only
+                if self.just_opened {
+                    response.request_focus();
+                    self.just_opened = false;
+                }
 
                 // Show error message if any
                 if let Some(error) = &self.error_message {
@@ -640,8 +664,8 @@ impl GoToLineDialog {
 
                         if go_clicked || (enter_pressed && is_valid) {
                             if let Ok(line) = parsed_line {
-                                // Clamp to valid range
-                                let target_line = line.clamp(1, self.max_line);
+                                // Clamp to valid range (guard against max_line == 0)
+                                let target_line = line.clamp(1, self.max_line.max(1));
                                 result = GoToLineResult::GoToLine(target_line);
                             }
                         }
@@ -683,6 +707,7 @@ mod tests {
                 parent_dir,
                 name_input,
                 error_message,
+                ..
             } => {
                 assert_eq!(parent_dir, PathBuf::from("/test"));
                 assert!(name_input.is_empty());

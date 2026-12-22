@@ -27,10 +27,7 @@ use crate::ui::phosphor_icons::{
 /// A byte range is usable only if it is ordered, in bounds and lands on
 /// UTF-8 character boundaries.
 fn valid_match_range(text: &str, start: usize, end: usize) -> bool {
-    start <= end
-        && end <= text.len()
-        && text.is_char_boundary(start)
-        && text.is_char_boundary(end)
+    start <= end && end <= text.len() && text.is_char_boundary(start) && text.is_char_boundary(end)
 }
 
 /// State for find/replace functionality within a tab.
@@ -65,10 +62,8 @@ pub struct FindState {
     /// Whether replace mode is active (vs. find-only)
     pub is_replace_mode: bool,
     /// Cached regex (to avoid recompilation)
-    #[allow(dead_code)]
     cached_regex: Option<Regex>,
-    /// Last search term used to build cache
-    #[allow(dead_code)]
+    /// Last compiled regex pattern used to build `cached_regex`
     last_search_term: String,
 }
 
@@ -106,12 +101,7 @@ impl FindState {
     }
 
     /// Find matches and bind the result to a specific tab revision.
-    pub fn find_matches_for(
-        &mut self,
-        tab_id: usize,
-        content_version: u64,
-        text: &str,
-    ) -> usize {
+    pub fn find_matches_for(&mut self, tab_id: usize, content_version: u64, text: &str) -> usize {
         let count = self.find_matches(text);
         self.bound_tab_id = Some(tab_id);
         self.bound_content_version = content_version;
@@ -213,28 +203,34 @@ impl FindState {
 
     /// Find regex matches.
     fn find_regex_matches(&mut self, text: &str) {
-        let pattern = if self.case_sensitive {
+        let inner = if self.whole_word {
+            format!(r"\b(?:{})\b", self.search_term)
+        } else {
             self.search_term.clone()
-        } else {
-            format!("(?i){}", self.search_term)
         };
 
-        // Apply whole word boundaries if needed
-        let pattern = if self.whole_word {
-            format!(r"\b{}\b", pattern)
+        let pattern = if self.case_sensitive {
+            inner
         } else {
-            pattern
+            format!("(?i){}", inner)
         };
 
-        match Regex::new(&pattern) {
-            Ok(re) => {
-                for m in re.find_iter(text) {
+        if self.last_search_term != pattern || self.cached_regex.is_none() {
+            self.last_search_term = pattern.clone();
+            self.cached_regex = match Regex::new(&pattern) {
+                Ok(re) => Some(re),
+                Err(e) => {
+                    debug!("Invalid regex pattern '{}': {}", self.search_term, e);
+                    None
+                }
+            };
+        }
+
+        if let Some(ref re) = self.cached_regex {
+            for m in re.find_iter(text) {
+                if m.start() < m.end() {
                     self.matches.push((m.start(), m.end()));
                 }
-            }
-            Err(e) => {
-                debug!("Invalid regex pattern '{}': {}", self.search_term, e);
-                // Invalid regex - return no matches
             }
         }
     }
@@ -1145,10 +1141,16 @@ mod tests {
         assert!(!state.matches_bound_to(7, 4));
         assert!(!state.matches_bound_to(8, 3));
         state.search_term = "bar".to_string();
-        assert!(!state.matches_bound_to(7, 3), "query change must invalidate");
+        assert!(
+            !state.matches_bound_to(7, 3),
+            "query change must invalidate"
+        );
         state.search_term = "foo".to_string();
         state.case_sensitive = true;
-        assert!(!state.matches_bound_to(7, 3), "option change must invalidate");
+        assert!(
+            !state.matches_bound_to(7, 3),
+            "option change must invalidate"
+        );
         state.case_sensitive = false;
         assert!(state.matches_bound_to(7, 3));
         state.clear();
@@ -1169,5 +1171,20 @@ mod tests {
         state.matches = vec![(0, 3), (2, 3)]; // valid then overlapping invalid
         state.replace_term = "X".into();
         assert_eq!(state.replace_all("中文"), "X文");
+    }
+
+    #[test]
+    fn test_regex_whole_word_alternation_and_zero_width_guard() {
+        let mut state = FindState::new();
+        state.use_regex = true;
+        state.whole_word = true;
+        state.search_term = "foo|bar".to_string();
+        assert_eq!(state.find_matches("foobar foo bar baz"), 2);
+        assert_eq!(state.matches, vec![(7, 10), (11, 14)]);
+
+        let mut zero_width = FindState::new();
+        zero_width.use_regex = true;
+        zero_width.search_term = "a*".to_string();
+        assert_eq!(zero_width.find_matches("bbb"), 0);
     }
 }

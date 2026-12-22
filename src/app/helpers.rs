@@ -123,8 +123,7 @@ pub(crate) fn find_line_byte_range(content: &str, line_num: usize) -> Option<(us
 /// text system (CCursor) uses character offsets. For ASCII text they're the same,
 /// but for UTF-8 content with multi-byte characters they differ.
 pub(crate) fn byte_to_char_offset(content: &str, byte_offset: usize) -> usize {
-    // Count characters up to the byte offset
-    content[..byte_offset.min(content.len())].chars().count()
+    crate::string_utils::byte_to_char_index(content, byte_offset)
 }
 
 /// Get the current formatting state for the active editor.

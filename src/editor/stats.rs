@@ -92,7 +92,7 @@ impl TextStats {
                     }
 
                     line_has_content = false;
-                } else {
+                } else if ch != '\r' {
                     consecutive_newlines = 0;
                 }
             } else {
@@ -301,9 +301,8 @@ impl DocumentStats {
         let trimmed = line.trim_start();
 
         // Unordered: starts with -, *, + followed by space
-        if trimmed.len() >= 2 {
-            let first = trimmed.chars().next().unwrap();
-            let second = trimmed.chars().nth(1).unwrap();
+        let mut chars = trimmed.chars();
+        if let (Some(first), Some(second)) = (chars.next(), chars.next()) {
             if (first == '-' || first == '*' || first == '+') && second == ' ' {
                 return true;
             }
@@ -315,9 +314,8 @@ impl DocumentStats {
                 // reasonable limit
                 let prefix = &trimmed[..dot_pos];
                 if prefix.chars().all(|c| c.is_ascii_digit()) {
-                    if trimmed.len() > dot_pos + 1 {
-                        let after = trimmed.chars().nth(dot_pos + 1).unwrap();
-                        return after == ' ';
+                    if trimmed.as_bytes().get(dot_pos + 1) == Some(&b' ') {
+                        return true;
                     }
                 }
             }
@@ -355,7 +353,7 @@ impl DocumentStats {
             // Look for [ that starts a link
             if c == '[' {
                 // Make sure it's not preceded by ! (image)
-                let is_image = i > 0 && line.chars().nth(i - 1) == Some('!');
+                let is_image = i > 0 && line.as_bytes()[i - 1] == b'!';
                 if is_image {
                     continue;
                 }
@@ -811,5 +809,34 @@ The end."#;
         assert_eq!(stats.list_item_count, 3);
         assert_eq!(stats.horizontal_rule_count, 1);
         assert!(stats.text.words > 20);
+    }
+
+    #[test]
+    fn test_doc_stats_single_multibyte_char_lines() {
+        let han_stats = DocumentStats::from_text("中");
+        assert_eq!(han_stats.text.characters, 1);
+        assert_eq!(han_stats.text.paragraphs, 1);
+        assert_eq!(han_stats.list_item_count, 0);
+
+        let emoji_stats = DocumentStats::from_text("🎉");
+        assert_eq!(emoji_stats.text.characters, 1);
+        assert_eq!(emoji_stats.text.paragraphs, 1);
+        assert_eq!(emoji_stats.list_item_count, 0);
+    }
+
+    #[test]
+    fn test_text_stats_crlf_paragraphs() {
+        let text = "First paragraph\r\n\r\nSecond paragraph\r\n\r\nThird paragraph";
+        let stats = TextStats::from_text(text);
+        assert_eq!(stats.paragraphs, 3);
+        assert_eq!(stats.lines, 5);
+    }
+
+    #[test]
+    fn test_doc_stats_chinese_mixed_links_and_images() {
+        let text = "中文![图片](img.png)和[链接](https://example.com)混排";
+        let stats = DocumentStats::from_text(text);
+        assert_eq!(stats.image_count, 1);
+        assert_eq!(stats.link_count, 1);
     }
 }

@@ -104,79 +104,6 @@ pub enum ScrollOrigin {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Block Mapping
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// Represents a mapping between source lines and rendered block positions.
-#[derive(Debug, Clone)]
-pub struct BlockMapping {
-    /// Source line range (start_line, end_line) - 1-indexed
-    pub source_lines: (usize, usize),
-    /// Rendered Y offset range (start_y, end_y) in pixels
-    pub rendered_range: (f32, f32),
-    /// Block type for debugging/visualization
-    pub block_type: BlockType,
-}
-
-/// Types of markdown blocks for mapping.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlockType {
-    /// Heading (H1-H6)
-    Heading,
-    /// Regular paragraph
-    Paragraph,
-    /// Code block
-    CodeBlock,
-    /// List (ordered or unordered)
-    List,
-    /// Block quote
-    BlockQuote,
-    /// Table
-    Table,
-    /// Horizontal rule
-    HorizontalRule,
-    /// Other block type
-    Other,
-}
-
-impl BlockMapping {
-    /// Create a new block mapping.
-    pub fn new(
-        start_line: usize,
-        end_line: usize,
-        rendered_start: f32,
-        rendered_end: f32,
-        block_type: BlockType,
-    ) -> Self {
-        Self {
-            source_lines: (start_line, end_line),
-            rendered_range: (rendered_start, rendered_end),
-            block_type,
-        }
-    }
-
-    /// Check if a source line falls within this block.
-    pub fn contains_line(&self, line: usize) -> bool {
-        line >= self.source_lines.0 && line <= self.source_lines.1
-    }
-
-    /// Check if a rendered Y offset falls within this block.
-    pub fn contains_rendered_y(&self, y: f32) -> bool {
-        y >= self.rendered_range.0 && y < self.rendered_range.1
-    }
-
-    /// Get the midpoint Y position of this rendered block.
-    pub fn rendered_midpoint(&self) -> f32 {
-        (self.rendered_range.0 + self.rendered_range.1) / 2.0
-    }
-
-    /// Get the source line midpoint.
-    pub fn source_midpoint(&self) -> usize {
-        (self.source_lines.0 + self.source_lines.1) / 2
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Sync Scroll State
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -185,8 +112,6 @@ impl BlockMapping {
 pub struct SyncScrollState {
     /// Whether sync scrolling is enabled
     pub enabled: bool,
-    /// Block mappings from source to rendered
-    mappings: Vec<BlockMapping>,
     /// Current scroll origin (who initiated the last scroll)
     scroll_origin: ScrollOrigin,
     /// Last scroll event time for debouncing
@@ -207,10 +132,6 @@ pub struct SyncScrollState {
     animation_start_raw: f32,
     /// Animation start offset (Rendered)
     animation_start_rendered: f32,
-    /// Total source line count (for proportional fallback)
-    source_line_count: usize,
-    /// Total rendered height (for proportional fallback)
-    rendered_total_height: f32,
     /// Last captured raw anchor (1-indexed line, fraction within line) during user scroll
     stored_raw_anchor: Option<(usize, f32)>,
     /// Last captured preview Y during user scroll
@@ -230,7 +151,6 @@ impl SyncScrollState {
     pub fn new() -> Self {
         Self {
             enabled: true,
-            mappings: Vec::new(),
             scroll_origin: ScrollOrigin::None,
             last_scroll_time: None,
             config: SyncScrollConfig::default(),
@@ -241,8 +161,6 @@ impl SyncScrollState {
             animation_start: None,
             animation_start_raw: 0.0,
             animation_start_rendered: 0.0,
-            source_line_count: 0,
-            rendered_total_height: 0.0,
             stored_raw_anchor: None,
             stored_preview_y: None,
             programmatic_until: None,
@@ -280,34 +198,6 @@ impl SyncScrollState {
             self.clear_animation();
         }
         self.enabled
-    }
-
-    /// Clear all mappings (call when content changes).
-    pub fn clear_mappings(&mut self) {
-        self.mappings.clear();
-        self.source_line_count = 0;
-        self.rendered_total_height = 0.0;
-    }
-
-    /// Add a block mapping.
-    pub fn add_mapping(&mut self, mapping: BlockMapping) {
-        self.mappings.push(mapping);
-    }
-
-    /// Set source metadata for proportional fallback.
-    pub fn set_source_metadata(&mut self, line_count: usize, rendered_height: f32) {
-        self.source_line_count = line_count;
-        self.rendered_total_height = rendered_height;
-    }
-
-    /// Build mappings from parsed markdown document.
-    ///
-    /// This creates block-level mappings between source line ranges and
-    /// rendered Y positions. Call this after rendering the WYSIWYG view.
-    pub fn build_mappings_from_blocks(&mut self, blocks: Vec<BlockMapping>) {
-        self.mappings = blocks;
-        // Sort by source line for efficient lookup
-        self.mappings.sort_by_key(|m| m.source_lines.0);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -511,118 +401,6 @@ impl SyncScrollState {
         (line.saturating_sub(1) as f32) * line_height
     }
 
-    /// Convert a source line to the corresponding rendered Y offset.
-    ///
-    /// Uses block mappings if available, falls back to proportional calculation.
-    pub fn line_to_rendered_offset(&self, line: usize) -> f32 {
-        // Try to find a mapping containing this line
-        if let Some(mapping) = self.mappings.iter().find(|m| m.contains_line(line)) {
-            // Interpolate within the block
-            let line_range = mapping.source_lines.1 - mapping.source_lines.0;
-            if line_range > 0 {
-                let line_progress = (line - mapping.source_lines.0) as f32 / line_range as f32;
-                let rendered_range = mapping.rendered_range.1 - mapping.rendered_range.0;
-                return mapping.rendered_range.0 + (line_progress * rendered_range);
-            }
-            return mapping.rendered_range.0;
-        }
-
-        // Find the closest mapping before this line
-        let before = self
-            .mappings
-            .iter()
-            .filter(|m| m.source_lines.1 < line)
-            .next_back();
-
-        // Find the closest mapping after this line
-        let after = self.mappings.iter().find(|m| m.source_lines.0 > line);
-
-        // Interpolate between the two
-        match (before, after) {
-            (Some(b), Some(a)) => {
-                let line_progress =
-                    (line - b.source_lines.1) as f32 / (a.source_lines.0 - b.source_lines.1) as f32;
-                b.rendered_range.1 + line_progress * (a.rendered_range.0 - b.rendered_range.1)
-            }
-            (Some(b), None) => {
-                // After the last mapping - extrapolate
-                b.rendered_range.1
-            }
-            (None, Some(a)) => {
-                // Before the first mapping
-                let line_progress = line as f32 / a.source_lines.0 as f32;
-                line_progress * a.rendered_range.0
-            }
-            (None, None) => {
-                // No mappings - use proportional fallback
-                self.proportional_line_to_rendered(line)
-            }
-        }
-    }
-
-    /// Convert a rendered Y offset to the corresponding source line.
-    pub fn rendered_offset_to_line(&self, rendered_y: f32) -> usize {
-        // Try to find a mapping containing this Y position
-        if let Some(mapping) = self
-            .mappings
-            .iter()
-            .find(|m| m.contains_rendered_y(rendered_y))
-        {
-            // Interpolate within the block
-            let rendered_range = mapping.rendered_range.1 - mapping.rendered_range.0;
-            if rendered_range > 0.0 {
-                let y_progress = (rendered_y - mapping.rendered_range.0) / rendered_range;
-                let line_range = mapping.source_lines.1 - mapping.source_lines.0;
-                return mapping.source_lines.0 + (y_progress * line_range as f32) as usize;
-            }
-            return mapping.source_lines.0;
-        }
-
-        // Find closest mappings and interpolate
-        let before = self
-            .mappings
-            .iter()
-            .filter(|m| m.rendered_range.1 < rendered_y)
-            .next_back();
-
-        let after = self
-            .mappings
-            .iter()
-            .find(|m| m.rendered_range.0 > rendered_y);
-
-        match (before, after) {
-            (Some(b), Some(a)) => {
-                let y_progress =
-                    (rendered_y - b.rendered_range.1) / (a.rendered_range.0 - b.rendered_range.1);
-                let line_range = a.source_lines.0 - b.source_lines.1;
-                b.source_lines.1 + (y_progress * line_range as f32) as usize
-            }
-            (Some(b), None) => b.source_lines.1,
-            (None, Some(a)) => {
-                let y_progress = rendered_y / a.rendered_range.0;
-                (y_progress * a.source_lines.0 as f32) as usize
-            }
-            (None, None) => self.proportional_rendered_to_line(rendered_y),
-        }
-    }
-
-    /// Proportional fallback: line to rendered offset.
-    fn proportional_line_to_rendered(&self, line: usize) -> f32 {
-        if self.source_line_count == 0 || self.rendered_total_height <= 0.0 {
-            return 0.0;
-        }
-        (line as f32 / self.source_line_count as f32) * self.rendered_total_height
-    }
-
-    /// Proportional fallback: rendered offset to line.
-    fn proportional_rendered_to_line(&self, rendered_y: f32) -> usize {
-        if self.rendered_total_height <= 0.0 || self.source_line_count == 0 {
-            return 1;
-        }
-        let line = (rendered_y / self.rendered_total_height) * self.source_line_count as f32;
-        (line as usize).max(1)
-    }
-
     // ─────────────────────────────────────────────────────────────────────────
     // Animation Support
     // ─────────────────────────────────────────────────────────────────────────
@@ -780,40 +558,6 @@ impl SyncScrollState {
     /// Check if the scroll offset has changed significantly.
     pub fn has_significant_delta(&self, new_offset: f32, old_offset: f32) -> bool {
         (new_offset - old_offset).abs() >= self.config.min_scroll_delta
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    // Visual Indicators
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /// Get the visible line range in the Raw view.
-    pub fn get_visible_raw_lines(
-        &self,
-        scroll_offset: f32,
-        viewport_height: f32,
-        line_height: f32,
-    ) -> (usize, usize) {
-        if line_height <= 0.0 {
-            return (1, 1);
-        }
-        let first_line = (scroll_offset / line_height) as usize + 1;
-        let visible_lines = (viewport_height / line_height).ceil() as usize;
-        let last_line = first_line + visible_lines;
-        (first_line, last_line)
-    }
-
-    /// Get the Y range corresponding to visible Raw lines in the Rendered view.
-    pub fn get_rendered_indicator_range(
-        &self,
-        raw_scroll_offset: f32,
-        raw_viewport_height: f32,
-        line_height: f32,
-    ) -> (f32, f32) {
-        let (first_line, last_line) =
-            self.get_visible_raw_lines(raw_scroll_offset, raw_viewport_height, line_height);
-        let start_y = self.line_to_rendered_offset(first_line);
-        let end_y = self.line_to_rendered_offset(last_line);
-        (start_y, end_y)
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1045,7 +789,6 @@ mod tests {
         let state = SyncScrollState::new();
         assert!(state.enabled);
         assert_eq!(state.scroll_origin, ScrollOrigin::None);
-        assert!(state.mappings.is_empty());
     }
 
     #[test]
@@ -1060,22 +803,6 @@ mod tests {
         let result = state.toggle();
         assert!(result);
         assert!(state.enabled);
-    }
-
-    #[test]
-    fn test_block_mapping_contains() {
-        let mapping = BlockMapping::new(5, 10, 100.0, 200.0, BlockType::Paragraph);
-
-        assert!(mapping.contains_line(5));
-        assert!(mapping.contains_line(7));
-        assert!(mapping.contains_line(10));
-        assert!(!mapping.contains_line(4));
-        assert!(!mapping.contains_line(11));
-
-        assert!(mapping.contains_rendered_y(100.0));
-        assert!(mapping.contains_rendered_y(150.0));
-        assert!(!mapping.contains_rendered_y(200.0));
-        assert!(!mapping.contains_rendered_y(99.0));
     }
 
     #[test]
@@ -1100,46 +827,6 @@ mod tests {
     }
 
     #[test]
-    fn test_line_to_rendered_with_mappings() {
-        let mut state = SyncScrollState::new();
-
-        state.add_mapping(BlockMapping::new(1, 3, 0.0, 60.0, BlockType::Heading));
-        state.add_mapping(BlockMapping::new(4, 8, 60.0, 160.0, BlockType::Paragraph));
-        state.add_mapping(BlockMapping::new(9, 12, 160.0, 240.0, BlockType::CodeBlock));
-
-        // Within first block
-        assert!((state.line_to_rendered_offset(1) - 0.0).abs() < 0.01);
-        assert!((state.line_to_rendered_offset(2) - 30.0).abs() < 0.01);
-
-        // Within second block
-        assert!((state.line_to_rendered_offset(4) - 60.0).abs() < 0.01);
-        assert!((state.line_to_rendered_offset(6) - 110.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn test_rendered_offset_to_line() {
-        let mut state = SyncScrollState::new();
-
-        state.add_mapping(BlockMapping::new(1, 5, 0.0, 100.0, BlockType::Paragraph));
-        state.add_mapping(BlockMapping::new(6, 10, 100.0, 200.0, BlockType::Paragraph));
-
-        assert_eq!(state.rendered_offset_to_line(0.0), 1);
-        assert_eq!(state.rendered_offset_to_line(50.0), 3);
-        assert_eq!(state.rendered_offset_to_line(100.0), 6);
-        assert_eq!(state.rendered_offset_to_line(150.0), 8);
-    }
-
-    #[test]
-    fn test_proportional_fallback() {
-        let mut state = SyncScrollState::new();
-        state.set_source_metadata(100, 2000.0);
-
-        // No mappings - should use proportional
-        assert!((state.line_to_rendered_offset(50) - 1000.0).abs() < 0.01);
-        assert_eq!(state.rendered_offset_to_line(1000.0), 50);
-    }
-
-    #[test]
     fn test_note_scroll_activity_preview_only_when_not_bidirectional() {
         let mut state = SyncScrollState::for_split_view();
         state.last_raw_offset = 100.0;
@@ -1147,14 +834,7 @@ mod tests {
         state.mark_scroll(ScrollOrigin::Raw);
         state.store_raw_anchor(5, 0.0);
 
-        let origin = state.note_scroll_activity(
-            100.0,
-            250.0,
-            0.0,
-            false,
-            true,
-            false,
-        );
+        let origin = state.note_scroll_activity(100.0, 250.0, 0.0, false, true, false);
         assert_eq!(origin, Some(ScrollOrigin::Rendered));
         assert_eq!(state.scroll_origin(), ScrollOrigin::Rendered);
         assert!(state.stored_raw_anchor().is_none());
@@ -1176,19 +856,6 @@ mod tests {
         // Disable and check
         state.set_enabled(false);
         assert!(!state.should_sync_from(ScrollOrigin::Raw));
-    }
-
-    #[test]
-    fn test_visible_line_range() {
-        let state = SyncScrollState::new();
-
-        let (first, last) = state.get_visible_raw_lines(0.0, 200.0, 20.0);
-        assert_eq!(first, 1);
-        assert_eq!(last, 11);
-
-        let (first, last) = state.get_visible_raw_lines(100.0, 200.0, 20.0);
-        assert_eq!(first, 6);
-        assert_eq!(last, 16);
     }
 
     #[test]

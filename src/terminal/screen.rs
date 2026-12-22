@@ -212,6 +212,8 @@ pub struct TerminalScreen {
 impl TerminalScreen {
     /// Create a new terminal screen with the given dimensions and scrollback limit.
     pub fn new(cols: u16, rows: u16, max_scrollback: usize) -> Self {
+        let cols = cols.max(1);
+        let rows = rows.max(1);
         let cells = vec![vec![Cell::default(); cols as usize]; rows as usize];
         Self {
             cells,
@@ -271,6 +273,8 @@ impl TerminalScreen {
 
     /// Resize the terminal screen.
     pub fn resize(&mut self, new_cols: u16, new_rows: u16) {
+        let new_cols = new_cols.max(1);
+        let new_rows = new_rows.max(1);
         if new_cols == self.cols && new_rows == self.rows {
             return;
         }
@@ -295,11 +299,17 @@ impl TerminalScreen {
 
         self.cols = new_cols;
         self.rows = new_rows;
+        self.scroll_top = 0;
         self.scroll_bottom = new_rows.saturating_sub(1);
+        self.pending_wrap = false;
 
-        // Clamp cursor position
+        // Clamp cursor and saved_cursor positions
         self.cursor.col = self.cursor.col.min(new_cols.saturating_sub(1));
         self.cursor.row = self.cursor.row.min(new_rows.saturating_sub(1));
+        if let Some(ref mut saved) = self.saved_cursor {
+            saved.col = saved.col.min(new_cols.saturating_sub(1));
+            saved.row = saved.row.min(new_rows.saturating_sub(1));
+        }
     }
 
     /// Put a character at the current cursor position.
@@ -309,7 +319,7 @@ impl TerminalScreen {
         // Handle pending wrap
         if self.pending_wrap && self.auto_wrap {
             self.cursor.col = 0;
-            self.cursor.row += 1;
+            self.cursor.row = self.cursor.row.saturating_add(1);
             if self.cursor.row > self.scroll_bottom {
                 self.scroll_up(1);
                 self.cursor.row = self.scroll_bottom;
@@ -318,7 +328,7 @@ impl TerminalScreen {
         }
 
         // Wide char at last column: not enough room, wrap early
-        if char_width == 2 && self.cursor.col + 1 >= self.cols {
+        if char_width == 2 && self.cursor.col.saturating_add(1) >= self.cols {
             if self.auto_wrap {
                 let row = self.cursor.row as usize;
                 let col = self.cursor.col as usize;
@@ -326,7 +336,7 @@ impl TerminalScreen {
                     self.cells[row][col].clear();
                 }
                 self.cursor.col = 0;
-                self.cursor.row += 1;
+                self.cursor.row = self.cursor.row.saturating_add(1);
                 if self.cursor.row > self.scroll_bottom {
                     self.scroll_up(1);
                     self.cursor.row = self.scroll_bottom;
@@ -373,7 +383,7 @@ impl TerminalScreen {
 
         // Advance cursor
         if char_width == 2 {
-            let new_col = self.cursor.col + 2;
+            let new_col = self.cursor.col.saturating_add(2);
             if new_col < self.cols {
                 self.cursor.col = new_col;
             } else {
@@ -383,7 +393,7 @@ impl TerminalScreen {
                 }
             }
         } else if self.cursor.col < self.cols.saturating_sub(1) {
-            self.cursor.col += 1;
+            self.cursor.col = self.cursor.col.saturating_add(1);
         } else if self.auto_wrap {
             self.pending_wrap = true;
         }
@@ -399,8 +409,8 @@ impl TerminalScreen {
     /// Move cursor relative to current position.
     pub fn move_cursor_relative(&mut self, row_delta: i16, col_delta: i16) {
         self.pending_wrap = false;
-        let new_row = (self.cursor.row as i16 + row_delta).max(0) as u16;
-        let new_col = (self.cursor.col as i16 + col_delta).max(0) as u16;
+        let new_row = (self.cursor.row as i32 + row_delta as i32).max(0) as u16;
+        let new_col = (self.cursor.col as i32 + col_delta as i32).max(0) as u16;
         self.cursor.row = new_row.min(self.rows.saturating_sub(1));
         self.cursor.col = new_col.min(self.cols.saturating_sub(1));
     }
@@ -414,13 +424,17 @@ impl TerminalScreen {
     /// Move cursor down by n rows.
     pub fn cursor_down(&mut self, n: u16) {
         self.pending_wrap = false;
-        self.cursor.row = (self.cursor.row + n).min(self.scroll_bottom);
+        self.cursor.row = self.cursor.row.saturating_add(n).min(self.scroll_bottom);
     }
 
     /// Move cursor forward (right) by n columns.
     pub fn cursor_forward(&mut self, n: u16) {
         self.pending_wrap = false;
-        self.cursor.col = (self.cursor.col + n).min(self.cols.saturating_sub(1));
+        self.cursor.col = self
+            .cursor
+            .col
+            .saturating_add(n)
+            .min(self.cols.saturating_sub(1));
     }
 
     /// Move cursor backward (left) by n columns.
@@ -441,62 +455,74 @@ impl TerminalScreen {
         if self.cursor.row >= self.scroll_bottom {
             self.scroll_up(1);
         } else {
-            self.cursor.row += 1;
+            self.cursor.row = self.cursor.row.saturating_add(1);
         }
     }
 
     /// Backspace (move cursor left, don't delete).
     pub fn backspace(&mut self) {
         self.pending_wrap = false;
-        if self.cursor.col > 0 {
-            self.cursor.col -= 1;
-        }
+        self.cursor.col = self.cursor.col.saturating_sub(1);
     }
 
     /// Tab (move to next tab stop, typically every 8 columns).
     pub fn tab(&mut self) {
         self.pending_wrap = false;
-        let next_tab = ((self.cursor.col / 8) + 1) * 8;
+        let next_tab = (self.cursor.col / 8).saturating_add(1).saturating_mul(8);
         self.cursor.col = next_tab.min(self.cols.saturating_sub(1));
     }
 
     /// Scroll the screen up by n lines (content moves up).
     pub fn scroll_up(&mut self, n: u16) {
-        for _ in 0..n {
-            // Move top line to scrollback
-            if self.scroll_top == 0 {
-                let top_row = self.cells[0].clone();
-                self.scrollback.push_back(top_row);
+        let top = self.scroll_top as usize;
+        let bottom = self.scroll_bottom as usize;
+        if n == 0 || top > bottom || bottom >= self.cells.len() {
+            return;
+        }
+        let region_len = bottom - top + 1;
+        let shift = (n as usize).min(region_len);
+
+        // Move scrolled-off top lines to scrollback when scrolling from row 0
+        if self.scroll_top == 0 && self.max_scrollback > 0 {
+            for r in 0..shift {
+                let evicted = std::mem::replace(
+                    &mut self.cells[r],
+                    vec![Cell::default(); self.cols as usize],
+                );
+                self.scrollback.push_back(evicted);
                 while self.scrollback.len() > self.max_scrollback {
                     self.scrollback.pop_front();
                 }
             }
+        }
 
-            // Shift lines up in scroll region
-            let top = self.scroll_top as usize;
-            let bottom = self.scroll_bottom as usize;
-            for row in top..bottom {
-                self.cells[row] = self.cells[row + 1].clone();
+        if shift < region_len {
+            self.cells[top..=bottom].rotate_left(shift);
+        }
+        for r in (bottom + 1 - shift)..=bottom {
+            for cell in &mut self.cells[r] {
+                cell.clear();
             }
-
-            // Clear bottom line
-            self.cells[bottom] = vec![Cell::default(); self.cols as usize];
         }
     }
 
     /// Scroll the screen down by n lines (content moves down).
     pub fn scroll_down(&mut self, n: u16) {
-        for _ in 0..n {
-            let top = self.scroll_top as usize;
-            let bottom = self.scroll_bottom as usize;
+        let top = self.scroll_top as usize;
+        let bottom = self.scroll_bottom as usize;
+        if n == 0 || top > bottom || bottom >= self.cells.len() {
+            return;
+        }
+        let region_len = bottom - top + 1;
+        let shift = (n as usize).min(region_len);
 
-            // Shift lines down in scroll region
-            for row in (top + 1..=bottom).rev() {
-                self.cells[row] = self.cells[row - 1].clone();
+        if shift < region_len {
+            self.cells[top..=bottom].rotate_right(shift);
+        }
+        for r in top..(top + shift) {
+            for cell in &mut self.cells[r] {
+                cell.clear();
             }
-
-            // Clear top line
-            self.cells[top] = vec![Cell::default(); self.cols as usize];
         }
     }
 
@@ -536,10 +562,22 @@ impl TerminalScreen {
         }
     }
 
+    /// Erase n characters starting at the cursor position (ECH).
+    pub fn erase_chars(&mut self, n: u16) {
+        let row = self.cursor.row as usize;
+        let col = self.cursor.col as usize;
+        if row < self.cells.len() && col < self.cells[row].len() && n > 0 {
+            let end = col.saturating_add(n as usize).min(self.cells[row].len());
+            for c in col..end {
+                self.cells[row][c].clear();
+            }
+        }
+    }
+
     /// Erase from cursor to end of screen.
     pub fn erase_to_end_of_screen(&mut self) {
         self.erase_to_end_of_line();
-        for row in (self.cursor.row + 1) as usize..self.rows as usize {
+        for row in self.cursor.row.saturating_add(1) as usize..self.rows as usize {
             if row < self.cells.len() {
                 for cell in &mut self.cells[row] {
                     cell.clear();
@@ -573,14 +611,18 @@ impl TerminalScreen {
     pub fn insert_lines(&mut self, n: u16) {
         let row = self.cursor.row as usize;
         let bottom = self.scroll_bottom as usize;
+        if n == 0 || row > bottom || bottom >= self.cells.len() {
+            return;
+        }
+        let region_len = bottom - row + 1;
+        let shift = (n as usize).min(region_len);
 
-        for _ in 0..n {
-            if row <= bottom {
-                // Shift lines down
-                for r in (row + 1..=bottom).rev() {
-                    self.cells[r] = self.cells[r - 1].clone();
-                }
-                self.cells[row] = vec![Cell::default(); self.cols as usize];
+        if shift < region_len {
+            self.cells[row..=bottom].rotate_right(shift);
+        }
+        for r in row..(row + shift) {
+            for cell in &mut self.cells[r] {
+                cell.clear();
             }
         }
     }
@@ -589,14 +631,18 @@ impl TerminalScreen {
     pub fn delete_lines(&mut self, n: u16) {
         let row = self.cursor.row as usize;
         let bottom = self.scroll_bottom as usize;
+        if n == 0 || row > bottom || bottom >= self.cells.len() {
+            return;
+        }
+        let region_len = bottom - row + 1;
+        let shift = (n as usize).min(region_len);
 
-        for _ in 0..n {
-            if row <= bottom {
-                // Shift lines up
-                for r in row..bottom {
-                    self.cells[r] = self.cells[r + 1].clone();
-                }
-                self.cells[bottom] = vec![Cell::default(); self.cols as usize];
+        if shift < region_len {
+            self.cells[row..=bottom].rotate_left(shift);
+        }
+        for r in (bottom + 1 - shift)..=bottom {
+            for cell in &mut self.cells[r] {
+                cell.clear();
             }
         }
     }
@@ -605,12 +651,14 @@ impl TerminalScreen {
     pub fn insert_chars(&mut self, n: u16) {
         let row = self.cursor.row as usize;
         let col = self.cursor.col as usize;
-        if row < self.cells.len() {
-            for _ in 0..n {
-                if col < self.cells[row].len() {
-                    self.cells[row].pop();
-                    self.cells[row].insert(col, Cell::default());
-                }
+        if row < self.cells.len() && col < self.cells[row].len() && n > 0 {
+            let len = self.cells[row].len();
+            let shift = (n as usize).min(len - col);
+            if shift < len - col {
+                self.cells[row][col..len].rotate_right(shift);
+            }
+            for c in col..(col + shift) {
+                self.cells[row][c].clear();
             }
         }
     }
@@ -619,12 +667,14 @@ impl TerminalScreen {
     pub fn delete_chars(&mut self, n: u16) {
         let row = self.cursor.row as usize;
         let col = self.cursor.col as usize;
-        if row < self.cells.len() {
-            for _ in 0..n {
-                if col < self.cells[row].len() {
-                    self.cells[row].remove(col);
-                    self.cells[row].push(Cell::default());
-                }
+        if row < self.cells.len() && col < self.cells[row].len() && n > 0 {
+            let len = self.cells[row].len();
+            let shift = (n as usize).min(len - col);
+            if shift < len - col {
+                self.cells[row][col..len].rotate_left(shift);
+            }
+            for c in (len - shift)..len {
+                self.cells[row][c].clear();
             }
         }
     }
@@ -772,7 +822,7 @@ impl TerminalScreen {
             let row = if row_idx < scrollback_len {
                 self.scrollback.get(row_idx)
             } else {
-                self.cells.get(row_idx - scrollback_len)
+                self.cells.get(row_idx.saturating_sub(scrollback_len))
             };
 
             if let Some(row) = row {

@@ -9,11 +9,14 @@
 
 mod buffer;
 mod cursor;
+mod editing;
 mod editor;
 mod find_replace;
+mod formatting;
 pub(crate) mod grapheme;
 mod highlights;
 mod history;
+mod ime;
 mod input;
 mod line_cache;
 mod mouse;
@@ -21,6 +24,7 @@ mod rendering;
 mod search;
 mod selection;
 mod shaping;
+mod syntax;
 mod view;
 pub mod vim;
 

@@ -5,6 +5,7 @@
 
 use serde::Deserialize;
 use std::sync::mpsc;
+use std::time::Duration;
 
 const GITHUB_API: &str = "https://api.github.com/repos/wenyinos/mdoxide/releases/latest";
 const GITHUB_RELEASES_PREFIX: &str = "https://github.com/wenyinos/mdoxide/releases/";
@@ -19,7 +20,8 @@ const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct GitHubRelease {
     /// Version tag (e.g. "v0.2.7")
     pub tag_name: String,
-    /// URL to the release page on GitHub
+    /// URL to the release page on GitHub (untrusted; not used directly)
+    #[allow(dead_code)]
     pub html_url: String,
 }
 
@@ -102,12 +104,34 @@ pub fn current_version() -> &'static str {
 // GitHub API Check
 // ============================================================================
 
+/// Validate `tag_name` and construct a canonical GitHub release URL.
+///
+/// Only `[A-Za-z0-9._-]` characters are permitted and `..` is rejected to
+/// prevent path-traversal or URL injection from untrusted API responses.
+fn build_safe_release_url(tag_name: &str) -> Result<String, String> {
+    if tag_name.is_empty()
+        || tag_name.contains("..")
+        || !tag_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err(format!("Invalid release tag name: '{}'", tag_name));
+    }
+    Ok(format!("{}tag/{}", GITHUB_RELEASES_PREFIX, tag_name))
+}
+
 /// Check GitHub for the latest release (blocking call — run on a background thread).
 ///
 /// Returns `UpdateCheckResult` indicating whether we're up to date, an update
 /// is available, or an error occurred.
 fn check_for_update_blocking() -> UpdateCheckResult {
-    let response = match ureq::get(GITHUB_API)
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout_read(Duration::from_secs(10))
+        .build();
+
+    let response = match agent
+        .get(GITHUB_API)
         .set("User-Agent", &format!("MDOxide/{}", CURRENT_VERSION))
         .set("Accept", "application/vnd.github+json")
         .call()
@@ -128,25 +152,20 @@ fn check_for_update_blocking() -> UpdateCheckResult {
         }
     };
 
+    let release_url = match build_safe_release_url(&release.tag_name) {
+        Ok(url) => url,
+        Err(e) => {
+            log::warn!("Update check: {}", e);
+            return UpdateCheckResult::Error(e);
+        }
+    };
+
     if is_newer(&release.tag_name, CURRENT_VERSION) {
         let version = release
             .tag_name
             .strip_prefix('v')
             .unwrap_or(&release.tag_name)
             .to_string();
-
-        // Security: validate that the release URL actually points to our GitHub repo.
-        // This prevents a compromised API response from redirecting users to a malicious site.
-        // If validation fails, we construct the expected URL ourselves from the tag name.
-        let release_url = if release.html_url.starts_with(GITHUB_RELEASES_PREFIX) {
-            release.html_url
-        } else {
-            log::warn!(
-                "Update check: html_url '{}' doesn't match expected prefix, using constructed URL",
-                release.html_url
-            );
-            format!("{}tag/{}", GITHUB_RELEASES_PREFIX, release.tag_name)
-        };
 
         UpdateCheckResult::UpdateAvailable {
             version,
@@ -162,13 +181,20 @@ fn check_for_update_blocking() -> UpdateCheckResult {
 /// Returns a `mpsc::Receiver` that will receive exactly one `UpdateCheckResult`.
 pub fn spawn_update_check() -> mpsc::Receiver<UpdateCheckResult> {
     let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
+    let tx_err = tx.clone();
+    if let Err(e) = std::thread::Builder::new()
         .name("update-checker".to_string())
         .spawn(move || {
             let result = check_for_update_blocking();
             let _ = tx.send(result);
         })
-        .expect("Failed to spawn update check thread");
+    {
+        log::warn!("Failed to spawn update check thread: {}", e);
+        let _ = tx_err.send(UpdateCheckResult::Error(format!(
+            "Failed to spawn update check thread: {}",
+            e
+        )));
+    }
     rx
 }
 
@@ -256,5 +282,40 @@ mod tests {
         // Subtle spoofs are rejected
         let spoof = "https://github.com.evil.com/wenyinos/mdoxide/releases/tag/v1.0";
         assert!(!spoof.starts_with(GITHUB_RELEASES_PREFIX));
+    }
+
+    #[test]
+    fn test_build_safe_release_url_valid() {
+        assert_eq!(
+            build_safe_release_url("v0.2.7").unwrap(),
+            "https://github.com/wenyinos/mdoxide/releases/tag/v0.2.7"
+        );
+        assert_eq!(
+            build_safe_release_url("v1.0.0-beta.1_rc1").unwrap(),
+            "https://github.com/wenyinos/mdoxide/releases/tag/v1.0.0-beta.1_rc1"
+        );
+    }
+
+    #[test]
+    fn test_build_safe_release_url_rejects_malicious_tags() {
+        assert!(build_safe_release_url("").is_err());
+        assert!(build_safe_release_url("../evil").is_err());
+        assert!(build_safe_release_url("v1.0/../../evil").is_err());
+        assert!(build_safe_release_url("v1.0?redirect=https://evil.com").is_err());
+        assert!(build_safe_release_url("v1.0#fragment").is_err());
+        assert!(build_safe_release_url("v1.0/extra").is_err());
+        assert!(build_safe_release_url("v1.0\\extra").is_err());
+        assert!(build_safe_release_url("v1.0..2").is_err());
+        assert!(build_safe_release_url("v1.0\nhttps://evil.com").is_err());
+    }
+
+    #[test]
+    fn test_build_safe_release_url_rejects_whitespace_and_control_chars() {
+        assert!(build_safe_release_url("v1.0 2").is_err());
+        assert!(build_safe_release_url("v1.0%2F..").is_err());
+        assert!(build_safe_release_url("v1.0@evil.com").is_err());
+        assert!(build_safe_release_url("v1.0:8080").is_err());
+        assert!(build_safe_release_url("v1.0\r\n").is_err());
+        assert!(build_safe_release_url("v1.0\0").is_err());
     }
 }
