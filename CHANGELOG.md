@@ -2,6 +2,46 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.9.5] - 2026-12-22
+
+本版本合入基于 `v0.9.2` 的全仓审查与优化整改（Phase 1–4，PR #11），覆盖崩溃止血、安全加固、热路径性能与显存收敛、死代码与打包清理、架构解耦与单元测试补强。
+
+### 安全
+
+- **HTML 导出加固**：图片嵌入改为分层信任根（`link_base_path` > 工作区根目录 > 文档目录），未保存文档拒绝读取 CWD 或绝对路径；执行 `canonicalize` + 路径边界校验 + `File::open().take(10MB+1)` + `image::guess_format()` 位图魔数校验（默认排除 `.svg`）；数学公式渲染迁至 Comrak AST 阶段以杜绝链接属性注入；过滤 `custom_css` 中的 `</style>`；对属性与头部注释进行脱敏转义；`generate_html_fragment` 默认关闭 `unsafe_`
+- **单实例 IPC 加固**：主实例生成 256-bit 随机 token（Unix 锁文件权限 `0o600`），接收端限流 `64 KB` / 128 行并校验 token；区分 `InstanceMessage::{Focus, OpenPaths}`，禁止对未知二进制路径静默 `open::that`
+- **更新器加固**：配置 10s 超时，仅以白名单校验后的 `tag_name` 直接构造官方发布 URL，丢弃不可信 `release.html_url`
+- **终端布局校验**：为 `SavedWorkspace` / `SavedLayout` / `TerminalLayout` 增加 `validate()`（深度 ≤ 8、总终端 ≤ 16、权重正有限、`cwd` 边界检查），并在全部反序列化入口强制执行；统一布局文件为 `.mdoxide/terminal-layout.json`
+- **PDF 导出链接白名单**：拦截 `javascript:` / `file:` / `data:` / `vbscript:` 等非法 URL scheme（含大小写与前导空白变体）
+
+### 修复
+
+- **UTF-8 与索引崩溃清零**：修复 `snippets.rs`、`editor/stats.rs`、`ui/productivity_panel.rs`、`ui/dialogs.rs`、`markdown/parser.rs`、`markdown/formatting.rs`、`markdown/editor/source_patch.rs`、`flowchart/parser.rs` 等字节/字符索引混用与越界切片；在 `string_utils.rs` 统一 `line_col_to_byte_offset` / `char_to_byte_index` / `byte_to_char_index`
+- **Mermaid 与 Vim / IME / 视图边界**：为流程图/子图/甘特图/饼图补齐环检测与上下限钳制（含自嵌套子图与 `Kahn` 队列守卫）；Vim 增加 `MAX_VIM_COUNT = 10_000` 饱和限制、修复 `V+k` 锚点与 CRLF/Grapheme 边界；修复折行高度缓存下溢、IME 失焦复位与折行光标定位；Wikilink 目录遍历增加深度 ≤ 16 与符号链接环路守卫
+- **设置入口、保存恢复与外部变更**：统一设置快捷键与命令面板至 `open_settings_tab()`；仅在实际关闭标签时清理状态与自动保存文件（`PendingAction::CloseTab(tab_id)`）；watcher 命中 `matches_disk_baseline` 屏蔽自写冲突；「不保存退出」先停 `RecoveryWriter` 再清理恢复快照，避免重启复活；`RecoveryWriter` 先写正文再原子提交元数据并通过 `ack_rx` 回传确认
+- **i18n 与 NSIS 安装包**：修复 `locales/{en,zh_Hans,ja,es}.yaml` 错位与占位符问题并新增 `scripts/check_i18n.py`；Windows NSIS 移除顶层 `InstallDirRegKey`，在 `.onInit` 按 64 位优先 + 32 位 `WOW6432Node` fallback 读取旧自定义路径并清理旧 `current` 快捷方式与双卸载项，内置 `FileOpen` 运行占锁检测与双引号卸载元信息
+- **PDF 渲染细节**：修复行首禁则折行后宽度重置、空表除零、边距钳制、孤儿列表标号与长代码行软折行
+
+### 性能与内存
+
+- **Raw 与 WYSIWYG 热路径优化**：流式零分配大小写无关搜索（兼容 Full Case Folding）、可视搜索匹配二分过滤、局部脏行与 `LineCache` 复用 `Galley::cursor_from_pos`、连续输入合并与 32 MB 撤销预算、Raw Undo/Redo 直接回放 `Rope` 并同步版本、统一 Toast 时钟并取消深空闲空转；Rendered 模式改用修订号与惰性行偏移缓存
+- **有界缓存与零泄漏**：内嵌图片改后台解码 + 128 MB LRU + 路径解析缓存；代码块高亮 128 项 LRU；ANSI 输出按修订号缓存与 `show_rows`；数学公式 256 上限与负缓存；PDF 查看器后台复用 `Arc<Pdf>` 与当前页 ±2 缓存；11 种 Mermaid 图接入 `Arc` 缓存；`RenderedTabRuntime` 按 `tab_id` 精确隔离与回收
+- **字体引擎止漏与零拷贝**：`src/fonts/` 彻底移除 4 处生产 `Box::leak` 改用 `Arc<FontData>` 缓存，统一字体优先级并懒加载 `SourceHanSansSC-Bold`；`shaping.rs` 缓存 HarfRust `ShaperData`；`export/pdf/fonts.rs` 改用 `Font::new(bytes.into(), 0)` 零拷贝
+- **后台 I/O 与子进程治理**：工作区搜索后台化（可取消 + 2 MB 限流）；`ui/pipeline.rs` 双线程防死锁；`code_execution.rs` 全局并发上限 4 与 200 ms 宽限杀树；终端行级 `LayoutJob` 合并、取消空闲 60 fps 重绘并移除 `powershell.exe` WMI 轮询
+
+### 架构、构建与发布
+
+- **`Document` 写边界收口**：彻底移除 `impl DerefMut for Tab`，全仓所有修改全部迁至 `Tab` 显式事务方法并补充只读视图接口
+- **巨型文件模块化拆分**（保持 `pub use` 对外路径 100% 兼容）：拆分 `state`（5 模块）、`markdown/editor`（8 模块）、`markdown/widgets`（6 模块）、`editor/mdoxide`（拆出 `editing`/`formatting`/`ime`/`syntax`/`rendering/scrollbar`）、`fonts`（5 模块）、`app/central`（7 模块）、`config/settings`（3 模块）、`ui/settings`（7 模块）
+- **死代码与资产清理**：删除 `status_bar.rs`、`video_embed.rs`、`ast_ops.rs`、6 个 `*_with_structural_keys` 副本、未接入 `widgets` 编辑组件、旧 `BlockMapping`、`export/options.rs` 废弃结构、`export_to_html_file`、`TitleBarButton::show_auto_save`；`toc.rs` 统一复用 `github_heading_slug`；删除 5 个空壳语言文件（`cs`/`ru`/`et`/`nb_NO`/`pt`）与 75 个真死键；删除冗余 `assets/icons/linux/dev.mdoxide.app.desktop`；DEB/RPM 补充打包 `dev.mdoxide.app.metainfo.xml`；删除废弃 `[package.metadata.wix]`
+- **构建与 CI/CD 加固**：`build.rs` 增加 `#[cfg(windows)]` + `CARGO_CFG_TARGET_OS` 双重守卫；Linux 构建脚本与 `release.yml` 启用 `CARGO_PROFILE_RELEASE_STRIP=symbols`；`Makefile` 补全 `.PHONY` 与 `fmt-check`；`ci.yml` 新增最小权限、`Swatinem/rust-cache`、`quality`（`fmt`/`i18n`/`clippy::correctness`）与 `msrv`（1.92）门禁；`release.yml` 收紧权限、新增 `test-gate` 并显式断言 DEB/RPM 产物各为 2 个
+
+### 测试
+
+- 将 3 个 `walkthrough_*` `#[ignore]` 导出测试改用 `tempfile::tempdir()` 转正为自动化回归测试
+- 在事务 API、Wikilink 深度/symlink 环、Vim 饱和与反向选区、高亮零宽/二分过滤、Mermaid 环图与非 ASCII 样式、SVG/HTML/PDF 安全导出、单实例 token、更新白名单、终端布局边界补齐 30+ 项确定性单元测试
+- GitHub Actions 双平台 CI（Run #50975034193）全部 4 个 Job 通过：`Quality & Lint`、`MSRV Check (1.92)`、`Test (Linux)`（1782 通过 / 0 失败 / 2 忽略）、`Test (Windows)`（1783 通过 / 0 失败 / 2 忽略）
+
 ## [0.9.2] - 2026-12-20
 
 ### 修复

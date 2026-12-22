@@ -10,7 +10,7 @@ MDOxide 是对 [MarkText](https://github.com/marktext/marktext) 编辑体验的 
 
 ## 当前状态
 
-**v0.9.2 已发布。** 同步上游 Ferrite `0.3.2-experimental` #207（临时文件替换式安全保存、Windows 使用 `ReplaceFileW` 保留 ACL/属性/备用数据流、替换失败丢失目标时回填临时文件、符号链接链解析、工作区监听忽略保存临时文件）与 #193 解析器回归测试；修复 Linux CI 偶发 `exit code 137`（改用 libc `kill(2)` 终止子进程组并防护无效 pid）；完成依赖清理第一阶段（移除未使用的 `krilla-svg`、`poll-promise`，关闭 `comrak` 默认特性，以内置 OKLCH→sRGB 转换替换 `palette`）。此前版本已修复代码审查报告全部 17 项问题并隔离测试配置目录。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
+**v0.9.5 已发布。** 完成基于 `v0.9.2` 的全仓代码审查与优化整改（Phase 1–4，PR #11）：清零已核实 UTF-8/索引越界崩溃与 Mermaid/Vim/IME/折行边界缺陷；加固 HTML/PDF 导出（分层信任根、位图魔数校验、AST 阶段数学渲染、URL 白名单）、单实例 IPC（256-bit 随机 token）、更新器 URL、终端布局校验、保存恢复状态机、i18n（`scripts/check_i18n.py`）与 Windows NSIS 升级逻辑；为编辑器/图片/PDF/数学/Mermaid 建立有界 LRU 缓存，清零字体全部 4 处 `Box::leak` 并缓存 `ShaperData`，后台化搜索/PDF/流水线 I/O；清理死代码与 5 个空壳语言，加固 CI/Release 工作流（`Quality & Lint`、MSRV 1.92、Linux 符号 strip、AppStream metainfo）；彻底移除 `impl DerefMut for Tab` 改为显式事务 API，并完成 7 组巨型文件模块化拆分（对外路径 100% 兼容）。已通过 GitHub Actions Linux（1782 通过）与 Windows（1783 通过）双平台 CI 验证。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
 
 ## 已具备的能力
 
@@ -27,7 +27,7 @@ MDOxide 是对 [MarkText](https://github.com/marktext/marktext) 编辑体验的 
 - HTML 与 PDF 导出：内嵌中文字体，支持表格、代码块、链接与公式图片
 - 文件树、工作区模式、正则查找替换
 - 修订号驱动编辑器与缓存失效；外部修改只有一个入口
-- 正文、路径、编码与撤销历史统一由 `Document` 持有（`Tab` 委托访问）
+- 正文、路径、编码与撤销历史统一由 `Document` 持有（`Tab` 已移除 `DerefMut`，经由显式事务方法访问）
 - 富 Markdown 块：`<details>/<summary>`、对齐 `<div>`、`kbd/sup/sub`、Mermaid 点击弹窗与完整 gitGraph 属性
 - 渲染视图方向键块导航、预览锁定与 Frontmatter 属性卡片
 - 编辑器/渲染/终端独立字体，支持自定义系统字体与 Nerd Font 字形回退

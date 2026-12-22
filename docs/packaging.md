@@ -28,11 +28,11 @@ mdoxide --version
 
 ## Windows
 
-`installer/windows/mdoxide.nsi` 为 NSIS 脚本，默认安装到 `%ProgramFiles%\MDOxide`（ARM64 为 `%ProgramFiles%\MDOxide ARM64`），创建桌面与开始菜单快捷方式，并注册卸载项。安装位置写入卸载键的 `InstallLocation`；后续安装通过 `InstallDirRegKey` 读取并记住自定义目录（旧版本无 `InstallLocation` 时从 `UninstallString` 推导），升级时清理旧目录旧文件。`/DVERSION` 为必填参数。
+`installer/windows/mdoxide.nsi` 为 NSIS 脚本，默认安装到 `%ProgramFiles%\MDOxide`（ARM64 为 `%ProgramFiles%\MDOxide ARM64`），创建全用户（`all`）桌面与开始菜单快捷方式，并注册双引号卸载项与安装元信息。安装位置写入卸载键的 `InstallLocation`；`.onInit` 通过 `SetRegView 64` 优先并回退 `SetRegView 32`（`WOW6432Node`）读取旧目录（无 `InstallLocation` 时从 `UninstallString` 推导），升级时检测运行占锁并清理旧目录、旧 `current` 快捷方式与 32 位旧卸载键。`/DVERSION` 为必填参数。
 
 ```powershell
 cargo build --release --locked
-makensis /DVERSION=0.9.2 installer/windows/mdoxide.nsi
+makensis /DVERSION=0.9.5 installer/windows/mdoxide.nsi
 ```
 
 ## GitHub Actions
@@ -40,14 +40,15 @@ makensis /DVERSION=0.9.2 installer/windows/mdoxide.nsi
 打 tag 触发 `.github/workflows/release.yml`：
 
 ```bash
-git tag v0.9.2 && git push origin v0.9.2
+git tag v0.9.5 && git push origin v0.9.5
 ```
 
 流程：
 1. `version-check` 校验 tag（去掉 `v`）与 `Cargo.toml` 的 `version` 一致，不一致直接失败
-2. Ubuntu 22.04 构建 release，生成 DEB + RPM
-3. Windows 构建 release，调用 makensis 生成安装包（版本取校验后的 `Cargo.toml` 版本）
-4. 发布前校验 DEB 的 `Version`、RPM 的 `%{VERSION}` 与 Windows 安装包文件名均等于该版本；随后将全部产物作为 Release 附件上传
+2. `test-gate` 在 Linux 执行 `cargo test --locked -- --test-threads=1`
+3. Ubuntu（x86_64 / aarch64）启用 `CARGO_PROFILE_RELEASE_STRIP=symbols` 构建 release，生成含 AppStream metainfo 的 DEB + RPM（`cargo deb --no-build --no-strip` 与 `cargo generate-rpm`）
+4. Windows（x64 / arm64）构建 release，调用 makensis 生成安装包（版本取校验后的 `Cargo.toml` 版本）
+5. 发布前使用 `shopt -s nullglob` 断言 DEB/RPM 各恰好 2 个，并校验 DEB 的 `Version`、RPM 的 `%{VERSION}` 与 Windows 安装包文件名均等于该版本；随后生成 `checksums.txt` 并将全部产物作为 Release 附件上传
 
 > 签名（Windows Authenticode / RPM GPG）尚未接入；M5 收尾时补。
 

@@ -10,7 +10,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Status
 
-**v0.9.2 released.** Syncs upstream Ferrite `0.3.2-experimental` #207 (crash-safe temp-file replacement saves, `ReplaceFileW` on Windows preserving ACLs/attributes/alternate data streams, temp-file recovery when a replace loses the target, symlink-chain resolution, and workspace watcher filtering of save temp files) and #193 parser regression tests; fixes the Linux CI `exit code 137` by signalling child process groups through libc `kill(2)` with invalid-pid guards; and completes dependency-cleanup phase 1 (removes unused `krilla-svg` and `poll-promise`, disables `comrak` default features, replaces `palette` with an in-tree OKLCH→sRGB conversion). Earlier releases fixed all 17 code-review findings and isolated test config directories. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
+**v0.9.5 released.** Completes the full-repo v0.9.2 audit remediation (Phases 1–4, PR #11): eliminates verified UTF-8/indexing panics and Mermaid/Vim/IME/view bounds bugs; hardens HTML/PDF export (layered trust roots, magic-byte image checks, AST-stage math, URL allowlist), single-instance IPC (256-bit random token), updater URLs, terminal layout validation, save/recovery state machine, i18n (`scripts/check_i18n.py`), and Windows NSIS upgrades; adds bounded LRU caches across editor/images/PDF/math/Mermaid, eliminates all 4 font `Box::leak` sites via `Arc<FontData>`, caches HarfRust `ShaperData`, and moves search/PDF/pipeline I/O off the UI thread; removes dead code and 5 stub locales, hardens CI/release workflows (`Quality & Lint`, MSRV 1.92, stripped Linux packages, AppStream metainfo), removes `impl DerefMut for Tab` in favor of explicit transaction APIs, and splits 7 monolithic modules while preserving public paths. Verified across Linux (`1782` passed) and Windows (`1783` passed) in GitHub Actions CI. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
 
 ## What works today
 
@@ -27,7 +27,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 - HTML and PDF export with embedded CJK fonts, tables, code blocks, links, and formula images
 - File tree, workspace mode, find & replace (regex)
 - Revision-driven editor/cache invalidation; one external-change entry point
-- Single `Document` owner for body, path, encoding and undo history (`Tab` delegates to it)
+- Single `Document` owner for body, path, encoding and undo history (`Tab` exposes explicit transaction methods with `DerefMut` removed)
 - Rich Markdown blocks: `<details>/<summary>`, aligned `<div>`, `kbd`/`sup`/`sub`, click-to-open Mermaid popup, full gitGraph attributes
 - Rendered-view keyboard navigation, preview lock and frontmatter property cards
 - Independent editor/rendered/terminal fonts, including custom system fonts and Nerd Font glyph fallback
