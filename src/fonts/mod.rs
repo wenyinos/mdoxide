@@ -727,7 +727,9 @@ mod tests {
 
         let prop = fonts.families.get(&FontFamily::Proportional).unwrap();
         assert_eq!(prop.first().map(String::as_str), Some(FONT_INTER));
-        assert_eq!(prop.get(1).map(String::as_str), Some(FONT_JETBRAINS));
+        // egui_phosphor::add_to_fonts inserts "phosphor" right after the primary font.
+        assert_eq!(prop.get(1).map(String::as_str), Some("phosphor"));
+        assert_eq!(prop.get(2).map(String::as_str), Some(FONT_JETBRAINS));
         assert!(!prop.iter().any(|name| name == "Ubuntu-Light"));
 
         let mono = fonts.families.get(&FontFamily::Monospace).unwrap();

@@ -1520,7 +1520,7 @@ enabled = true
 
     #[test]
     fn test_tree_max_depth_guard() {
-        // Build deeply nested JSON exceeding MAX_TREE_DEPTH
+        // 1. Deep JSON exceeding serde_json's recursion limit must fail cleanly without stack overflow.
         let depth = MAX_TREE_DEPTH + 16;
         let mut json = String::new();
         for _ in 0..depth {
@@ -1530,8 +1530,17 @@ enabled = true
         for _ in 0..depth {
             json.push('}');
         }
+        assert!(
+            parse_json(&json).is_err(),
+            "JSON deeper than MAX_TREE_DEPTH should be rejected safely"
+        );
 
-        let tree = parse_json(&json).expect("deep JSON should parse without stack overflow");
+        // 2. json_to_tree_depth itself must truncate nesting at MAX_TREE_DEPTH.
+        let mut value = serde_json::json!(1);
+        for _ in 0..(MAX_TREE_DEPTH + 8) {
+            value = serde_json::json!({ "a": value });
+        }
+        let tree = json_to_tree(&value);
         let mut cur = &tree;
         let mut observed_depth = 0usize;
         while let TreeNode::Object(obj) = cur {

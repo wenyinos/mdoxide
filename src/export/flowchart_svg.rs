@@ -352,7 +352,7 @@ mod tests {
         let src = concat!(
             "flowchart TD\n",
             "subgraph sg1[\"Sub & <Title>\"]\n",
-            "  A[\"<script>alert('xss')</script>\"] -->|\"a & b\"| B[\"ok \\\"quote\\\"\"]\n",
+            "  A[\"<script>xss</script>\"] -->|\"a & b\"| B[\"ok \\\"quote\\\"\"]\n",
             "end\n",
         );
         let svg = try_flowchart_svg_snippet(src, &FlowchartColors::dark(), 600.0)

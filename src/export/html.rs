@@ -1789,6 +1789,6 @@ mod tests {
             html.contains(r#"href="https://example.com/$x%5E2$""#)
                 || html.contains(r#"href="https://example.com/$x^2$""#)
         );
-        assert_eq!(html.matches("mdoxide-math-inline").count(), 1);
+        assert_eq!(html.matches(r#"class="mdoxide-math-inline""#).count(), 1);
     }
 }
