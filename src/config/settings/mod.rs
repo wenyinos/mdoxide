@@ -742,7 +742,7 @@ impl Default for Settings {
             default_syntax_language: String::new(), // Empty = no default language (auto)
 
             // Maximum Line Width Settings
-            max_line_width: MaxLineWidth::Custom(720), // MarkText-like centered column
+            max_line_width: MaxLineWidth::Auto, // Adaptive centered reading column
 
             // Logging Settings
             log_level: LogLevel::default(), // Default to Warn level
@@ -1915,11 +1915,15 @@ mod tests {
 
     #[test]
     fn test_max_line_width_default() {
-        assert_eq!(MaxLineWidth::default(), MaxLineWidth::Col100);
+        assert_eq!(MaxLineWidth::default(), MaxLineWidth::Auto);
     }
 
     #[test]
     fn test_max_line_width_serialization() {
+        assert_eq!(
+            serde_json::to_string(&MaxLineWidth::Auto).unwrap(),
+            "\"auto\""
+        );
         assert_eq!(
             serde_json::to_string(&MaxLineWidth::Off).unwrap(),
             "\"off\""
@@ -1944,6 +1948,10 @@ mod tests {
 
     #[test]
     fn test_max_line_width_deserialization() {
+        assert_eq!(
+            serde_json::from_str::<MaxLineWidth>("\"auto\"").unwrap(),
+            MaxLineWidth::Auto
+        );
         assert_eq!(
             serde_json::from_str::<MaxLineWidth>("\"off\"").unwrap(),
             MaxLineWidth::Off
@@ -1995,16 +2003,42 @@ mod tests {
     #[test]
     fn test_settings_max_line_width_default() {
         let settings = Settings::default();
-        // MarkText-style centered column (720 px) instead of full-width text.
-        assert_eq!(settings.max_line_width, MaxLineWidth::Custom(720));
+        // Adaptive centered reading column instead of a fixed 720 px column.
+        assert_eq!(settings.max_line_width, MaxLineWidth::Auto);
     }
 
     #[test]
     fn test_settings_backward_compatibility_max_line_width() {
-        // Old JSON without max_line_width keeps the MarkText-style default.
+        // Old JSON without max_line_width keeps the adaptive default.
         let json = r#"{"theme": "dark"}"#;
         let settings: Settings = serde_json::from_str(json).unwrap();
-        assert_eq!(settings.max_line_width, MaxLineWidth::Custom(720));
+        assert_eq!(settings.max_line_width, MaxLineWidth::Auto);
+    }
+
+    #[test]
+    fn test_max_line_width_auto_resolution() {
+        let char_width = 10.0;
+        // Narrow viewport: clamps to the 720 px lower bound.
+        assert_eq!(
+            MaxLineWidth::Auto.resolve_width(800.0, char_width),
+            Some(720.0)
+        );
+        // Typical viewport: 70% of available width.
+        assert_eq!(
+            MaxLineWidth::Auto.resolve_width(1400.0, char_width),
+            Some(980.0)
+        );
+        // Wide viewport: clamps to the 1200 px upper bound.
+        assert_eq!(
+            MaxLineWidth::Auto.resolve_width(2560.0, char_width),
+            Some(1200.0)
+        );
+        // Fixed presets keep their pixel width.
+        assert_eq!(
+            MaxLineWidth::Col100.resolve_width(2560.0, char_width),
+            Some(1000.0)
+        );
+        assert_eq!(MaxLineWidth::Off.resolve_width(2560.0, char_width), None);
     }
 
     #[test]

@@ -1092,34 +1092,29 @@ impl<'a> MarkdownEditor<'a> {
         // Collect line mappings during render for scroll sync
         let mut line_mappings: Vec<LineMapping> = Vec::new();
 
-        // Calculate content width and centering margin
-        // Both Zen mode and non-zen mode use max_line_width setting
-        // Zen mode: centers content; Non-zen mode: left-aligned
+        // Calculate content width and centering margin.
+        // A configured max line width behaves as a centered reading column in
+        // every mode, not as a left-pinned block outside Zen mode.
         let char_width = self.font_size * 0.6; // Approximate average character width
         let outer_available_width = ui.available_width();
 
-        let (content_margin, effective_content_width) =
-            if let Some(max_width_px) = self.max_line_width.to_pixels(char_width) {
-                // max_line_width is set - constrain width
-                // Cap to available width to prevent overflow
-                let effective_width = max_width_px.min(outer_available_width);
-
-                if self.zen_mode {
-                    // Zen mode: center the content
-                    let margin = if outer_available_width > effective_width {
-                        (outer_available_width - effective_width) / 2.0
-                    } else {
-                        0.0
-                    };
-                    (margin, Some(effective_width))
-                } else {
-                    // Non-zen mode: left-aligned (no margin)
-                    (0.0, Some(effective_width))
-                }
+        let (content_margin, effective_content_width) = if let Some(max_width_px) = self
+            .max_line_width
+            .resolve_width(outer_available_width, char_width)
+        {
+            // max_line_width is set - constrain width
+            // Cap to available width to prevent overflow
+            let effective_width = max_width_px.min(outer_available_width);
+            let margin = if outer_available_width > effective_width {
+                (outer_available_width - effective_width) / 2.0
             } else {
-                // No max_line_width set - use full available width, no centering
-                (0.0, None)
+                0.0
             };
+            (margin, Some(effective_width))
+        } else {
+            // No max_line_width set - use full available width, no centering
+            (0.0, None)
+        };
 
         // â”€â”€ Viewport culling state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         let culling_id = id.with("viewport_culling");

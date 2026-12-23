@@ -602,28 +602,27 @@ impl<'a> EditorWidget<'a> {
         // Apply max line width setting (convert character count to pixels)
         // Use approximate character width based on font size
         let char_width = self.font_size * 0.6; // Approximate average character width
-        let max_wrap_width_px = self.max_line_width.to_pixels(char_width);
+        let available_width = ui.available_width();
+        let max_wrap_width_px = self
+            .max_line_width
+            .resolve_width(available_width, char_width);
         debug!(
-            "MDOxideEditor max_line_width setting: {:?} -> {:?}px (char_width={:.1})",
-            self.max_line_width, max_wrap_width_px, char_width
+            "MDOxideEditor max_line_width setting: {:?} -> {:?}px (available={:.1}, char_width={:.1})",
+            self.max_line_width, max_wrap_width_px, available_width, char_width
         );
         editor.set_max_wrap_width(max_wrap_width_px);
 
-        // Calculate centering offset for Zen Mode
-        // When zen_mode is enabled and we have a max width, center the content
-        let available_width = ui.available_width();
-        let content_offset_x = if self.zen_mode {
-            if let Some(max_width) = max_wrap_width_px {
-                // Center the content: (available - content_width) / 2
-                let margin = (available_width - max_width).max(0.0) / 2.0;
-                debug!(
-                    "Zen mode centering: available={:.1}, max_width={:.1}, margin={:.1}",
-                    available_width, max_width, margin
-                );
-                margin
-            } else {
-                0.0
-            }
+        // Calculate centering offset for the reading column.
+        // Any resolved max width (Auto, Custom or ColN) is centered in both
+        // normal and Zen mode; only `Off` leaves the content left-aligned.
+        let content_offset_x = if let Some(max_width) = max_wrap_width_px {
+            // Center the content: (available - content_width) / 2
+            let margin = (available_width - max_width).max(0.0) / 2.0;
+            debug!(
+                "Content centering: zen={}, available={:.1}, max_width={:.1}, margin={:.1}",
+                self.zen_mode, available_width, max_width, margin
+            );
+            margin
         } else {
             0.0
         };

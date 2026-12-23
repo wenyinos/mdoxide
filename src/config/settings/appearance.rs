@@ -329,13 +329,15 @@ impl HeaderSpacing {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum MaxLineWidth {
+    /// Adaptive width: 70% of the available viewport, clamped to 720-1200 px
+    #[default]
+    Auto,
     /// No width limit
     Off,
     /// 80 characters (traditional terminal width)
     #[serde(rename = "80")]
     Col80,
-    /// 100 characters (comfortable reading width) - default
-    #[default]
+    /// 100 characters (comfortable reading width)
     #[serde(rename = "100")]
     Col100,
     /// 120 characters (wide monitors)
@@ -347,9 +349,17 @@ pub enum MaxLineWidth {
 }
 
 impl MaxLineWidth {
+    /// Minimum column width used by [`MaxLineWidth::Auto`].
+    pub const MIN_AUTO_WIDTH: f32 = 720.0;
+    /// Maximum column width used by [`MaxLineWidth::Auto`].
+    pub const MAX_AUTO_WIDTH: f32 = 1200.0;
+    /// Fraction of the available viewport used by [`MaxLineWidth::Auto`].
+    const AUTO_WIDTH_RATIO: f32 = 0.7;
+
     /// Get the display name for UI.
     pub fn display_name(&self) -> &'static str {
         match self {
+            MaxLineWidth::Auto => "Auto",
             MaxLineWidth::Off => "Off",
             MaxLineWidth::Col80 => "80 characters",
             MaxLineWidth::Col100 => "100 characters",
@@ -361,6 +371,7 @@ impl MaxLineWidth {
     /// Get a description of the setting.
     pub fn description(&self) -> &'static str {
         match self {
+            MaxLineWidth::Auto => "70% of window width (720-1200 px)",
             MaxLineWidth::Off => "No width limit",
             MaxLineWidth::Col80 => "Traditional terminal width",
             MaxLineWidth::Col100 => "Comfortable reading width",
@@ -372,6 +383,7 @@ impl MaxLineWidth {
     /// Get all preset width options (excludes Custom).
     pub fn presets() -> &'static [MaxLineWidth] {
         &[
+            MaxLineWidth::Auto,
             MaxLineWidth::Off,
             MaxLineWidth::Col80,
             MaxLineWidth::Col100,
@@ -379,12 +391,26 @@ impl MaxLineWidth {
         ]
     }
 
+    /// Resolve the column width for a given viewport.
+    ///
+    /// `Auto` scales with the viewport (70%, clamped to 720-1200 px); all other
+    /// variants return their fixed width. Returns `None` for `Off` (no limit).
+    pub fn resolve_width(&self, available_width: f32, char_width: f32) -> Option<f32> {
+        match self {
+            MaxLineWidth::Auto => Some(
+                (available_width * Self::AUTO_WIDTH_RATIO)
+                    .clamp(Self::MIN_AUTO_WIDTH, Self::MAX_AUTO_WIDTH),
+            ),
+            other => other.to_pixels(char_width),
+        }
+    }
+
     /// Convert to pixel width given a font's approximate character width.
     ///
-    /// Returns `None` for `Off` (no limit).
+    /// Returns `None` for `Off` (no limit) and `Auto` (viewport-dependent).
     pub fn to_pixels(&self, char_width: f32) -> Option<f32> {
         match self {
-            MaxLineWidth::Off => None,
+            MaxLineWidth::Auto | MaxLineWidth::Off => None,
             MaxLineWidth::Col80 => Some(char_width * 80.0),
             MaxLineWidth::Col100 => Some(char_width * 100.0),
             MaxLineWidth::Col120 => Some(char_width * 120.0),

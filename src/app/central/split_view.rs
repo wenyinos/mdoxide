@@ -598,35 +598,22 @@ impl MDOxideApp {
                 egui::Sense::click_and_drag(),
             );
 
-            // Draw splitter visual
-            let is_dark = ui.visuals().dark_mode;
-            let splitter_color = if splitter_response.hovered() || splitter_response.dragged() {
-                if is_dark {
+            // The splitter stays invisible at rest; show a subtle guide line only
+            // while hovering or dragging so no dark bar divides the two panes.
+            if splitter_response.hovered() || splitter_response.dragged() {
+                let is_dark = ui.visuals().dark_mode;
+                let guide_color = if is_dark {
                     egui::Color32::from_rgb(100, 100, 120)
                 } else {
                     egui::Color32::from_rgb(140, 140, 160)
-                }
-            } else if is_dark {
-                egui::Color32::from_rgb(60, 60, 70)
-            } else {
-                egui::Color32::from_rgb(180, 180, 190)
-            };
-
-            ui.painter().rect_filled(splitter_rect, 0.0, splitter_color);
-
-            // Draw grip lines in the center
-            let grip_color = if is_dark {
-                egui::Color32::from_rgb(120, 120, 140)
-            } else {
-                egui::Color32::from_rgb(100, 100, 120)
-            };
-            let center_x = splitter_rect.center().x;
-            let center_y = splitter_rect.center().y;
-            for i in -2..=2 {
-                let y = center_y + (i as f32) * 6.0;
+                };
+                let center_x = splitter_rect.center().x;
                 ui.painter().line_segment(
-                    [egui::pos2(center_x - 2.0, y), egui::pos2(center_x + 2.0, y)],
-                    egui::Stroke::new(1.0, grip_color),
+                    [
+                        egui::pos2(center_x, splitter_rect.min.y),
+                        egui::pos2(center_x, splitter_rect.max.y),
+                    ],
+                    egui::Stroke::new(1.0, guide_color),
                 );
             }
 

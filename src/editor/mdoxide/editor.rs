@@ -207,10 +207,11 @@ pub struct MDOxideEditor {
     /// Whether to show line numbers in the gutter.
     pub(crate) show_line_numbers: bool,
     // ─────────────────────────────────────────────────────────────────────────
-    // Content Centering (Zen Mode)
+    // Content Centering (Reading Column)
     // ─────────────────────────────────────────────────────────────────────────
     /// Horizontal offset for centering content (used in Zen Mode).
-    /// When non-zero, text is rendered starting at text_start_x + content_offset_x.
+    /// When non-zero, the gutter and text are rendered with this horizontal offset,
+    /// centering the reading column.
     pub(crate) content_offset_x: f32,
     // ─────────────────────────────────────────────────────────────────────────
     // Auto-Close Brackets
@@ -1058,11 +1059,16 @@ impl MDOxideEditor {
         let gutter_bg_color = ui.visuals().extreme_bg_color;
         let separator_color = ui.visuals().widgets.noninteractive.bg_stroke.color;
 
-        // Draw gutter background and separator (only if gutter has content)
+        // Draw gutter background and separator (only if gutter has content).
+        // The gutter rides along with the centered reading column.
         if gutter_width > 0.0 {
+            let gutter_rect = egui::Rect::from_min_size(
+                rect.min + Vec2::new(self.content_offset_x, 0.0),
+                Vec2::new(gutter_width, rect.height()),
+            );
             gutter::render_gutter_background(
                 &painter,
-                rect,
+                gutter_rect,
                 gutter_width,
                 gutter_bg_color,
                 separator_color,
@@ -1070,7 +1076,7 @@ impl MDOxideEditor {
         }
 
         // Render visible lines
-        // Add content_offset_x for centering (Zen Mode)
+        // Add content_offset_x for centering the reading column
         let text_start_x = rect.min.x + gutter_width + gutter_padding + self.content_offset_x;
 
         // Track max line width for horizontal scrollbar (only when word wrap is off)
@@ -1153,7 +1159,7 @@ impl MDOxideEditor {
                 if let Some(region) = self.fold_state.region_at_line(line_idx) {
                     gutter::render_fold_indicator(
                         &painter,
-                        rect.min.x + 2.0, // Left edge of gutter
+                        rect.min.x + self.content_offset_x + 2.0, // Left edge of gutter
                         y,
                         line_height,
                         region.collapsed,
@@ -1166,9 +1172,9 @@ impl MDOxideEditor {
             // Line numbers are right-aligned, offset by fold indicator width if fold indicators are shown
             if self.show_line_numbers {
                 let line_num_x = if self.show_fold_indicators {
-                    rect.min.x + gutter::FOLD_INDICATOR_WIDTH
+                    rect.min.x + self.content_offset_x + gutter::FOLD_INDICATOR_WIDTH
                 } else {
-                    rect.min.x
+                    rect.min.x + self.content_offset_x
                 };
                 let line_num_width = if self.show_fold_indicators {
                     gutter_width - gutter::FOLD_INDICATOR_WIDTH - 4.0
@@ -1544,12 +1550,15 @@ impl MDOxideEditor {
         // from clicks), so interact_pointer_pos() at that moment is NOT the original click
         // position. We need to capture the position when the button first goes down.
 
-        // Pre-calculate fold indicator area boundary for click detection
-        let fold_indicator_area_end = rect.min.x + gutter::FOLD_INDICATOR_WIDTH;
+        // Pre-calculate fold indicator area boundaries for click detection
+        let fold_indicator_area_start = rect.min.x + self.content_offset_x;
+        let fold_indicator_area_end = fold_indicator_area_start + gutter::FOLD_INDICATOR_WIDTH;
 
         // Helper to check if a position is in the fold indicator area
         let is_in_fold_indicator_area = |pos: egui::Pos2| -> bool {
-            self.show_fold_indicators && pos.x < fold_indicator_area_end
+            self.show_fold_indicators
+                && pos.x >= fold_indicator_area_start
+                && pos.x < fold_indicator_area_end
         };
 
         // Step 1: Capture the initial press position (before egui decides if it's a drag)
@@ -1626,10 +1635,10 @@ impl MDOxideEditor {
 
             if let Some(pos) = response.interact_pointer_pos() {
                 // Check if click is in the fold indicator area (left side of gutter)
-                // Note: fold_indicator_area_end is already defined above
+                // Note: fold indicator area bounds are already defined above
                 let mut handled_fold_click = false;
 
-                if self.show_fold_indicators && pos.x < fold_indicator_area_end {
+                if is_in_fold_indicator_area(pos) {
                     // Click is in the fold indicator area - check if there's a fold on this line
                     let clicked_line = self.y_to_line(pos.y, rect.min.y, total_lines);
                     log::debug!(
@@ -2200,7 +2209,7 @@ impl MDOxideEditor {
                 response.id.with("v_scrollbar"),
                 rect,
                 true, // vertical
-                gutter_width + gutter_padding,
+                gutter_width + gutter_padding + self.content_offset_x,
                 viewport_height,
                 scrollbar_height,
                 self.view.current_scroll_y(),
@@ -2223,7 +2232,7 @@ impl MDOxideEditor {
                 response.id.with("h_scrollbar"),
                 rect,
                 false, // horizontal
-                gutter_width + gutter_padding,
+                gutter_width + gutter_padding + self.content_offset_x,
                 text_viewport_width,
                 max_line_width,
                 self.view.horizontal_scroll(),
@@ -2411,10 +2420,10 @@ impl MDOxideEditor {
         self.max_wrap_width
     }
 
-    /// Sets the horizontal offset for centering content (used in Zen Mode).
+    /// Sets the horizontal offset for centering the reading column.
     ///
-    /// When set to a positive value, text is rendered starting at
-    /// text_start_x + content_offset_x, effectively centering the content.
+    /// When set to a positive value, the gutter and text are shifted right by
+    /// `content_offset_x`, effectively centering the content.
     ///
     /// # Arguments
     /// * `offset` - Horizontal offset in pixels (0.0 for no centering)

@@ -4,7 +4,7 @@
 //! platform-specific directories with robust error handling and
 //! graceful fallback to defaults.
 
-use crate::config::{Language, Settings};
+use crate::config::{Language, MaxLineWidth, Settings};
 use crate::error::{Error, Result, ResultExt};
 use log::{debug, info, warn};
 use std::fs;
@@ -249,6 +249,15 @@ fn load_config_internal() -> Result<Settings> {
             });
         }
     };
+
+    // Migrate the old built-in default (a fixed 720 px reading column) to the
+    // adaptive column. Users can still pin an explicit width in settings.
+    if settings.max_line_width == MaxLineWidth::Custom(720) {
+        settings.max_line_width = MaxLineWidth::Auto;
+        if let Err(e) = save_config(&settings) {
+            warn!("Failed to persist max line width migration: {}", e);
+        }
+    }
 
     // Follow the system locale until the user explicitly picks a language.
     if !settings.language_explicit {
