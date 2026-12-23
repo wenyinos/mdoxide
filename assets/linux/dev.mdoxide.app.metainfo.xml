@@ -44,6 +44,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.9.6" date="2026-12-23" type="stable">
+      <description>
+        <p>Restores centered reading columns in Raw and Rendered views, adds an adaptive line width (70% of the viewport, 720-1200 px) as the default, and removes the dark split-view divider.</p>
+      </description>
+    </release>
     <release version="0.9.5" date="2026-12-22" type="stable">
       <description>
         <p>Full-repo v0.9.2 audit remediation (Phases 1-4): UTF-8 and bounds safety fixes, HTML/PDF/IPC/update/terminal security hardening, bounded LRU caches and zero font Box::leak, dead-code and locale cleanup, Document DerefMut removal, modular refactoring, and hardened CI/release workflows.</p>

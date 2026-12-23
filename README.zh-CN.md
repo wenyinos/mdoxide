@@ -10,7 +10,7 @@ MDOxide 是对 [MarkText](https://github.com/marktext/marktext) 编辑体验的 
 
 ## 当前状态
 
-**v0.9.5 已发布。** 完成基于 `v0.9.2` 的全仓代码审查与优化整改（Phase 1–4，PR #11）：清零已核实 UTF-8/索引越界崩溃与 Mermaid/Vim/IME/折行边界缺陷；加固 HTML/PDF 导出（分层信任根、位图魔数校验、AST 阶段数学渲染、URL 白名单）、单实例 IPC（256-bit 随机 token）、更新器 URL、终端布局校验、保存恢复状态机、i18n（`scripts/check_i18n.py`）与 Windows NSIS 升级逻辑；为编辑器/图片/PDF/数学/Mermaid 建立有界 LRU 缓存，清零字体全部 4 处 `Box::leak` 并缓存 `ShaperData`，后台化搜索/PDF/流水线 I/O；清理死代码与 5 个空壳语言，加固 CI/Release 工作流（`Quality & Lint`、MSRV 1.92、Linux 符号 strip、AppStream metainfo）；彻底移除 `impl DerefMut for Tab` 改为显式事务 API，并完成 7 组巨型文件模块化拆分（对外路径 100% 兼容）。已通过 GitHub Actions Linux（1782 通过）与 Windows（1783 通过）双平台 CI 验证。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
+**v0.9.6 已发布。** 修复 R（源码）与 V（渲染）模式正文长期固定靠左的问题：两种模式现均在视口内居中阅读栏，行号栏、折叠标记与滚动条随正文列同步移动；最大行宽新增 `Auto` 自适应选项并设为默认（可用宽度的 70%，限制 720–1200px），旧配置的固定 720px 会自动迁移；S（分屏）模式移除中间深色分隔条，仅在悬停/拖动时显示 1px 细线。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
 
 ## 已具备的能力
 
