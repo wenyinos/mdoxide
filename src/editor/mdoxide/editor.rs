@@ -1554,9 +1554,11 @@ impl MDOxideEditor {
         let fold_indicator_area_start = rect.min.x + self.content_offset_x;
         let fold_indicator_area_end = fold_indicator_area_start + gutter::FOLD_INDICATOR_WIDTH;
 
-        // Helper to check if a position is in the fold indicator area
-        let is_in_fold_indicator_area = |pos: egui::Pos2| -> bool {
-            self.show_fold_indicators
+        // Helper to check if a position is in the fold indicator area.
+        // Capture the flag by value so the closure never borrows `self`.
+        let show_fold_indicators = self.show_fold_indicators;
+        let is_in_fold_indicator_area = move |pos: egui::Pos2| -> bool {
+            show_fold_indicators
                 && pos.x >= fold_indicator_area_start
                 && pos.x < fold_indicator_area_end
         };
