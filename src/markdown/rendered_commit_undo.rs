@@ -74,10 +74,11 @@ where
 /// Drain queued commits for this frame (empty if rendered editor did not run).
 pub fn take_pending_commits(ctx: &egui::Context) -> Vec<PendingRenderedCommitUndo> {
     ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<RenderedCommitUndoFrame>(frame_id())
-            .pending
-            .drain(..)
-            .collect()
+        std::mem::take(
+            &mut d
+                .get_temp_mut_or_default::<RenderedCommitUndoFrame>(frame_id())
+                .pending,
+        )
     })
 }
 

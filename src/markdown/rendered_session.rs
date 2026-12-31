@@ -157,10 +157,7 @@ impl RenderedEditSession {
         }
         if self.active == Some(block) {
             log::trace!("RenderedEditSession: re-activate same block {:?}", block);
-            let state = self
-                .blocks
-                .entry(block)
-                .or_insert_with(BlockEditState::default);
+            let state = self.blocks.entry(block).or_default();
             state.pending_activation = Some(activation);
             return;
         }
@@ -172,10 +169,7 @@ impl RenderedEditSession {
         );
         self.close_active(CommitPolicy::SaveIfDirty, commit_fn);
         self.active = Some(block);
-        let state = self
-            .blocks
-            .entry(block)
-            .or_insert_with(BlockEditState::default);
+        let state = self.blocks.entry(block).or_default();
         state.pending_activation = Some(activation);
     }
 
@@ -215,10 +209,7 @@ impl RenderedEditSession {
 
     /// Update buffer text without writing source (marks dirty).
     pub fn on_text_changed(&mut self, block: BlockRef, new_text: String) {
-        let state = self
-            .blocks
-            .entry(block)
-            .or_insert_with(BlockEditState::default);
+        let state = self.blocks.entry(block).or_default();
         if state.text != new_text {
             log::trace!("RenderedEditSession: text changed block {:?}", block);
         }
@@ -268,10 +259,7 @@ impl RenderedEditSession {
 
     /// Ensure formatted block exists in display mode (not raw TextEdit).
     pub fn open_formatted_display(&mut self, block: BlockRef) {
-        let state = self
-            .blocks
-            .entry(block)
-            .or_insert_with(BlockEditState::default);
+        let state = self.blocks.entry(block).or_default();
         state.formatted_editing = false;
     }
 }
@@ -311,10 +299,7 @@ impl RenderedEditSession {
         }
         if self.active == Some(block) {
             log::trace!("RenderedEditSession: re-activate same block {:?}", block);
-            let state = self
-                .blocks
-                .entry(block)
-                .or_insert_with(BlockEditState::default);
+            let state = self.blocks.entry(block).or_default();
             state.pending_activation = Some(activation);
             return;
         }

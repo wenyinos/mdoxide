@@ -768,12 +768,11 @@ impl<'a> TreeViewer<'a> {
                     })
                     .inner
                     .clicked()
+                    && self.state.cached_tree.is_some()
                 {
-                    if self.state.cached_tree.is_some() {
-                        let tree = self.state.cached_tree.take().unwrap();
-                        self.state.collapse_all(&tree);
-                        self.state.cached_tree = Some(tree);
-                    }
+                    let tree = self.state.cached_tree.take().unwrap();
+                    self.state.collapse_all(&tree);
+                    self.state.cached_tree = Some(tree);
                 }
             }
 

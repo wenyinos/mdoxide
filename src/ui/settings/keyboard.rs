@@ -20,10 +20,10 @@ impl SettingsPanel {
                     .hint_text(t!("settings.keyboard.search_hint"))
                     .desired_width(200.0),
             );
-            if !self.keyboard_filter.is_empty() {
-                if ui.small_button(phosphor_rich_text(X, 12.0)).clicked() {
-                    self.keyboard_filter.clear();
-                }
+            if !self.keyboard_filter.is_empty()
+                && ui.small_button(phosphor_rich_text(X, 12.0)).clicked()
+            {
+                self.keyboard_filter.clear();
             }
         });
 
@@ -100,12 +100,9 @@ impl SettingsPanel {
                     if ui.button(t!("settings.keyboard.cancel")).clicked() {
                         cancel_capture = true;
                     }
-                    if has_key {
-                        if ui.button(t!("settings.keyboard.apply")).clicked() {
-                            if let Some(key) = capture_key {
-                                apply_capture =
-                                    Some((capture_cmd, KeyBinding::new(capture_mods, key)));
-                            }
+                    if has_key && ui.button(t!("settings.keyboard.apply")).clicked() {
+                        if let Some(key) = capture_key {
+                            apply_capture = Some((capture_cmd, KeyBinding::new(capture_mods, key)));
                         }
                     }
                 });
@@ -248,15 +245,14 @@ impl SettingsPanel {
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             // Reset button (only if custom)
-                            if is_custom {
-                                if ui
+                            if is_custom
+                                && ui
                                     .small_button("↺")
                                     .on_hover_text(t!("settings.keyboard.reset_default"))
                                     .clicked()
-                                {
-                                    settings.keyboard_shortcuts.reset(*cmd);
-                                    changed = true;
-                                }
+                            {
+                                settings.keyboard_shortcuts.reset(*cmd);
+                                changed = true;
                             }
 
                             // Binding button

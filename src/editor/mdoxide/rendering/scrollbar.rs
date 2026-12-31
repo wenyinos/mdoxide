@@ -9,6 +9,7 @@ use egui::Sense;
 /// - Smooth fade in/out animations
 /// - Fades out completely when mouse leaves the editor area
 /// - Proper colors from theme
+#[allow(clippy::too_many_arguments)]
 pub(in crate::editor::mdoxide) fn render_scrollbar<F>(
     ui: &mut egui::Ui,
     painter: &egui::Painter,

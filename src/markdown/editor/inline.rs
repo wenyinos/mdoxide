@@ -1096,7 +1096,7 @@ pub(super) fn render_wikilink(
     // the parent paragraph's ui.interact() call swallows Label::clicked().
     let (primary_released, pointer_pos) =
         ui.input(|i| (i.pointer.primary_released(), i.pointer.interact_pos()));
-    let was_clicked = primary_released && pointer_pos.map_or(false, |pos| link_rect.contains(pos));
+    let was_clicked = primary_released && pointer_pos.is_some_and(|pos| link_rect.contains(pos));
 
     // Tooltip showing the target and status
     let tooltip = if !target_exists {

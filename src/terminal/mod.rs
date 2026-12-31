@@ -26,6 +26,22 @@ pub use sound::{play_notification, SoundNotifier};
 pub use theme::TerminalTheme;
 pub use widget::TerminalWidget;
 
+/// Terminal tab title entry:
+/// `(index, title, git_branch, status, long_running, is_active, is_waiting_for_input)`.
+pub type TerminalTitleEntry = (
+    usize,
+    String,
+    Option<String>,
+    TerminalStatus,
+    bool,
+    bool,
+    bool,
+);
+
+/// Loaded workspace tab entry:
+/// `(layout, title, pending_split, size)`.
+pub type LoadedWorkspaceTab = (TerminalLayout, String, Option<(f32, f32)>, (f32, f32));
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TerminalStatus {
     Idle,
@@ -191,12 +207,10 @@ impl Terminal {
     pub fn on_file_changed(&mut self, path: &std::path::Path) {
         if let (Some(watched), Some(command)) = (&self.watched_path, &self.watch_command) {
             // Check if path is same or inside watched directory
-            if path.starts_with(watched) {
-                if self.is_waiting_for_input {
-                    let cmd = command.clone();
-                    self.write_str(&cmd);
-                    self.write_str("\n");
-                }
+            if path.starts_with(watched) && self.is_waiting_for_input {
+                let cmd = command.clone();
+                self.write_str(&cmd);
+                self.write_str("\n");
             }
         }
     }
@@ -272,7 +286,7 @@ impl Terminal {
                         self.command_line_buffer.clear();
                     }
                 }
-                b if b >= 0x20 && b < 0x7F => {
+                b if (0x20..0x7F).contains(&b) => {
                     // Printable ASCII
                     self.command_line_buffer.push(byte as char);
                 }
@@ -465,24 +479,21 @@ impl Terminal {
 
         // Check standard prompt characters at end of line
         // Common prompts: >, $, %, #
-        if !matched {
-            if trimmed.ends_with('>')
+        if !matched
+            && (trimmed.ends_with('>')
                 || trimmed.ends_with('$')
                 || trimmed.ends_with('%')
-                || trimmed.ends_with('#')
-            {
-                matched = true;
-            }
+                || trimmed.ends_with('#'))
+        {
+            matched = true;
         }
 
         // Update waiting state
-        if matched {
-            if !self.is_waiting_for_input {
-                self.is_waiting_for_input = true;
-                self.command_start_time = None;
-                // Clear foreground process when prompt returns
-                self.foreground_process = None;
-            }
+        if matched && !self.is_waiting_for_input {
+            self.is_waiting_for_input = true;
+            self.command_start_time = None;
+            // Clear foreground process when prompt returns
+            self.foreground_process = None;
         }
         // Note: We no longer aggressively set is_waiting_for_input = false
         // because that was causing false negatives with Claude Code.
@@ -963,17 +974,7 @@ impl TerminalManager {
 
     /// Get terminal titles for tab display.
     /// Returns: (index, title, git_branch, status, long_running, is_active, is_waiting_for_input)
-    pub fn terminal_titles(
-        &self,
-    ) -> Vec<(
-        usize,
-        String,
-        Option<String>,
-        TerminalStatus,
-        bool,
-        bool,
-        bool,
-    )> {
+    pub fn terminal_titles(&self) -> Vec<TerminalTitleEntry> {
         self.tabs
             .iter()
             .enumerate()
@@ -1269,7 +1270,7 @@ impl TerminalManager {
     pub fn load_workspace(
         &mut self,
         saved: SavedWorkspace,
-    ) -> Result<Vec<(TerminalLayout, String, Option<(f32, f32)>, (f32, f32))>, String> {
+    ) -> Result<Vec<LoadedWorkspaceTab>, String> {
         saved.validate()?;
 
         // Load tabs

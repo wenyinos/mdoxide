@@ -1109,8 +1109,7 @@ impl ViewState {
             rows_before + uncached_lines
         };
 
-        if chars_per_row > 0 {
-            let row_within_line = col / chars_per_row;
+        if let Some(row_within_line) = col.checked_div(chars_per_row) {
             let max_rows = self.get_visual_rows(line);
             total_rows_before + row_within_line.min(max_rows.saturating_sub(1))
         } else {

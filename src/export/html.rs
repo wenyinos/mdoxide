@@ -136,7 +136,7 @@ impl SyntaxHighlighterAdapter for MDOxideHtmlHighlighter<'_> {
             .find_syntax_for_language(lang)
             .unwrap_or_else(|| hi.syntax_set().find_syntax_plain_text());
         let mut hl = HighlightLines::new(syntax, theme);
-        let bg = theme.settings.background.unwrap_or_else(|| SyntectColor {
+        let bg = theme.settings.background.unwrap_or(SyntectColor {
             r: 255,
             g: 255,
             b: 255,
@@ -151,7 +151,7 @@ impl SyntaxHighlighterAdapter for MDOxideHtmlHighlighter<'_> {
                         IncludeBackground::IfDifferent(bg),
                         &mut line_html,
                     )
-                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                    .map_err(|e| io::Error::other(e))?;
                     output.write_all(line_html.as_bytes())?;
                 }
                 Err(_) => {
@@ -169,7 +169,7 @@ impl SyntaxHighlighterAdapter for MDOxideHtmlHighlighter<'_> {
     ) -> io::Result<()> {
         let hi = get_highlighter();
         let theme = hi.get_theme_by_name_or_mode(self.theme_name, self.dark_mode);
-        let colour = theme.settings.background.unwrap_or_else(|| SyntectColor {
+        let colour = theme.settings.background.unwrap_or(SyntectColor {
             r: 255,
             g: 255,
             b: 255,
@@ -1236,6 +1236,7 @@ fn html_escape(s: &str) -> String {
 }
 
 /// Full HTML export used by the Save dialog.
+#[allow(clippy::too_many_arguments)]
 pub fn generate_html_document_export(
     markdown: &str,
     title: Option<&str>,
@@ -1260,6 +1261,7 @@ pub fn generate_html_document_export(
 }
 
 /// Full HTML export with explicit workspace trust root for local image resolution.
+#[allow(clippy::too_many_arguments)]
 pub fn generate_html_document_export_with_workspace(
     markdown: &str,
     title: Option<&str>,
@@ -1700,9 +1702,11 @@ mod tests {
 
     #[test]
     fn sanitizes_custom_css_style_escape_and_attribute_quotes() {
-        let mut opts = HtmlExportOptions::default();
-        opts.custom_css = Some("body { color: red; }</StYlE><script>alert(1)</script>".to_string());
-        opts.self_contained = false;
+        let opts = HtmlExportOptions {
+            custom_css: Some("body { color: red; }</StYlE><script>alert(1)</script>".to_string()),
+            self_contained: false,
+            ..Default::default()
+        };
         let md = "![x](foo%22%20onclick=alert(1))\n\n[lnk](sub/doc.md?a=1#sec)";
         let html = generate_html_document_export(
             md,
@@ -1722,8 +1726,10 @@ mod tests {
 
     #[test]
     fn header_comment_hides_full_path_and_escapes_comment_close() {
-        let mut opts = HtmlExportOptions::default();
-        opts.include_html_comments = true;
+        let mut opts = HtmlExportOptions {
+            include_html_comments: true,
+            ..Default::default()
+        };
         let comment = build_header_comment(&opts, Some(Path::new("/home/user/secret--name-->.md")));
         assert!(!comment.contains("/home/user/"));
         assert!(comment.contains("secret- -name- -&gt;.md"));

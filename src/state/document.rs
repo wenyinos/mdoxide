@@ -157,26 +157,22 @@ impl LoadingProgress {
 }
 
 /// Content state for a tab — either loading in background or fully loaded.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub enum TabContent {
     /// File is being loaded in background thread.
     Loading(LoadingProgress),
     /// Content is fully loaded and ready for editing.
+    #[default]
     Ready,
     /// File loading failed with an error message.
     Error(String),
 }
 
-impl Default for TabContent {
-    fn default() -> Self {
-        TabContent::Ready
-    }
-}
-
 /// The kind of content a tab holds.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum TabKind {
     /// Regular document tab (file editing)
+    #[default]
     Document,
     /// Special non-editable tab (settings, about, etc.)
     Special(SpecialTabKind),
@@ -184,12 +180,6 @@ pub enum TabKind {
     ImageViewer(ImageViewerState),
     /// PDF viewer tab (read-only PDF display with page navigation)
     PdfViewer(PdfViewerState),
-}
-
-impl Default for TabKind {
-    fn default() -> Self {
-        TabKind::Document
-    }
 }
 
 ///

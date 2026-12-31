@@ -7,9 +7,10 @@ use std::collections::VecDeque;
 use unicode_width::UnicodeWidthChar;
 
 /// ANSI color representation supporting 16, 256, and true color modes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Color {
     /// Default terminal color (foreground or background)
+    #[default]
     Default,
     /// Standard 16-color palette (0-15)
     Indexed(u8),
@@ -17,16 +18,10 @@ pub enum Color {
     Rgb(u8, u8, u8),
 }
 
-impl Default for Color {
-    fn default() -> Self {
-        Color::Default
-    }
-}
-
 impl Color {
     /// Convert to egui color with theme awareness.
     pub fn to_egui(
-        &self,
+        self,
         is_foreground: bool,
         ansi_colors: &[eframe::egui::Color32; 16],
         default_fg: eframe::egui::Color32,
@@ -40,8 +35,8 @@ impl Color {
                     eframe::egui::Color32::TRANSPARENT
                 }
             }
-            Color::Indexed(idx) => Self::indexed_to_rgb(*idx, ansi_colors),
-            Color::Rgb(r, g, b) => eframe::egui::Color32::from_rgb(*r, *g, *b),
+            Color::Indexed(idx) => Self::indexed_to_rgb(idx, ansi_colors),
+            Color::Rgb(r, g, b) => eframe::egui::Color32::from_rgb(r, g, b),
         }
     }
 
@@ -499,8 +494,13 @@ impl TerminalScreen {
         if shift < region_len {
             self.cells[top..=bottom].rotate_left(shift);
         }
-        for r in (bottom + 1 - shift)..=bottom {
-            for cell in &mut self.cells[r] {
+        for row in self
+            .cells
+            .iter_mut()
+            .take(bottom + 1)
+            .skip(bottom + 1 - shift)
+        {
+            for cell in row {
                 cell.clear();
             }
         }
@@ -519,8 +519,8 @@ impl TerminalScreen {
         if shift < region_len {
             self.cells[top..=bottom].rotate_right(shift);
         }
-        for r in top..(top + shift) {
-            for cell in &mut self.cells[r] {
+        for row in self.cells.iter_mut().skip(top).take(shift) {
+            for cell in row {
                 cell.clear();
             }
         }
@@ -531,10 +531,9 @@ impl TerminalScreen {
         let row = self.cursor.row as usize;
         let col = self.cursor.col as usize;
         if row < self.cells.len() {
-            for c in col..self.cols as usize {
-                if c < self.cells[row].len() {
-                    self.cells[row][c].clear();
-                }
+            let cols = self.cols as usize;
+            for cell in self.cells[row].iter_mut().take(cols).skip(col) {
+                cell.clear();
             }
         }
     }
@@ -568,8 +567,8 @@ impl TerminalScreen {
         let col = self.cursor.col as usize;
         if row < self.cells.len() && col < self.cells[row].len() && n > 0 {
             let end = col.saturating_add(n as usize).min(self.cells[row].len());
-            for c in col..end {
-                self.cells[row][c].clear();
+            for cell in self.cells[row].iter_mut().take(end).skip(col) {
+                cell.clear();
             }
         }
     }
@@ -620,8 +619,8 @@ impl TerminalScreen {
         if shift < region_len {
             self.cells[row..=bottom].rotate_right(shift);
         }
-        for r in row..(row + shift) {
-            for cell in &mut self.cells[r] {
+        for row_cells in self.cells.iter_mut().skip(row).take(shift) {
+            for cell in row_cells {
                 cell.clear();
             }
         }
@@ -640,8 +639,13 @@ impl TerminalScreen {
         if shift < region_len {
             self.cells[row..=bottom].rotate_left(shift);
         }
-        for r in (bottom + 1 - shift)..=bottom {
-            for cell in &mut self.cells[r] {
+        for row_cells in self
+            .cells
+            .iter_mut()
+            .take(bottom + 1)
+            .skip(bottom + 1 - shift)
+        {
+            for cell in row_cells {
                 cell.clear();
             }
         }
@@ -657,8 +661,8 @@ impl TerminalScreen {
             if shift < len - col {
                 self.cells[row][col..len].rotate_right(shift);
             }
-            for c in col..(col + shift) {
-                self.cells[row][c].clear();
+            for cell in self.cells[row].iter_mut().skip(col).take(shift) {
+                cell.clear();
             }
         }
     }
@@ -673,8 +677,8 @@ impl TerminalScreen {
             if shift < len - col {
                 self.cells[row][col..len].rotate_left(shift);
             }
-            for c in (len - shift)..len {
-                self.cells[row][c].clear();
+            for cell in self.cells[row].iter_mut().skip(len - shift) {
+                cell.clear();
             }
         }
     }

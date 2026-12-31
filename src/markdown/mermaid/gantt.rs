@@ -114,9 +114,9 @@ pub fn parse_gantt_chart(source: &str) -> Result<GanttChart, String> {
                     if let Some(&end_day) = task_map.get(after_id) {
                         start_day = end_day;
                     }
-                } else if part.ends_with('d') {
+                } else if let Some(stripped) = part.strip_suffix('d') {
                     // Duration like "7d"
-                    if let Ok(d) = part[..part.len() - 1].parse::<i32>() {
+                    if let Ok(d) = stripped.parse::<i32>() {
                         duration = d.clamp(0, MAX_GANTT_DAYS);
                     }
                 } else if i == 0 && !part.contains(' ') {

@@ -222,7 +222,7 @@ fn score_delimiter(lines: &[&str], delimiter: u8) -> usize {
     // 2. Penalize single-column results (probably wrong delimiter)
     let column_score = if first_count == 1 {
         10 // Very low score for single column
-    } else if first_count >= 2 && first_count <= 50 {
+    } else if (2..=50).contains(&first_count) {
         50 + first_count.min(20) // Good range
     } else {
         30 // Too many columns is suspicious
@@ -387,11 +387,10 @@ fn is_numeric_value(s: &str) -> bool {
 
     // Remove common prefixes/suffixes
     let cleaned: String = s
-        .trim_start_matches(|c| c == '$' || c == '€' || c == '£' || c == '¥')
+        .trim_start_matches(['$', '€', '£', '¥'])
         .trim_end_matches('%')
         .trim()
-        .replace(',', "")
-        .replace(' ', "");
+        .replace([',', ' '], "");
 
     // Check if it's a valid number
     cleaned.parse::<f64>().is_ok()
@@ -1224,6 +1223,7 @@ fn compute_visible_col_window(
 }
 
 /// Render a single row of CSV cells (standalone function for use by both full and lazy paths).
+#[allow(clippy::too_many_arguments)]
 fn render_row_cells(
     ui: &mut Ui,
     row: &[String],
@@ -1250,8 +1250,7 @@ fn render_row_cells(
     let clamped_end = end_col.min(row.len());
 
     ui.add_space(TABLE_LEFT_PADDING + leading_skip);
-    for col_idx in clamped_start..clamped_end {
-        let cell = &row[col_idx];
+    for (col_idx, cell) in row.iter().enumerate().take(clamped_end).skip(clamped_start) {
         let col_width = pixel_widths
             .get(col_idx)
             .copied()
@@ -1290,7 +1289,7 @@ fn render_row_cells(
                     params.state.selected_cell = Some((row_idx, col_idx));
                 }
                 if response.double_clicked() {
-                    begin_cell_edit(&mut params.state, row_idx, col_idx, cell);
+                    begin_cell_edit(params.state, row_idx, col_idx, cell);
                     response.request_focus();
                 }
             }
@@ -1320,12 +1319,12 @@ fn render_row_cells(
 
                 if enter_pressed {
                     let new_value = params.state.edit_buffer.clone();
-                    queue_cell_commit(&mut params.state, row_idx, col_idx, new_value);
+                    queue_cell_commit(params.state, row_idx, col_idx, new_value);
                 } else if escape_pressed {
-                    cancel_cell_edit(&mut params.state);
+                    cancel_cell_edit(params.state);
                 } else if edit_response.lost_focus() && !ui.input(|i| i.pointer.any_pressed()) {
                     let new_value = params.state.edit_buffer.clone();
-                    queue_cell_commit(&mut params.state, row_idx, col_idx, new_value);
+                    queue_cell_commit(params.state, row_idx, col_idx, new_value);
                 }
             }
         } else if ui.is_rect_visible(rect) {
@@ -1380,6 +1379,7 @@ fn render_row_cells(
 /// to parse only the visible rows on demand. Parsed rows are cached in
 /// `state.cached_visible` and reused until the viewport scrolls beyond the
 /// cached range.
+#[allow(clippy::too_many_arguments)]
 fn show_table_view_lazy(
     content_bytes: &[u8],
     delimiter: u8,
@@ -1876,6 +1876,7 @@ impl<'a> CsvViewer<'a> {
         scroll_output.state.offset.y
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn show_table_view(
         &mut self,
         ui: &mut Ui,
@@ -1959,23 +1960,23 @@ impl<'a> CsvViewer<'a> {
                                     .and_then(|r| r.get(col))
                                     .map(|s| s.as_str())
                                     .unwrap_or("");
-                                begin_cell_edit(&mut self.state, row, col, value);
+                                begin_cell_edit(self.state, row, col, value);
                             }
                         }
 
                         let row_count = data.row_count;
                         let col_count = data.num_columns;
                         if ui.input(|i| i.key_pressed(Key::ArrowUp)) {
-                            move_selected_cell(&mut self.state, row_count, col_count, -1, 0);
+                            move_selected_cell(self.state, row_count, col_count, -1, 0);
                         }
                         if ui.input(|i| i.key_pressed(Key::ArrowDown)) {
-                            move_selected_cell(&mut self.state, row_count, col_count, 1, 0);
+                            move_selected_cell(self.state, row_count, col_count, 1, 0);
                         }
                         if ui.input(|i| i.key_pressed(Key::ArrowLeft)) {
-                            move_selected_cell(&mut self.state, row_count, col_count, 0, -1);
+                            move_selected_cell(self.state, row_count, col_count, 0, -1);
                         }
                         if ui.input(|i| i.key_pressed(Key::ArrowRight)) {
-                            move_selected_cell(&mut self.state, row_count, col_count, 0, 1);
+                            move_selected_cell(self.state, row_count, col_count, 0, 1);
                         }
                     }
                 }
@@ -2002,7 +2003,7 @@ impl<'a> CsvViewer<'a> {
 
                 let mut edit_params = if editing_enabled {
                     Some(CsvCellEditParams {
-                        state: &mut self.state,
+                        state: &mut *self.state,
                         editing_enabled: true,
                     })
                 } else {
@@ -2075,13 +2076,7 @@ impl<'a> CsvViewer<'a> {
                 }
             });
 
-        apply_pending_cell_commit(
-            &mut self.state,
-            data,
-            self.content,
-            delimiter,
-            content_changed,
-        );
+        apply_pending_cell_commit(self.state, data, self.content, delimiter, content_changed);
 
         scroll_output.state.offset.y
     }
@@ -2141,7 +2136,7 @@ fn truncate_cell_to_pixel_width(
     let mut lo = 0usize;
     let mut hi = chars.len();
     while lo < hi {
-        let mid = lo + (hi - lo + 1) / 2;
+        let mid = lo + (hi - lo).div_ceil(2);
         let candidate: String = chars.iter().take(mid).collect();
         if measure_text_width(ui, &candidate, font_id, color) <= available {
             lo = mid;

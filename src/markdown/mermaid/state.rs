@@ -68,9 +68,10 @@ impl State {
 }
 
 /// The kind of transition based on hierarchy relationship.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TransitionKind {
     /// Both source and target are in the same scope
+    #[default]
     Internal,
     /// Transition enters a composite state from outside
     Enter,
@@ -78,12 +79,6 @@ pub enum TransitionKind {
     Exit,
     /// Transition crosses between different branches of the hierarchy
     CrossHierarchy,
-}
-
-impl Default for TransitionKind {
-    fn default() -> Self {
-        Self::Internal
-    }
 }
 
 /// A transition between states.
@@ -414,8 +409,8 @@ fn parse_state_diagram_block(
         }
 
         // Parse simple state definition
-        if line.starts_with("state ") {
-            let rest_line = line[6..].trim();
+        if let Some(stripped) = line.strip_prefix("state ") {
+            let rest_line = stripped.trim();
             let (rest_line, stereo) = strip_fork_join_suffix(rest_line);
             if let Some(as_pos) = rest_line.find(" as ") {
                 let mut label = rest_line[..as_pos].trim().trim_matches('"').to_string();
@@ -626,6 +621,7 @@ pub fn render_state_diagram(ui: &mut Ui, diagram: &StateDiagram, dark_mode: bool
 
     let mut state_layouts: HashMap<String, StateLayout> = HashMap::new();
 
+    #[allow(clippy::too_many_arguments)]
     fn layout_states(
         states: &[State],
         transitions: &[Transition],
@@ -699,9 +695,9 @@ pub fn render_state_diagram(ui: &mut Ui, diagram: &StateDiagram, dark_mode: bool
             let layer_states: Vec<String> = remaining
                 .iter()
                 .filter(|id| {
-                    incoming.get(*id).map_or(true, |inc| {
-                        inc.iter().all(|from| state_layer.contains_key(from))
-                    })
+                    incoming
+                        .get(*id)
+                        .is_none_or(|inc| inc.iter().all(|from| state_layer.contains_key(from)))
                 })
                 .cloned()
                 .collect();
@@ -807,7 +803,7 @@ pub fn render_state_diagram(ui: &mut Ui, diagram: &StateDiagram, dark_mode: bool
     ) {
         for child in children {
             if let Some(layout) = layouts.get_mut(&child.id) {
-                layout.center = layout.center + offset;
+                layout.center += offset;
                 layout.bounds = Rect::from_center_size(layout.center, layout.size);
             }
             reposition_children(&child.children, offset, layouts);
@@ -835,6 +831,7 @@ pub fn render_state_diagram(ui: &mut Ui, diagram: &StateDiagram, dark_mode: bool
         ui.allocate_painter(Vec2::new(total_width, total_height), egui::Sense::hover());
     let offset = response.rect.min.to_vec2();
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_states(
         states: &[State],
         layouts: &HashMap<String, StateLayout>,
@@ -1052,6 +1049,7 @@ pub fn render_state_diagram(ui: &mut Ui, diagram: &StateDiagram, dark_mode: bool
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_transitions(
         transitions: &[Transition],
         layouts: &HashMap<String, StateLayout>,
@@ -1161,6 +1159,7 @@ pub fn render_state_diagram(ui: &mut Ui, diagram: &StateDiagram, dark_mode: bool
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_all_internal_transitions(
         states: &[State],
         layouts: &HashMap<String, StateLayout>,

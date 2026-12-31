@@ -71,7 +71,7 @@ fn play_sound_file(path: &str) -> bool {
         }
         let mut paplay = std::process::Command::new("paplay");
         paplay.arg(path);
-        return spawn_and_reap(paplay);
+        spawn_and_reap(paplay)
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]

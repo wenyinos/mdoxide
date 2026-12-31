@@ -145,11 +145,6 @@ impl TerminalPanelState {
         self.visible
     }
 
-    /// Toggle panel visibility (does not auto-load untrusted workspace layout).
-    pub fn toggle(&mut self) {
-        self.toggle_with_options(false);
-    }
-
     /// Toggle panel visibility with explicit control over workspace layout auto-loading.
     #[allow(dead_code)]
     pub fn toggle_with_options(&mut self, auto_load_workspace_layout: bool) {
@@ -267,7 +262,7 @@ impl TerminalPanelState {
                 if let Ok(entries) = std::fs::read_dir(&layouts_dir) {
                     for entry in entries.flatten() {
                         let path = entry.path();
-                        if path.extension().map_or(false, |ext| ext == "json") {
+                        if path.extension().is_some_and(|ext| ext == "json") {
                             self.saved_layout_paths.push(path);
                         }
                     }
@@ -294,8 +289,7 @@ impl TerminalPanelState {
         }
 
         // Wrap around the index
-        self.saved_layout_cycle_index =
-            self.saved_layout_cycle_index % self.saved_layout_paths.len();
+        self.saved_layout_cycle_index %= self.saved_layout_paths.len();
 
         let layout_path = self.saved_layout_paths[self.saved_layout_cycle_index].clone();
 
@@ -534,6 +528,7 @@ impl TerminalPanel {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_recursive(
         &self,
         ui: &mut Ui,
@@ -558,6 +553,7 @@ impl TerminalPanel {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_recursive_with_path(
         &self,
         ui: &mut Ui,
@@ -608,7 +604,7 @@ impl TerminalPanel {
                     .focused(*terminal_has_focus && is_focused && !is_renaming)
                     .scroll_offset(term_state.scroll_offset)
                     .copy_on_select(settings.terminal_copy_on_select)
-                    .is_waiting(is_waiting)
+                    .waiting(is_waiting)
                     .breathing_color(settings.terminal_breathing_color)
                     .theme(theme.clone())
                     .opacity(settings.terminal_opacity);
@@ -663,8 +659,8 @@ impl TerminalPanel {
                 // Calculate all rects upfront using indices
                 let mut cumulative_x = 0.0;
                 let mut rects = Vec::with_capacity(num_splits);
-                for i in 0..num_splits {
-                    let width = available_width * weights[i] / total_weight;
+                for &weight in weights.iter().take(num_splits) {
+                    let width = available_width * weight / total_weight;
                     let rect = egui::Rect::from_min_size(
                         egui::pos2(ui.min_rect().left() + cumulative_x, ui.min_rect().top()),
                         egui::vec2(width, ui.available_height()),
@@ -727,8 +723,8 @@ impl TerminalPanel {
                 // Calculate all rects upfront using indices
                 let mut cumulative_y = 0.0;
                 let mut rects = Vec::with_capacity(num_splits);
-                for i in 0..num_splits {
-                    let height = available_height * weights[i] / total_weight;
+                for &weight in weights.iter().take(num_splits) {
+                    let height = available_height * weight / total_weight;
                     let rect = egui::Rect::from_min_size(
                         egui::pos2(ui.min_rect().left(), ui.min_rect().top() + cumulative_y),
                         egui::vec2(ui.available_width(), height),
@@ -785,6 +781,7 @@ impl TerminalPanel {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn handle_shortcuts(
         &self,
         ui: &mut Ui,
@@ -1327,18 +1324,18 @@ impl TerminalPanel {
         ui.vertical(|ui| {
             // Handle Ctrl+Shift+L to cycle through saved layouts
             // This needs full mutable access to state, so handle it before the partial borrow
-            if state.terminal_has_focus {
-                if ui.input(|i| {
+            if state.terminal_has_focus
+                && ui.input(|i| {
                     i.key_pressed(egui::Key::L) && i.modifiers.command && i.modifiers.shift
-                }) {
-                    state.cycle_to_next_layout();
-                    ui.ctx().input_mut(|i| {
-                        i.consume_key(
-                            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                            egui::Key::L,
-                        );
-                    });
-                }
+                })
+            {
+                state.cycle_to_next_layout();
+                ui.ctx().input_mut(|i| {
+                    i.consume_key(
+                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                        egui::Key::L,
+                    );
+                });
             }
 
             // Handle shortcuts in this viewport
@@ -2020,7 +2017,7 @@ impl TerminalPanel {
                             {
                                 if let Some(path) = rfd::FileDialog::new()
                                     .add_filter(
-                                        &t!("terminal.filter.terminal_layout").to_string(),
+                                        t!("terminal.filter.terminal_layout").to_string(),
                                         &["json"],
                                     )
                                     .set_file_name("layout.json")
@@ -2039,7 +2036,7 @@ impl TerminalPanel {
                         {
                             if let Some(path) = rfd::FileDialog::new()
                                 .add_filter(
-                                    &t!("terminal.filter.terminal_layout").to_string(),
+                                    t!("terminal.filter.terminal_layout").to_string(),
                                     &["json"],
                                 )
                                 .pick_file()
@@ -2186,7 +2183,7 @@ impl TerminalPanel {
 
                                 if let Some(path) = rfd::FileDialog::new()
                                     .add_filter(
-                                        &t!("terminal.filter.mdoxide_workspace").to_string(),
+                                        t!("terminal.filter.mdoxide_workspace").to_string(),
                                         &["json"],
                                     )
                                     .set_file_name("workspace.json")
@@ -2205,7 +2202,7 @@ impl TerminalPanel {
                             {
                                 if let Some(path) = rfd::FileDialog::new()
                                     .add_filter(
-                                        &t!("terminal.filter.mdoxide_workspace").to_string(),
+                                        t!("terminal.filter.mdoxide_workspace").to_string(),
                                         &["json"],
                                     )
                                     .pick_file()
@@ -2395,7 +2392,7 @@ impl TerminalPanel {
                 // No terminal - show placeholder
                 ui.centered_and_justified(|ui| {
                     ui.label(
-                        egui::RichText::new(&t!("terminal.no_terminal").to_string())
+                        egui::RichText::new(t!("terminal.no_terminal").to_string())
                             .color(text_color)
                             .size(14.0),
                     );

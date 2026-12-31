@@ -217,9 +217,7 @@ impl AppState {
         for &(tab_id, version) in acks {
             if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
                 if tab.content_version == version
-                    || tab
-                        .last_recovery_version
-                        .map_or(true, |prev| version > prev)
+                    || tab.last_recovery_version.is_none_or(|prev| version > prev)
                 {
                     tab.set_last_recovery_version(Some(version));
                 }
@@ -498,7 +496,7 @@ impl AppState {
                                 EditHistory::new()
                             };
 
-                            let t = Tab {
+                            Tab {
                                 document: Document {
                                     path: Some(path.clone()),
                                     line_ending: LineEnding::detect(&content),
@@ -559,8 +557,7 @@ impl AppState {
                                 fold_state: FoldState::new(),
                                 split_ratio: 0.5,
                                 pipeline_state: TabPipelineState::default(),
-                            };
-                            t
+                            }
                         } else {
                             let mut t = Tab::new(self.next_tab_id);
                             t.replace_content_from_recovery(content.clone());

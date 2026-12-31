@@ -58,7 +58,7 @@ pub fn trace(step: &str) {
         let _ = f.flush();
     }
     // May run before env_logger::init — file is the source of truth.
-    let _ = log::warn!("[diag] {line}");
+    log::warn!("[diag] {line}");
 }
 
 /// Reset trace file at process start (call once from `main`).

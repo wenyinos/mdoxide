@@ -12,12 +12,18 @@ use super::{
     SOURCE_HAN_SANS_SC_BOLD,
 };
 
+/// Cache key for system font files on disk: `(path, font_index)`.
+type SystemFontKey = (PathBuf, u32);
+/// Cache key for in-memory system fonts: `(lowercase_family_name, font_index)`.
+type MemoryFontKey = (String, u32);
+/// Thread-safe font data cache keyed by `K`.
+type FontCache<K> = OnceLock<RwLock<HashMap<K, Arc<FontData>>>>;
+
 /// Global cache for system font files on disk, keyed by `(path, font_index)`.
-static SYSTEM_FONT_CACHE: OnceLock<RwLock<HashMap<(PathBuf, u32), Arc<FontData>>>> =
-    OnceLock::new();
+static SYSTEM_FONT_CACHE: FontCache<SystemFontKey> = OnceLock::new();
 
 /// Global cache for in-memory system fonts, keyed by `(lowercase_family_name, font_index)`.
-static MEMORY_FONT_CACHE: OnceLock<RwLock<HashMap<(String, u32), Arc<FontData>>>> = OnceLock::new();
+static MEMORY_FONT_CACHE: FontCache<MemoryFontKey> = OnceLock::new();
 
 /// Cached `Arc<FontData>` for loaded complex script fonts, keyed by font key (e.g. `FONT_ARABIC`).
 static COMPLEX_SCRIPT_FONT_DATA: OnceLock<RwLock<HashMap<&'static str, Arc<FontData>>>> =

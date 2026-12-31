@@ -518,7 +518,7 @@ impl MDOxideApp {
                     use crate::editor::get_mdoxide_editor_mut;
                     let tab_id = self.state.active_tab().map(|t| t.id);
                     let selection = tab_id.and_then(|id| {
-                        get_mdoxide_editor_mut(&ctx, id, |editor| {
+                        get_mdoxide_editor_mut(ctx, id, |editor| {
                             let sel = editor.selection();
                             let (start, end) = sel.ordered();
                             let line_count = editor.buffer().line_count();
@@ -556,8 +556,8 @@ impl MDOxideApp {
 
         // Load CJK / complex script fonts if IME committed text needs them
         if let Some(ref ime_text) = ime_text_for_font_loading {
-            let _ = self.load_cjk_fonts_for_content(&ctx, ime_text);
-            let _ = self.load_complex_script_fonts_for_content(&ctx, ime_text);
+            let _ = self.load_cjk_fonts_for_content(ctx, ime_text);
+            let _ = self.load_complex_script_fonts_for_content(ctx, ime_text);
         }
         deferred_format_action
     }

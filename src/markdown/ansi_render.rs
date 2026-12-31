@@ -10,11 +10,11 @@
 //! panel reuses the same palette resolution and theme conventions as the
 //! terminal pane (see `terminal/screen.rs::Color::to_egui`).
 //!
-//! The output is a [`Vec<AnsiLine>`] suitable for rendering via [`render_lines`].
+//! The output is a [`Vec<AnsiLine>`] suitable for rendering via [`lines_to_layout_jobs`].
 
 use std::borrow::Cow;
 
-use eframe::egui::{self, Color32, FontId, RichText, Stroke, Ui};
+use eframe::egui::{self, Color32, FontId, Stroke};
 
 use crate::terminal::AnsiColor;
 
@@ -79,7 +79,7 @@ pub fn parse(bytes: &[u8]) -> Vec<AnsiLine> {
 /// Map `\r\n` → `\n` so end-of-line on Windows does not trigger a wiping `\r`.
 /// Standalone `\r` is preserved for intentional carriage-return overwrites.
 fn normalize_crlf(bytes: &[u8]) -> Cow<'_, [u8]> {
-    if !bytes.windows(2).any(|w| w == [b'\r', b'\n']) {
+    if !bytes.windows(2).any(|w| w == *b"\r\n") {
         return Cow::Borrowed(bytes);
     }
     let mut out = Vec::with_capacity(bytes.len());
@@ -185,76 +185,6 @@ pub fn parse_to_layout_jobs(
 ) -> Vec<egui::text::LayoutJob> {
     let lines = parse(bytes);
     lines_to_layout_jobs(&lines, font_size, default_fg, default_bg, palette)
-}
-
-/// Render styled lines as monospace text in egui.
-///
-/// `default_fg` provides the fallback foreground color for unstyled text.
-/// `palette` supplies the 16-color ANSI palette; the terminal theme palette is
-/// reused so output colors stay consistent across the app.
-pub fn render_lines(
-    ui: &mut Ui,
-    lines: &[AnsiLine],
-    font_size: f32,
-    default_fg: Color32,
-    default_bg: Color32,
-    palette: &[Color32; 16],
-) {
-    if lines.is_empty() {
-        return;
-    }
-
-    let font = FontId::monospace(font_size);
-    for line in lines {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            if line.segments.is_empty() {
-                ui.label(RichText::new(" ").font(font.clone()));
-                return;
-            }
-            for seg in &line.segments {
-                if seg.text.is_empty() {
-                    continue;
-                }
-                let mut fg = seg.fg.to_egui(true, palette, default_fg, default_bg);
-                let mut bg = seg.bg.to_egui(false, palette, default_fg, default_bg);
-
-                if seg.attrs.reverse {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
-
-                if seg.attrs.dim {
-                    fg = blend(fg, default_bg, 0.45);
-                }
-
-                let mut text = RichText::new(&seg.text).font(font.clone()).color(fg);
-                if seg.attrs.bold {
-                    text = text.strong();
-                }
-                if seg.attrs.italic {
-                    text = text.italics();
-                }
-                if seg.attrs.underline {
-                    text = text.underline();
-                }
-                if seg.attrs.strikethrough {
-                    text = text.strikethrough();
-                }
-
-                if bg == Color32::TRANSPARENT {
-                    ui.label(text);
-                } else {
-                    egui::Frame::new()
-                        .fill(bg)
-                        .stroke(Stroke::NONE)
-                        .inner_margin(egui::Margin::ZERO)
-                        .show(ui, |ui| {
-                            ui.label(text);
-                        });
-                }
-            }
-        });
-    }
 }
 
 fn blend(a: Color32, b: Color32, t: f32) -> Color32 {

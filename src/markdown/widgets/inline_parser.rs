@@ -109,6 +109,7 @@ pub(crate) fn build_inline_markdown_layout_job(
 
 /// Build a LayoutJob for header cells (base bold, with inline formatting on top).
 /// Map a display-mode click to a raw `cell.text` caret index (same galley as painted cell).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn table_cell_raw_cursor_at_click(
     ui: &Ui,
     click_pos: egui::Pos2,
@@ -251,7 +252,7 @@ pub(crate) fn map_displayed_to_raw(displayed_idx: usize, raw_text: &str) -> usiz
 
             if prev_is_space || next_is_space || !next_is_same {
                 let marker = chars[raw_pos];
-                let has_closing = chars[raw_pos + 1..].iter().any(|&c| c == marker);
+                let has_closing = chars[raw_pos + 1..].contains(&marker);
                 if has_closing {
                     raw_pos += 1;
                     continue;
@@ -392,6 +393,7 @@ fn parse_wikilink_span(s: &str) -> Option<(&str, usize)> {
     Some((visible, 2 + close + 2))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_link_span(
     job: &mut egui::text::LayoutJob,
     text: &str,
@@ -423,6 +425,7 @@ fn append_link_span(
 }
 
 /// Recursively parse inline markdown and append formatted sections to a LayoutJob.
+#[allow(clippy::too_many_arguments)]
 fn parse_inline_markdown(
     text: &str,
     job: &mut egui::text::LayoutJob,
@@ -715,6 +718,7 @@ fn parse_inline_markdown(
 }
 
 /// Flush accumulated plain text as a formatted LayoutJob section.
+#[allow(clippy::too_many_arguments)]
 fn flush_plain(
     text: &str,
     start: usize,

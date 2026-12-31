@@ -791,7 +791,7 @@ pub(super) fn add_cjk_fallbacks(
     let loaded: Vec<&str> = order
         .iter()
         .copied()
-        .filter(|key| cjk_state.is_loaded(*key))
+        .filter(|key| cjk_state.is_loaded(key))
         .collect();
     if loaded.is_empty() {
         return;

@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn test_file_write_error() {
         let path = PathBuf::from("/test/file.md");
-        let io_err = io::Error::new(io::ErrorKind::Other, "write failed");
+        let io_err = io::Error::other("write failed");
         let err = Error::FileWrite {
             path: path.clone(),
             source: io_err,
@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn test_display_io_error() {
-        let io_err = io::Error::new(io::ErrorKind::Other, "disk full");
+        let io_err = io::Error::other("disk full");
         let err = Error::Io(io_err);
         let msg = format!("{}", err);
         assert!(msg.contains("I/O error"));

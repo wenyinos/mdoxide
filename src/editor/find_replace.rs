@@ -592,7 +592,7 @@ impl FindReplacePanel {
                     // Case sensitive toggle
                     let case_btn = ui.add(toggle_button(
                         "Aa",
-                        &t!("find.match_case").to_string(),
+                        t!("find.match_case").as_ref(),
                         find_state.case_sensitive,
                         is_dark,
                         accent_color,
@@ -607,7 +607,7 @@ impl FindReplacePanel {
                     // Whole word toggle
                     let word_btn = ui.add(toggle_button(
                         "W",
-                        &t!("find.whole_word").to_string(),
+                        t!("find.whole_word").as_ref(),
                         find_state.whole_word,
                         is_dark,
                         accent_color,
@@ -622,7 +622,7 @@ impl FindReplacePanel {
                     // Regex toggle
                     let regex_btn = ui.add(toggle_button(
                         ".*",
-                        &t!("find.use_regex").to_string(),
+                        t!("find.use_regex").as_ref(),
                         find_state.use_regex,
                         is_dark,
                         accent_color,

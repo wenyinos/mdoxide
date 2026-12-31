@@ -33,7 +33,7 @@ Secondary instance                 Primary instance
    ↓                                     ↓
  Exit process                     ctx.request_repaint() ← wakes UI
                                          ↓
-                                  UI thread: poll() drains channel
+                                  UI thread: poll_messages() drains channel
                                          ↓
                                   Focus + attention request
                                          ↓

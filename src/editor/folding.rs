@@ -353,8 +353,7 @@ fn detect_indentation_folds(lines: &[&str], fold_state: &mut FoldState) {
         let mut end_line = i;
         let mut found_nested = false;
 
-        for j in (i + 1)..lines.len() {
-            let future_line = lines[j];
+        for (j, future_line) in lines.iter().enumerate().skip(i + 1) {
             let future_trimmed = future_line.trim();
 
             // Skip empty lines but don't end the fold

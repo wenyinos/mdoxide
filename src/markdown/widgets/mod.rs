@@ -140,7 +140,7 @@ impl WidgetColors {
         let accent = ui
             .ctx()
             .data(|d| d.get_temp::<Color32>(crate::markdown::markdown_accent_temp_id()))
-            .unwrap_or_else(|| crate::theme::accent::default_accent());
+            .unwrap_or_else(crate::theme::accent::default_accent);
         Self::from_theme(theme, ui.visuals(), accent)
     }
 }

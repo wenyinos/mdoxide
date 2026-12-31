@@ -1,7 +1,6 @@
 //! Persisted options for HTML export (themed document export).
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 /// Which color theme to bake into exported HTML.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -81,15 +80,5 @@ impl Default for HtmlExportOptions {
             custom_css: None,
             allow_active_content: false,
         }
-    }
-}
-
-impl HtmlExportOptions {
-    pub fn resolved_link_base(&self, document_dir: Option<&std::path::Path>) -> Option<PathBuf> {
-        let trimmed = self.link_base_path.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed));
-        }
-        document_dir.map(PathBuf::from)
     }
 }

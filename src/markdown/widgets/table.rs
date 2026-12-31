@@ -72,6 +72,7 @@ fn save_table_global_focus(ui: &mut Ui, global: TableGlobalFocus) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn request_table_cell_focus(
     edit_state: &mut TableEditState,
     global: &mut TableGlobalFocus,

@@ -196,6 +196,7 @@ impl OutlinePanel {
     }
 
     /// Render the outline panel.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,

@@ -28,8 +28,8 @@ pub fn parse_pie_chart(source: &str) -> Result<PieChart, String> {
         }
 
         // Parse title
-        if line.starts_with("title ") {
-            chart.title = Some(line[6..].trim().to_string());
+        if let Some(title) = line.strip_prefix("title ") {
+            chart.title = Some(title.trim().to_string());
             continue;
         }
 

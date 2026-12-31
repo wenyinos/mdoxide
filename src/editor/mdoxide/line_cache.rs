@@ -447,6 +447,7 @@ impl LineCache {
     ///
     /// # Returns
     /// An `Arc<Galley>` containing the syntax-highlighted text layout.
+    #[allow(clippy::too_many_arguments)]
     pub fn get_galley_highlighted(
         &mut self,
         line_content: &str,
@@ -478,9 +479,11 @@ impl LineCache {
         job.wrap.max_width = wrap_width.unwrap_or(f32::INFINITY);
 
         for segment in segments {
-            let mut format = TextFormat::default();
-            format.font_id = font_id.clone();
-            format.color = segment.color;
+            let format = TextFormat {
+                font_id: font_id.clone(),
+                color: segment.color,
+                ..Default::default()
+            };
             // Note: bold/italic would require different font_ids, which egui handles internally
             job.append(&segment.text, 0.0, format);
         }

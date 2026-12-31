@@ -31,7 +31,7 @@ impl MDOxideEditor {
             .collect();
 
         // Sort ascending by ordered start position for delta accumulation.
-        entries.sort_by(|a, b| a.1.ordered().0.cmp(&b.1.ordered().0));
+        entries.sort_by_key(|a| a.1.ordered().0);
 
         // Delete ranges in descending char order so earlier offsets stay valid.
         let mut delete_ranges: Vec<(usize, usize)> = entries
@@ -42,7 +42,7 @@ impl MDOxideEditor {
         if delete_ranges.is_empty() {
             return false;
         }
-        delete_ranges.sort_by(|a, b| b.0.cmp(&a.0));
+        delete_ranges.sort_by_key(|a| std::cmp::Reverse(a.0));
 
         let mut last_deleted_start = usize::MAX;
         for (start_char, end_char) in delete_ranges {
@@ -164,13 +164,13 @@ impl MDOxideEditor {
             .collect();
 
         // Sort descending by char_pos for buffer mutation
-        entries.sort_by(|a, b| b.2.cmp(&a.2));
+        entries.sort_by_key(|a| std::cmp::Reverse(a.2));
         for &(_, _, char_pos) in &entries {
             self.buffer.insert(char_pos, text);
         }
 
         // Sort ascending by cursor position for delta accumulation
-        entries.sort_by(|a, b| a.1.cmp(&b.1));
+        entries.sort_by_key(|a| a.1);
 
         let mut line_delta: isize = 0;
         let mut last_edit_orig_line: Option<usize> = None;
@@ -470,7 +470,7 @@ impl MDOxideEditor {
         }
 
         // Deduplicate overlapping ranges, sort descending to delete end-first.
-        delete_ranges.sort_by(|a, b| b.0.cmp(&a.0));
+        delete_ranges.sort_by_key(|a| std::cmp::Reverse(a.0));
         delete_ranges.dedup();
 
         for &(start, len) in &delete_ranges {
@@ -567,7 +567,7 @@ impl MDOxideEditor {
             delete_ranges.push((*char_pos, del_len));
         }
 
-        delete_ranges.sort_by(|a, b| b.0.cmp(&a.0));
+        delete_ranges.sort_by_key(|a| std::cmp::Reverse(a.0));
         delete_ranges.dedup();
 
         for &(start, len) in &delete_ranges {
@@ -703,7 +703,7 @@ impl MDOxideEditor {
             .collect();
 
         // Apply mutations in descending char order so earlier offsets stay valid.
-        entries.sort_by(|a, b| b.2.cmp(&a.2));
+        entries.sort_by_key(|a| std::cmp::Reverse(a.2));
         for &(_, sel, start_char, end_char) in &entries {
             if sel.is_range() && end_char > start_char {
                 self.buffer.insert(end_char, &closer_str);
@@ -712,7 +712,7 @@ impl MDOxideEditor {
         }
 
         // Recompute coordinates in ascending order.
-        entries.sort_by(|a, b| a.1.ordered().0.cmp(&b.1.ordered().0));
+        entries.sort_by_key(|a| a.1.ordered().0);
 
         let mut last_edit_orig_line: Option<usize> = None;
         let mut same_line_col_delta: isize = 0;
@@ -853,7 +853,5 @@ pub(super) fn should_publish_primary(
 ) -> bool {
     !current.is_empty()
         && last_published != Some(current)
-        && elapsed.map_or(true, |elapsed| {
-            elapsed >= std::time::Duration::from_millis(150)
-        })
+        && elapsed.is_none_or(|elapsed| elapsed >= std::time::Duration::from_millis(150))
 }

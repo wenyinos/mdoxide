@@ -139,6 +139,7 @@ pub fn render_mindmap(ui: &mut Ui, mindmap: &Mindmap, dark_mode: bool, font_size
     };
 
     // First pass: calculate layout WITHOUT drawing
+    #[allow(clippy::too_many_arguments)]
     fn calc_layout(
         node: &MindmapNode,
         x: f32,
@@ -254,6 +255,7 @@ pub fn render_mindmap(ui: &mut Ui, mindmap: &Mindmap, dark_mode: bool, font_size
     let offset = response.rect.min.to_vec2();
 
     // Second pass: draw using pre-calculated layout
+    #[allow(clippy::too_many_arguments)]
     fn draw_node(
         painter: &egui::Painter,
         node: &MindmapNode,

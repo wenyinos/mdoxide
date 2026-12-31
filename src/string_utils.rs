@@ -242,17 +242,15 @@ pub fn byte_index_to_char_index(s: &str, byte_index: usize) -> usize {
 /// clamps out-of-bounds positions to `content.len()`, and guarantees the
 /// returned offset lies on a valid UTF-8 character boundary.
 pub fn line_col_to_byte_offset(content: &str, line: usize, col: usize) -> usize {
-    let mut current_line = 0;
     let mut line_start = 0;
 
-    for raw_line in content.split('\n') {
+    for (current_line, raw_line) in content.split('\n').enumerate() {
         let line_text = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         if current_line == line {
             let col_offset = char_to_byte_index(line_text, col);
             return (line_start + col_offset).min(content.len());
         }
         line_start += raw_line.len() + 1;
-        current_line += 1;
     }
 
     content.len()

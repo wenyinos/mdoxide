@@ -122,12 +122,10 @@ pub(crate) fn find_node_subgraph<'a>(
 ) -> Option<&'a FlowSubgraph> {
     // Subgraphs are ordered children-before-parents, so iterate in order
     // to find the innermost (most specific) subgraph first
-    for subgraph in &flowchart.subgraphs {
-        if subgraph.node_ids.contains(&node_id.to_string()) {
-            return Some(subgraph);
-        }
-    }
-    None
+    flowchart
+        .subgraphs
+        .iter()
+        .find(|subgraph| subgraph.node_ids.contains(&node_id.to_string()))
 }
 
 /// Calculate intersection point of a line segment with a rectangle's border.
@@ -146,10 +144,8 @@ pub(crate) fn line_rect_intersection(from: Pos2, to: Pos2, rect: Rect) -> Option
         let t = (rect.left() - from.x) / dir.x;
         if t > 0.0 && t < 1.0 {
             let y = from.y + t * dir.y;
-            if y >= rect.top() && y <= rect.bottom() {
-                if best_t.is_none() || t < best_t.unwrap() {
-                    best_t = Some(t);
-                }
+            if y >= rect.top() && y <= rect.bottom() && (best_t.is_none() || t < best_t.unwrap()) {
+                best_t = Some(t);
             }
         }
     }
@@ -159,10 +155,8 @@ pub(crate) fn line_rect_intersection(from: Pos2, to: Pos2, rect: Rect) -> Option
         let t = (rect.right() - from.x) / dir.x;
         if t > 0.0 && t < 1.0 {
             let y = from.y + t * dir.y;
-            if y >= rect.top() && y <= rect.bottom() {
-                if best_t.is_none() || t < best_t.unwrap() {
-                    best_t = Some(t);
-                }
+            if y >= rect.top() && y <= rect.bottom() && (best_t.is_none() || t < best_t.unwrap()) {
+                best_t = Some(t);
             }
         }
     }
@@ -172,10 +166,8 @@ pub(crate) fn line_rect_intersection(from: Pos2, to: Pos2, rect: Rect) -> Option
         let t = (rect.top() - from.y) / dir.y;
         if t > 0.0 && t < 1.0 {
             let x = from.x + t * dir.x;
-            if x >= rect.left() && x <= rect.right() {
-                if best_t.is_none() || t < best_t.unwrap() {
-                    best_t = Some(t);
-                }
+            if x >= rect.left() && x <= rect.right() && (best_t.is_none() || t < best_t.unwrap()) {
+                best_t = Some(t);
             }
         }
     }
@@ -185,10 +177,8 @@ pub(crate) fn line_rect_intersection(from: Pos2, to: Pos2, rect: Rect) -> Option
         let t = (rect.bottom() - from.y) / dir.y;
         if t > 0.0 && t < 1.0 {
             let x = from.x + t * dir.x;
-            if x >= rect.left() && x <= rect.right() {
-                if best_t.is_none() || t < best_t.unwrap() {
-                    best_t = Some(t);
-                }
+            if x >= rect.left() && x <= rect.right() && (best_t.is_none() || t < best_t.unwrap()) {
+                best_t = Some(t);
             }
         }
     }

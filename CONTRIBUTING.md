@@ -12,6 +12,8 @@ cargo clippy --locked --all-targets -- -D clippy::correctness -A unknown_lints -
 cargo test --locked         # 必须全绿（v0.9.7：1786 通过 / 2 忽略）
 ```
 
+静态检查说明：v0.9.7 后的清理提交已将 Clippy 基线告警（此前 388 条输出、368 处）清零，新增代码应保持零新告警。
+
 ## 原则
 
 - **一次提交一件事**，提交信息用 `feat:` / `fix:` / `refactor:` / `docs:` / `chore:` 前缀

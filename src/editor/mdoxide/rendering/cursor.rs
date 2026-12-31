@@ -47,6 +47,7 @@ pub const CURSOR_BLINK_INTERVAL_MS: u64 = 500;
 /// * `wrap_width` - Width at which text wraps (ignored if wrap disabled)
 /// * `cursor_color` - Color for the cursor (should match theme)
 /// * `cursor_visible` - Whether the cursor should be drawn (for blink effect)
+#[allow(clippy::too_many_arguments)]
 pub fn render_cursor(
     painter: &egui::Painter,
     buffer: &TextBuffer,
@@ -160,6 +161,7 @@ fn calculate_unwrapped_cursor_position(
 /// - `x`: Horizontal position in screen coordinates
 /// - `y`: Vertical position (accounts for which visual row within the wrapped line)
 /// - `height`: Height of the cursor (matches the visual row height)
+#[allow(clippy::too_many_arguments)]
 fn calculate_wrapped_cursor_position(
     painter: &egui::Painter,
     buffer: &TextBuffer,
@@ -220,6 +222,7 @@ fn calculate_wrapped_cursor_position(
 /// # Returns
 /// Tuple of (x, y, height) in screen coordinates.
 #[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
 pub fn get_cursor_position(
     painter: &egui::Painter,
     buffer: &TextBuffer,

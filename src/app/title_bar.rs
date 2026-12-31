@@ -793,7 +793,7 @@ impl MDOxideApp {
                         if TitleBarButton::show(
                             ui,
                             GEAR,
-                            &t!("tooltip.settings").to_string(),
+                            t!("tooltip.settings").as_ref(),
                             false,
                             is_dark,
                         )
@@ -812,7 +812,7 @@ impl MDOxideApp {
                         if TitleBarButton::show(
                             ui,
                             ARROWS_IN,
-                            &zen_tooltip.to_string(),
+                            zen_tooltip.as_ref(),
                             zen_mode,
                             is_dark,
                         )
@@ -832,9 +832,9 @@ impl MDOxideApp {
                             };
                             if let Some(segment_action) = segment_action {
                                 let mode = match segment_action {
-                                    ViewSegmentAction::SetRaw => ViewMode::Raw,
-                                    ViewSegmentAction::SetSplit => ViewMode::Split,
-                                    ViewSegmentAction::SetRendered => ViewMode::Rendered,
+                                    ViewSegmentAction::Raw => ViewMode::Raw,
+                                    ViewSegmentAction::Split => ViewMode::Split,
+                                    ViewSegmentAction::Rendered => ViewMode::Rendered,
                                 };
                                 action = Some(TitleBarAction::SetView(mode));
                             }

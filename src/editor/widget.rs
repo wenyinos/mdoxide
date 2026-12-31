@@ -551,7 +551,7 @@ impl<'a> EditorWidget<'a> {
             });
             storage.content_versions.insert(tab_id, tab_version);
 
-            let editor_clone = std::mem::replace(editor, MDOxideEditor::new());
+            let editor_clone = std::mem::take(editor);
             (editor_clone, needs_sync)
         });
 

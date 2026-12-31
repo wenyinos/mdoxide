@@ -324,7 +324,7 @@ pub fn list_system_fonts() -> &'static [String] {
         }
 
         let mut sorted: Vec<String> = families.into_iter().collect();
-        sorted.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+        sorted.sort_by_key(|a| a.to_lowercase());
 
         info!("Found {} system font families", sorted.len());
         sorted

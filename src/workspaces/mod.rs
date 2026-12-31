@@ -33,12 +33,13 @@ use std::path::PathBuf;
 ///
 /// Determines whether the app is in single-file editing mode or
 /// workspace/folder mode with full project management features.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum AppMode {
     /// Single file mode - traditional editor behavior
     ///
     /// The app operates on individual files without workspace features.
     /// This is the default mode when opening files directly.
+    #[default]
     SingleFile,
 
     /// Workspace mode - folder-based project management
@@ -51,12 +52,6 @@ pub enum AppMode {
         /// Path to workspace settings file (.mdoxide/settings.json)
         settings_path: PathBuf,
     },
-}
-
-impl Default for AppMode {
-    fn default() -> Self {
-        Self::SingleFile
-    }
 }
 
 impl AppMode {

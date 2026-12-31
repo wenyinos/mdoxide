@@ -247,7 +247,7 @@ fn resolve_initial_dir(initial_dir: Option<&PathBuf>) -> Option<PathBuf> {
 pub fn open_folder_dialog(initial_dir: Option<&PathBuf>) -> DialogResult<PathBuf> {
     let effective_dir = resolve_initial_dir(initial_dir);
 
-    let mut dialog = FileDialog::new().set_title(&t!("file_dialog.open_workspace").to_string());
+    let mut dialog = FileDialog::new().set_title(t!("file_dialog.open_workspace").to_string());
 
     if let Some(dir) = effective_dir.as_ref() {
         dialog = dialog.set_directory(dir);
@@ -290,24 +290,21 @@ pub fn open_multiple_files_dialog(initial_dir: Option<&PathBuf>) -> DialogResult
     let effective_dir = resolve_initial_dir(initial_dir);
 
     let mut dialog = FileDialog::new()
-        .set_title(&t!("file_dialog.open_files").to_string())
+        .set_title(t!("file_dialog.open_files").to_string())
         .add_filter(
-            &t!("file_dialog.filter.supported").to_string(),
+            t!("file_dialog.filter.supported").to_string(),
             SUPPORTED_EXTENSIONS,
         )
         .add_filter(
-            &t!("file_dialog.filter.markdown").to_string(),
+            t!("file_dialog.filter.markdown").to_string(),
             MARKDOWN_EXTENSIONS,
         )
-        .add_filter(&t!("file_dialog.filter.text").to_string(), TEXT_EXTENSIONS)
-        .add_filter(&t!("file_dialog.filter.json").to_string(), JSON_EXTENSIONS)
-        .add_filter(&t!("file_dialog.filter.yaml").to_string(), YAML_EXTENSIONS)
-        .add_filter(&t!("file_dialog.filter.toml").to_string(), TOML_EXTENSIONS)
-        .add_filter(
-            &t!("file_dialog.filter.csv_tsv").to_string(),
-            CSV_EXTENSIONS,
-        )
-        .add_filter(&t!("file_dialog.filter.all").to_string(), &["*"]);
+        .add_filter(t!("file_dialog.filter.text").to_string(), TEXT_EXTENSIONS)
+        .add_filter(t!("file_dialog.filter.json").to_string(), JSON_EXTENSIONS)
+        .add_filter(t!("file_dialog.filter.yaml").to_string(), YAML_EXTENSIONS)
+        .add_filter(t!("file_dialog.filter.toml").to_string(), TOML_EXTENSIONS)
+        .add_filter(t!("file_dialog.filter.csv_tsv").to_string(), CSV_EXTENSIONS)
+        .add_filter(t!("file_dialog.filter.all").to_string(), &["*"]);
 
     if let Some(dir) = effective_dir.as_ref() {
         dialog = dialog.set_directory(dir);
@@ -341,24 +338,21 @@ pub fn save_file_dialog(
     let effective_dir = resolve_initial_dir(initial_dir);
 
     let mut dialog = FileDialog::new()
-        .set_title(&t!("file_dialog.save_file").to_string())
+        .set_title(t!("file_dialog.save_file").to_string())
         .add_filter(
-            &t!("file_dialog.filter.supported").to_string(),
+            t!("file_dialog.filter.supported").to_string(),
             SUPPORTED_EXTENSIONS,
         )
         .add_filter(
-            &t!("file_dialog.filter.markdown").to_string(),
+            t!("file_dialog.filter.markdown").to_string(),
             MARKDOWN_EXTENSIONS,
         )
-        .add_filter(&t!("file_dialog.filter.text").to_string(), TEXT_EXTENSIONS)
-        .add_filter(&t!("file_dialog.filter.json").to_string(), JSON_EXTENSIONS)
-        .add_filter(&t!("file_dialog.filter.yaml").to_string(), YAML_EXTENSIONS)
-        .add_filter(&t!("file_dialog.filter.toml").to_string(), TOML_EXTENSIONS)
-        .add_filter(
-            &t!("file_dialog.filter.csv_tsv").to_string(),
-            CSV_EXTENSIONS,
-        )
-        .add_filter(&t!("file_dialog.filter.all").to_string(), &["*"]);
+        .add_filter(t!("file_dialog.filter.text").to_string(), TEXT_EXTENSIONS)
+        .add_filter(t!("file_dialog.filter.json").to_string(), JSON_EXTENSIONS)
+        .add_filter(t!("file_dialog.filter.yaml").to_string(), YAML_EXTENSIONS)
+        .add_filter(t!("file_dialog.filter.toml").to_string(), TOML_EXTENSIONS)
+        .add_filter(t!("file_dialog.filter.csv_tsv").to_string(), CSV_EXTENSIONS)
+        .add_filter(t!("file_dialog.filter.all").to_string(), &["*"]);
 
     if let Some(dir) = effective_dir.as_ref() {
         dialog = dialog.set_directory(dir);

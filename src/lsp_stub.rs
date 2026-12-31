@@ -47,19 +47,14 @@ pub mod state {
         pub fn clear(&mut self) {}
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq, Default)]
     pub enum ServerStatus {
+        #[default]
         Disconnected,
         Starting,
         Initializing,
         Ready,
         Error(String),
-    }
-
-    impl Default for ServerStatus {
-        fn default() -> Self {
-            Self::Disconnected
-        }
     }
 
     impl ServerStatus {

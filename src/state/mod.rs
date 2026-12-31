@@ -1020,7 +1020,7 @@ mod tests {
     fn test_binary_detection_bom_does_not_hide_binary_payload() {
         // Valid UTF-8 BOM followed by binary control bytes is still binary.
         let mut bytes = vec![0xEF, 0xBB, 0xBF];
-        bytes.extend(std::iter::repeat(0x01).take(100));
+        bytes.extend(std::iter::repeat_n(0x01, 100));
         assert!(is_binary_content(&bytes));
     }
 
@@ -1777,8 +1777,10 @@ mod tests {
     #[test]
     fn test_tab_should_prompt_to_save() {
         let settings = Settings::default();
-        let mut settings_classic = Settings::default();
-        settings_classic.quick_note_workflow = false;
+        let settings_classic = Settings {
+            quick_note_workflow: false,
+            ..Default::default()
+        };
         let tab_close = SavePromptContext::TabClose;
         let app_exit = SavePromptContext::AppExit;
 
@@ -2186,9 +2188,11 @@ mod tests {
 
     #[test]
     fn test_appstate_with_custom_settings() {
-        let mut settings = Settings::default();
-        settings.theme = Theme::Dark;
-        settings.font_size = 18.0;
+        let settings = Settings {
+            theme: Theme::Dark,
+            font_size: 18.0,
+            ..Default::default()
+        };
 
         let state = AppState::with_settings(settings);
         assert_eq!(state.settings.theme, Theme::Dark);
@@ -2251,8 +2255,10 @@ mod tests {
 
     #[test]
     fn test_appstate_has_unsaved_changes() {
-        let mut settings = Settings::default();
-        settings.quick_note_workflow = false;
+        let settings = Settings {
+            quick_note_workflow: false,
+            ..Default::default()
+        };
         let mut state = AppState::with_settings(settings);
         assert!(!state.has_unsaved_changes());
 
@@ -2344,8 +2350,10 @@ mod tests {
 
     #[test]
     fn test_appstate_request_exit_with_changes() {
-        let mut settings = Settings::default();
-        settings.quick_note_workflow = false;
+        let settings = Settings {
+            quick_note_workflow: false,
+            ..Default::default()
+        };
         let mut state = AppState::with_settings(settings);
         if let Some(tab) = state.active_tab_mut() {
             tab.set_content("modified".to_string());
@@ -2402,8 +2410,10 @@ mod tests {
 
     #[test]
     fn test_appstate_close_new_modified_tab_prompts() {
-        let mut settings = Settings::default();
-        settings.quick_note_workflow = false;
+        let settings = Settings {
+            quick_note_workflow: false,
+            ..Default::default()
+        };
         let mut state = AppState::with_settings(settings);
         let first_tab_id = state.tabs()[0].id;
 
@@ -2458,8 +2468,10 @@ mod tests {
 
     #[test]
     fn test_appstate_quit_with_mixed_tabs() {
-        let mut settings = Settings::default();
-        settings.quick_note_workflow = false;
+        let settings = Settings {
+            quick_note_workflow: false,
+            ..Default::default()
+        };
         let mut state = AppState::with_settings(settings);
 
         // Tab 0: new unmodified (initial)
@@ -2576,15 +2588,17 @@ mod tests {
     #[test]
     fn test_restore_session_tabs_with_missing_file() {
         // When a saved tab's file no longer exists, it should be skipped
-        let mut settings = Settings::default();
-        settings.last_open_tabs = vec![TabInfo {
-            path: Some(PathBuf::from("/nonexistent/file/that/does/not/exist.md")),
-            modified: false,
-            cursor_position: (0, 0),
-            scroll_offset: 0.0,
-            view_mode: ViewMode::Raw,
-            split_ratio: 0.5,
-        }];
+        let settings = Settings {
+            last_open_tabs: vec![TabInfo {
+                path: Some(PathBuf::from("/nonexistent/file/that/does/not/exist.md")),
+                modified: false,
+                cursor_position: (0, 0),
+                scroll_offset: 0.0,
+                view_mode: ViewMode::Raw,
+                split_ratio: 0.5,
+            }],
+            ..Default::default()
+        };
 
         let mut state = AppState::with_settings(settings);
         state.restore_tabs_from_settings();
@@ -2597,15 +2611,17 @@ mod tests {
     #[test]
     fn test_restore_session_tabs_skips_unsaved() {
         // Tabs without a path (unsaved) should be skipped during restore
-        let mut settings = Settings::default();
-        settings.last_open_tabs = vec![TabInfo {
-            path: None, // Unsaved tab
-            modified: true,
-            cursor_position: (5, 10),
-            scroll_offset: 50.0,
-            view_mode: ViewMode::Raw,
-            split_ratio: 0.5,
-        }];
+        let settings = Settings {
+            last_open_tabs: vec![TabInfo {
+                path: None, // Unsaved tab
+                modified: true,
+                cursor_position: (5, 10),
+                scroll_offset: 50.0,
+                view_mode: ViewMode::Raw,
+                split_ratio: 0.5,
+            }],
+            ..Default::default()
+        };
 
         let mut state = AppState::with_settings(settings);
         state.restore_tabs_from_settings();
@@ -2618,9 +2634,11 @@ mod tests {
     #[test]
     fn test_restore_session_tabs_active_index_clamped() {
         // Active tab index should be clamped to valid range
-        let mut settings = Settings::default();
-        settings.last_open_tabs = vec![]; // No tabs to restore
-        settings.active_tab_index = 100; // Invalid index
+        let settings = Settings {
+            last_open_tabs: vec![], // No tabs to restore
+            active_tab_index: 100,  // Invalid index
+            ..Default::default()
+        };
 
         let mut state = AppState::with_settings(settings);
         state.restore_tabs_from_settings();
@@ -2646,16 +2664,18 @@ mod tests {
         drop(file);
 
         // Set up settings with this file (with Rendered view mode)
-        let mut settings = Settings::default();
-        settings.last_open_tabs = vec![TabInfo {
-            path: Some(temp_file.clone()),
-            modified: false,
-            cursor_position: (1, 5),
-            scroll_offset: 25.0,
-            view_mode: ViewMode::Rendered, // Test restoring view mode
-            split_ratio: 0.5,
-        }];
-        settings.active_tab_index = 0;
+        let settings = Settings {
+            last_open_tabs: vec![TabInfo {
+                path: Some(temp_file.clone()),
+                modified: false,
+                cursor_position: (1, 5),
+                scroll_offset: 25.0,
+                view_mode: ViewMode::Rendered, // Test restoring view mode
+                split_ratio: 0.5,
+            }],
+            active_tab_index: 0,
+            ..Default::default()
+        };
 
         let mut state = AppState::with_settings(settings);
         state.restore_tabs_from_settings();
@@ -2692,26 +2712,28 @@ mod tests {
             .write_all(b"# File 2")
             .unwrap();
 
-        let mut settings = Settings::default();
-        settings.last_open_tabs = vec![
-            TabInfo {
-                path: Some(temp_file1.clone()),
-                modified: false,
-                cursor_position: (0, 0),
-                scroll_offset: 0.0,
-                view_mode: ViewMode::Raw, // First tab in raw mode
-                split_ratio: 0.5,
-            },
-            TabInfo {
-                path: Some(temp_file2.clone()),
-                modified: false,
-                cursor_position: (0, 0),
-                scroll_offset: 0.0,
-                view_mode: ViewMode::Rendered, // Second tab in rendered mode
-                split_ratio: 0.5,
-            },
-        ];
-        settings.active_tab_index = 1; // Second tab active
+        let settings = Settings {
+            last_open_tabs: vec![
+                TabInfo {
+                    path: Some(temp_file1.clone()),
+                    modified: false,
+                    cursor_position: (0, 0),
+                    scroll_offset: 0.0,
+                    view_mode: ViewMode::Raw, // First tab in raw mode
+                    split_ratio: 0.5,
+                },
+                TabInfo {
+                    path: Some(temp_file2.clone()),
+                    modified: false,
+                    cursor_position: (0, 0),
+                    scroll_offset: 0.0,
+                    view_mode: ViewMode::Rendered, // Second tab in rendered mode
+                    split_ratio: 0.5,
+                },
+            ],
+            active_tab_index: 1, // Second tab active
+            ..Default::default()
+        };
 
         let mut state = AppState::with_settings(settings);
         state.restore_tabs_from_settings();
@@ -2742,26 +2764,28 @@ mod tests {
             .write_all(b"# Existing File")
             .unwrap();
 
-        let mut settings = Settings::default();
-        settings.last_open_tabs = vec![
-            TabInfo {
-                path: Some(PathBuf::from("/nonexistent/file.md")),
-                modified: false,
-                cursor_position: (0, 0),
-                scroll_offset: 0.0,
-                view_mode: ViewMode::Raw,
-                split_ratio: 0.5,
-            },
-            TabInfo {
-                path: Some(temp_file.clone()),
-                modified: false,
-                cursor_position: (0, 0),
-                scroll_offset: 0.0,
-                view_mode: ViewMode::Rendered,
-                split_ratio: 0.5,
-            },
-        ];
-        settings.active_tab_index = 1;
+        let settings = Settings {
+            last_open_tabs: vec![
+                TabInfo {
+                    path: Some(PathBuf::from("/nonexistent/file.md")),
+                    modified: false,
+                    cursor_position: (0, 0),
+                    scroll_offset: 0.0,
+                    view_mode: ViewMode::Raw,
+                    split_ratio: 0.5,
+                },
+                TabInfo {
+                    path: Some(temp_file.clone()),
+                    modified: false,
+                    cursor_position: (0, 0),
+                    scroll_offset: 0.0,
+                    view_mode: ViewMode::Rendered,
+                    split_ratio: 0.5,
+                },
+            ],
+            active_tab_index: 1,
+            ..Default::default()
+        };
 
         let mut state = AppState::with_settings(settings);
         state.restore_tabs_from_settings();
@@ -2791,13 +2815,15 @@ mod tests {
             .write_all(b"# Test")
             .unwrap();
 
-        let mut settings = Settings::default();
-        settings.last_open_tabs = vec![TabInfo {
-            path: Some(temp_file.clone()),
-            view_mode: ViewMode::Split,
-            split_ratio: 0.65,
-            ..TabInfo::default()
-        }];
+        let settings = Settings {
+            last_open_tabs: vec![TabInfo {
+                path: Some(temp_file.clone()),
+                view_mode: ViewMode::Split,
+                split_ratio: 0.65,
+                ..TabInfo::default()
+            }],
+            ..Default::default()
+        };
 
         let mut state = AppState::with_settings(settings);
         state

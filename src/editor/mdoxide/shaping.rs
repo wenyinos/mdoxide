@@ -15,11 +15,8 @@
 //!
 //! Deeper visual validation lives in task **89.6** (`RUST_LOG=mdoxide::shaping`).
 
-use egui::{FontData, FontId};
 use harfrust::{BufferFlags, FontRef, ShaperData, UnicodeBuffer};
-use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, OnceLock};
 use unicode_script::UnicodeScript;
 
 /// One glyph after shaping, with advances in **points** (same unit as [`egui::FontId::size`]).
@@ -51,45 +48,6 @@ impl fmt::Display for ShapeError {
 }
 
 impl std::error::Error for ShapeError {}
-
-const MAX_CACHED_SHAPER_FACES: usize = 64;
-
-struct CachedShaperFace {
-    font_data: Arc<FontData>,
-    shaper_data: ShaperData,
-}
-
-static SHAPER_FACE_CACHE: OnceLock<Mutex<HashMap<usize, Arc<CachedShaperFace>>>> = OnceLock::new();
-
-fn get_or_insert_shaper_face(
-    font_data: Arc<FontData>,
-) -> Result<Arc<CachedShaperFace>, ShapeError> {
-    let key = Arc::as_ptr(&font_data) as usize;
-    let cache = SHAPER_FACE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-
-    if let Some(entry) = cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&key)
-        .cloned()
-    {
-        return Ok(entry);
-    }
-
-    let font = FontRef::from_index(font_data.font.as_ref(), font_data.index)
-        .map_err(|e| ShapeError::Font(e.to_string()))?;
-    let shaper_data = ShaperData::new(&font);
-    let entry = Arc::new(CachedShaperFace {
-        font_data,
-        shaper_data,
-    });
-
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if guard.len() >= MAX_CACHED_SHAPER_FACES && !guard.contains_key(&key) {
-        guard.clear();
-    }
-    Ok(guard.entry(key).or_insert_with(|| entry.clone()).clone())
-}
 
 fn shape_with_font_ref(
     text: &str,
@@ -131,33 +89,6 @@ fn shape_with_font_ref(
         });
     }
     Ok(glyphs)
-}
-
-/// Shape `text` with HarfRust using a cached [`Arc<FontData>`] and [`ShaperData`].
-pub fn shape_text_with_font_data(
-    text: &str,
-    font_data: Arc<FontData>,
-    font_size_pt: f32,
-) -> Result<Vec<ShapedGlyph>, ShapeError> {
-    if text.is_empty() || font_size_pt <= 0.0 {
-        return Ok(Vec::new());
-    }
-    let entry = get_or_insert_shaper_face(font_data)?;
-    let font = FontRef::from_index(entry.font_data.font.as_ref(), entry.font_data.index)
-        .map_err(|e| ShapeError::Font(e.to_string()))?;
-    shape_with_font_ref(text, &font, &entry.shaper_data, font_size_pt)
-}
-
-/// Shape `text` with HarfRust by selecting the best loaded font for `text` and `font_id`.
-///
-/// Chooses a loaded complex-script font when the text's first strong script is complex,
-/// falling back to the family font resolved from `font_id`.
-pub fn shape_text_for_font_id(
-    text: &str,
-    font_id: &FontId,
-) -> Result<Vec<ShapedGlyph>, ShapeError> {
-    let font_data = crate::fonts::font_data_for_text_shaping(text, font_id);
-    shape_text_with_font_data(text, font_data, font_id.size)
 }
 
 /// Shape `text` with HarfRust using the given TrueType/OpenType bytes.
@@ -295,17 +226,6 @@ pub fn shape_line_clusters(
     font_size_pt: f32,
 ) -> Result<Vec<ShapedCluster>, ShapeError> {
     let glyphs = shape_text(text, font_bytes, font_size_pt)?;
-    let mut clusters = group_clusters(&glyphs, text.len());
-    snap_clusters_to_char_boundaries(text, &mut clusters);
-    Ok(clusters)
-}
-
-/// Shape `text` using [`shape_text_for_font_id`] and return char-boundary-safe clusters.
-pub fn shape_line_clusters_for_font_id(
-    text: &str,
-    font_id: &FontId,
-) -> Result<Vec<ShapedCluster>, ShapeError> {
-    let glyphs = shape_text_for_font_id(text, font_id)?;
     let mut clusters = group_clusters(&glyphs, text.len());
     snap_clusters_to_char_boundaries(text, &mut clusters);
     Ok(clusters)
@@ -610,8 +530,8 @@ mod tests {
 
         let mut covered: Vec<bool> = vec![false; text.len()];
         for c in &cs {
-            for i in c.byte_start..c.byte_end {
-                covered[i] = true;
+            for covered in covered.iter_mut().take(c.byte_end).skip(c.byte_start) {
+                *covered = true;
             }
         }
         assert!(
@@ -848,16 +768,5 @@ mod tests {
         assert_eq!(cs.len(), 1);
         assert_eq!(cs[0].byte_start, 0);
         assert_eq!(cs[0].byte_end, 3);
-    }
-
-    #[test]
-    fn shape_text_for_font_id_caches_shaper_face() {
-        let font_id = FontId::proportional(14.0);
-        let first = shape_text_for_font_id("Hello", &font_id).expect("first shape");
-        let second = shape_text_for_font_id("World", &font_id).expect("cached shape");
-        assert!(!first.is_empty());
-        assert!(!second.is_empty());
-        let cache = SHAPER_FACE_CACHE.get().expect("cache initialized");
-        assert!(!cache.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
     }
 }

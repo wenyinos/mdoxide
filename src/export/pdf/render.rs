@@ -1579,9 +1579,11 @@ mod tests {
 
     #[test]
     fn h1_page_break_creates_extra_page() {
-        let mut opts = PdfExportOptions::default();
-        opts.page_break_before_h1 = true;
-        opts.include_page_numbers = false;
+        let mut opts = PdfExportOptions {
+            page_break_before_h1: true,
+            include_page_numbers: false,
+            ..Default::default()
+        };
         let theme = PdfTheme::print_default();
         let with_break =
             render_markdown_to_pdf("# A\n\ntext\n\n# B\n\ntext\n", &opts, &theme, None).unwrap();

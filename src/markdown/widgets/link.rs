@@ -301,7 +301,7 @@ impl<'a> RenderedLinkWidget<'a> {
 
         // Check if pointer is over this link when released
         let clicked_on_link =
-            primary_released && pointer_pos.map_or(false, |pos| link_rect.contains(pos));
+            primary_released && pointer_pos.is_some_and(|pos| link_rect.contains(pos));
 
         // Track whether we consumed a click (to prevent parent from entering edit mode)
         let mut click_consumed = false;

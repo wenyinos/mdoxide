@@ -585,20 +585,6 @@ fn fix_false_setext_headings(node: &mut MarkdownNode, source: &str) {
     }
 }
 
-/// Convert `BlockQuote` nodes containing `[!TYPE]` markers into `Callout` nodes.
-///
-/// GitHub-style callouts use the syntax:
-/// ```markdown
-/// > [!NOTE]
-/// > Content here
-/// ```
-/// With optional custom title: `> [!WARNING] Custom Title`
-/// And optional collapsed state: `> [!NOTE]-`
-///
-/// This function handles three cases:
-/// 1. A single blockquote whose first paragraph starts with `[!TYPE]` → convert to Callout
-/// 2. A single blockquote with multiple paragraphs, some starting with `[!TYPE]` → split & convert
-/// 3. Consecutive separate blockquotes (handled naturally since this runs before merge)
 /// Group `<div align="…">` HTML blocks into one aligned container.
 /// Parse the attributes of an `<img ...>` tag that MDOxide understands.
 /// Returns `(src, alt, title, width)`.
@@ -723,7 +709,7 @@ fn convert_aligned_div_blocks(node: &mut MarkdownNode) {
         let mut body: Vec<MarkdownNode> = Vec::new();
         let mut closing: Option<MarkdownNode> = None;
         let mut depth = 1usize;
-        while let Some(next) = iter.next() {
+        for next in iter.by_ref() {
             let html = match &next.node_type {
                 MarkdownNodeType::HtmlBlock(html) => Some(html.to_ascii_lowercase()),
                 _ => None,
@@ -766,8 +752,7 @@ fn parse_div_align(lower_html: &str) -> Option<DivAlign> {
     let end = lower_html[start..].find('>')? + start;
     let attrs = &lower_html[start..end];
     let align_pos = attrs.find("align")?;
-    let value = attrs[align_pos + "align".len()..]
-        .trim_start_matches(|ch: char| ch == '=' || ch == ' ' || ch == '"' || ch == '\'');
+    let value = attrs[align_pos + "align".len()..].trim_start_matches(['=', ' ', '"', '\'']);
     if value.starts_with("center") {
         Some(DivAlign::Center)
     } else if value.starts_with("right") {
@@ -849,7 +834,7 @@ fn convert_details_blocks(node: &mut MarkdownNode) {
         let mut body: Vec<MarkdownNode> = Vec::new();
         let mut closing: Option<MarkdownNode> = None;
         let mut depth = 1usize;
-        while let Some(next) = iter.next() {
+        for next in iter.by_ref() {
             let html = match &next.node_type {
                 MarkdownNodeType::HtmlBlock(html) => Some(html.to_ascii_lowercase()),
                 _ => None,
@@ -1115,8 +1100,8 @@ fn extract_callout_info(
 
     // Check for collapsed marker right after the closing bracket
     let after_bracket = &trimmed[close_bracket + 1..];
-    let (collapsed, rest) = if after_bracket.starts_with('-') {
-        (true, after_bracket[1..].trim_start())
+    let (collapsed, rest) = if let Some(rest) = after_bracket.strip_prefix('-') {
+        (true, rest.trim_start())
     } else {
         (false, after_bracket.trim_start())
     };
@@ -2622,9 +2607,11 @@ mod tests {
             .root
             .children
             .iter()
-            .find_map(|child| match &child.node_type {
-                MarkdownNodeType::Details { summary, .. } if summary == "Outer" => Some(child),
-                _ => None,
+            .find(|child| {
+                matches!(
+                    &child.node_type,
+                    MarkdownNodeType::Details { summary, .. } if summary == "Outer"
+                )
             })
             .expect("outer details");
         assert!(outer.children.iter().any(|child| matches!(

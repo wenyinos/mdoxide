@@ -379,7 +379,7 @@ pub fn scan_children_shallow(dir: &Path, hidden_patterns: &[String]) -> Vec<File
 }
 
 /// Sort file tree entries: directories first, then alphabetically (case-insensitive).
-fn sort_entries(entries: &mut Vec<FileTreeNode>) {
+fn sort_entries(entries: &mut [FileTreeNode]) {
     entries.sort_by(|a, b| match (a.is_directory(), b.is_directory()) {
         (true, false) => std::cmp::Ordering::Less,
         (false, true) => std::cmp::Ordering::Greater,

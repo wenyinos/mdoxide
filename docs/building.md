@@ -44,7 +44,7 @@ cargo run --release           # 开发运行（优化）
 cargo build --release         # 产物：target/release/mdoxide（Linux）/ mdoxide.exe（Windows）
 cargo test --release          # 单元测试（v0.9.7：1786 通过 / 2 忽略，见 CI）
 cargo check                   # 快速类型检查
-cargo clippy --release        # 静态检查（允许既有风格告警，仅要求 correctness 门禁通过）
+cargo clippy --release        # 静态检查（v0.9.7 后风格告警已清零；CI 仍以 -D clippy::correctness 作为门禁）
 cargo fmt                     # 格式化
 ```
 

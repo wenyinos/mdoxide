@@ -689,7 +689,7 @@ mod tests {
 
         // Result depends on whether we have write permissions
         // Just verify it doesn't panic and returns a bool
-        assert!(result == true || result == false);
+        let _: bool = result;
     }
 
     #[test]
@@ -714,10 +714,14 @@ mod tests {
     #[test]
     fn test_save_config_skips_identical_writes_and_preserves_backup() {
         let dir = tempfile::TempDir::new().unwrap();
-        let mut first = Settings::default();
-        first.font_size = 16.0;
-        let mut second = Settings::default();
-        second.font_size = 17.0;
+        let first = Settings {
+            font_size: 16.0,
+            ..Default::default()
+        };
+        let second = Settings {
+            font_size: 17.0,
+            ..Default::default()
+        };
 
         save_config_in_dir(dir.path(), &first).unwrap();
         let first_json = fs::read_to_string(dir.path().join(CONFIG_FILE_NAME)).unwrap();

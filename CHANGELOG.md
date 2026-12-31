@@ -2,6 +2,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [Unreleased]
+
+### 改进
+
+- **Clippy 基线告警清零**：修复全部 388 条 Clippy 输出（去重后 368 处告警，覆盖 100 个源文件与 Cargo.toml），包括 `field_reassign_with_default`、`unnecessary_to_owned`、`needless_borrow`、`collapsible_if`、`unnecessary_map_or`、`manual_strip`、`needless_range_loop`、`derivable_impls`、`if_same_then_else`、`type_complexity` 等；删除 `shaping.rs` 中未使用的 `ShaperData` 缓存与相关函数、`ansi_render::render_lines`、`single_instance::poll`、`terminal::pty::pid`、`TerminalPanelState::toggle`、`HtmlExportOptions::resolved_link_base` 等死代码；`embed-resource` 移入 `[target.'cfg(windows)'.build-dependencies]`。
+
 ## [0.9.7] - 2026-12-31
 
 ### 修复

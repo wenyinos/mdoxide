@@ -352,10 +352,8 @@ fn try_forward_paths(port: u16, token: &str, paths: &[PathBuf]) -> bool {
         }
     }
 
-    if paths.is_empty() {
-        if stream.write_all(b"__FOCUS__\n").is_err() {
-            return false;
-        }
+    if paths.is_empty() && stream.write_all(b"__FOCUS__\n").is_err() {
+        return false;
     }
 
     let _ = stream.flush();
@@ -467,18 +465,6 @@ impl SingleInstanceListener {
             messages.push(msg);
         }
         messages
-    }
-
-    /// Drain all pending paths from the background thread (non-blocking).
-    /// Backwards-compatible wrapper over `poll_messages`.
-    pub fn poll(&self) -> Vec<PathBuf> {
-        let mut all_paths = Vec::new();
-        for msg in self.poll_messages() {
-            if let InstanceMessage::OpenPaths(paths) = msg {
-                all_paths.extend(paths);
-            }
-        }
-        all_paths
     }
 }
 
@@ -648,6 +634,7 @@ mod tests {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(&path)
             .unwrap();
         assert!(first.try_lock().is_ok());
@@ -656,6 +643,7 @@ mod tests {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(&path)
             .unwrap();
         assert!(second.try_lock().is_err());

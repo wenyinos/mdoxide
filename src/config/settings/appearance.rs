@@ -207,19 +207,19 @@ impl ParagraphIndent {
     /// Get the indentation value in em units.
     ///
     /// Returns `None` for `Off` (no indentation).
-    pub fn to_em(&self) -> Option<f32> {
+    pub fn to_em(self) -> Option<f32> {
         match self {
             ParagraphIndent::Off => None,
             ParagraphIndent::Chinese => Some(2.0),
             ParagraphIndent::Japanese => Some(1.0),
-            ParagraphIndent::Custom(tenths) => Some(*tenths as f32 / 10.0),
+            ParagraphIndent::Custom(tenths) => Some(tenths as f32 / 10.0),
         }
     }
 
     /// Get the indentation value in pixels given a font size.
     ///
     /// Returns `None` for `Off` (no indentation).
-    pub fn to_pixels(&self, font_size: f32) -> Option<f32> {
+    pub fn to_pixels(self, font_size: f32) -> Option<f32> {
         self.to_em().map(|em| em * font_size)
     }
 
@@ -240,7 +240,7 @@ impl ParagraphIndent {
     /// Get CSS text-indent value string.
     ///
     /// Returns `None` for `Off`.
-    pub fn to_css(&self) -> Option<String> {
+    pub fn to_css(self) -> Option<String> {
         self.to_em().map(|em| format!("{}em", em))
     }
 }
@@ -408,13 +408,13 @@ impl MaxLineWidth {
     /// Convert to pixel width given a font's approximate character width.
     ///
     /// Returns `None` for `Off` (no limit) and `Auto` (viewport-dependent).
-    pub fn to_pixels(&self, char_width: f32) -> Option<f32> {
+    pub fn to_pixels(self, char_width: f32) -> Option<f32> {
         match self {
             MaxLineWidth::Auto | MaxLineWidth::Off => None,
             MaxLineWidth::Col80 => Some(char_width * 80.0),
             MaxLineWidth::Col100 => Some(char_width * 100.0),
             MaxLineWidth::Col120 => Some(char_width * 120.0),
-            MaxLineWidth::Custom(px) => Some(*px as f32),
+            MaxLineWidth::Custom(px) => Some(px as f32),
         }
     }
 
@@ -492,7 +492,7 @@ impl LogLevel {
     }
 
     /// Convert to log::LevelFilter for env_logger initialization.
-    pub fn to_level_filter(&self) -> log::LevelFilter {
+    pub fn to_level_filter(self) -> log::LevelFilter {
         match self {
             LogLevel::Debug => log::LevelFilter::Debug,
             LogLevel::Info => log::LevelFilter::Info,

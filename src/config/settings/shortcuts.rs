@@ -98,16 +98,16 @@ impl KeyModifiers {
     }
 
     /// Convert to egui::Modifiers for comparison
-    pub fn to_egui(&self) -> egui::Modifiers {
+    pub fn to_egui(self) -> egui::Modifiers {
         let mut mods = egui::Modifiers::NONE;
         if self.ctrl {
-            mods = mods | egui::Modifiers::COMMAND;
+            mods |= egui::Modifiers::COMMAND;
         }
         if self.shift {
-            mods = mods | egui::Modifiers::SHIFT;
+            mods |= egui::Modifiers::SHIFT;
         }
         if self.alt {
-            mods = mods | egui::Modifiers::ALT;
+            mods |= egui::Modifiers::ALT;
         }
         // Note: raw_ctrl is handled specially in KeyBinding::matches()
         mods
@@ -236,7 +236,7 @@ pub enum KeyCode {
 
 impl KeyCode {
     /// Convert to egui::Key
-    pub fn to_egui(&self) -> egui::Key {
+    pub fn to_egui(self) -> egui::Key {
         match self {
             // Letters
             KeyCode::A => egui::Key::A,
@@ -1035,19 +1035,11 @@ impl ShortcutCommand {
 ///
 /// Maps commands to their key bindings. Uses a HashMap for flexible storage
 /// while providing easy access methods.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct KeyboardShortcuts {
     /// Custom bindings that override defaults (command -> binding)
     bindings: std::collections::HashMap<ShortcutCommand, KeyBinding>,
-}
-
-impl Default for KeyboardShortcuts {
-    fn default() -> Self {
-        Self {
-            bindings: std::collections::HashMap::new(),
-        }
-    }
 }
 
 impl KeyboardShortcuts {

@@ -30,11 +30,11 @@ const INNER_PADDING: f32 = 2.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ViewSegmentAction {
     /// Switch to Raw mode
-    SetRaw,
+    Raw,
     /// Switch to Split mode
-    SetSplit,
+    Split,
     /// Switch to Rendered mode
-    SetRendered,
+    Rendered,
 }
 
 /// View mode segmented control widget.
@@ -142,21 +142,21 @@ impl ViewModeSegment {
                 ViewMode::Raw,
                 "R",
                 "Raw Editor",
-                ViewSegmentAction::SetRaw,
+                ViewSegmentAction::Raw,
                 true,
             ),
             (
                 ViewMode::Split,
                 "S",
                 "Split View",
-                ViewSegmentAction::SetSplit,
+                ViewSegmentAction::Split,
                 split_available,
             ),
             (
                 ViewMode::Rendered,
                 "V",
                 "Rendered View",
-                ViewSegmentAction::SetRendered,
+                ViewSegmentAction::Rendered,
                 rendered_available,
             ),
         ];
@@ -322,12 +322,12 @@ impl ViewModeSegment {
         ui.painter().rect_filled(rect, CORNER_ROUNDING, bg_color);
 
         let segments = [
-            (ViewMode::Raw, "R", "Raw Editor", ViewSegmentAction::SetRaw),
+            (ViewMode::Raw, "R", "Raw Editor", ViewSegmentAction::Raw),
             (
                 ViewMode::Rendered,
                 "V",
                 "Rendered View",
-                ViewSegmentAction::SetRendered,
+                ViewSegmentAction::Rendered,
             ),
         ];
 
@@ -503,13 +503,13 @@ mod tests {
 
     #[test]
     fn test_view_segment_action_equality() {
-        assert_eq!(ViewSegmentAction::SetRaw, ViewSegmentAction::SetRaw);
-        assert_ne!(ViewSegmentAction::SetRaw, ViewSegmentAction::SetSplit);
+        assert_eq!(ViewSegmentAction::Raw, ViewSegmentAction::Raw);
+        assert_ne!(ViewSegmentAction::Raw, ViewSegmentAction::Split);
     }
 
     #[test]
     fn test_view_mode_segment_default() {
-        let segment = ViewModeSegment::default();
+        let segment = ViewModeSegment;
         let _ = segment;
     }
 }

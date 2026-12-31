@@ -58,7 +58,7 @@ impl MDOxideApp {
 
     pub(super) fn render_central_overlays(&mut self, ctx: &egui::Context, is_dark: bool) {
         // Render dialogs
-        self.render_dialogs(&ctx);
+        self.render_dialogs(ctx);
 
         // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
         // Quick File Switcher Overlay (Ctrl+P)
@@ -72,7 +72,7 @@ impl MDOxideApp {
                 let index_progress = self.workspace_file_index.progress();
 
                 let output = self.quick_switcher.show(
-                    &ctx,
+                    ctx,
                     &files,
                     &recent_files,
                     &root_path,
@@ -108,7 +108,7 @@ impl MDOxideApp {
         // `pending_palette_command` and executed after render in update().
         if self.command_palette.is_open() {
             let shortcuts = self.state.settings.keyboard_shortcuts.clone();
-            let palette_output = self.command_palette.show(&ctx, &shortcuts, is_dark);
+            let palette_output = self.command_palette.show(ctx, &shortcuts, is_dark);
 
             if let Some(cmd) = palette_output.selected_command {
                 self.command_palette.record_recent(cmd);
@@ -125,7 +125,7 @@ impl MDOxideApp {
 
         // File Operation Dialog (New File, Rename, Delete, etc.)
         if let Some(mut dialog) = self.file_operation_dialog.take() {
-            let result = dialog.show(&ctx, is_dark);
+            let result = dialog.show(ctx, is_dark);
 
             match result {
                 FileOperationResult::None => {
@@ -146,7 +146,7 @@ impl MDOxideApp {
                     self.handle_rename_file(old, new);
                 }
                 FileOperationResult::Delete(path) => {
-                    self.handle_delete_file(path, Some(&ctx));
+                    self.handle_delete_file(path, Some(ctx));
                 }
             }
         }
@@ -155,7 +155,7 @@ impl MDOxideApp {
         // Go to Line Dialog (Ctrl+G)
         // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
         if let Some(mut dialog) = self.state.ui.go_to_line_dialog.take() {
-            let result = dialog.show(&ctx, is_dark);
+            let result = dialog.show(ctx, is_dark);
 
             match result {
                 GoToLineResult::None => {
@@ -186,7 +186,7 @@ impl MDOxideApp {
 
                 let output = self
                     .search_panel
-                    .show(&ctx, &workspace_root, is_dark, index_progress);
+                    .show(ctx, &workspace_root, is_dark, index_progress);
 
                 // Trigger search when requested
                 if output.should_search {

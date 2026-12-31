@@ -989,7 +989,7 @@ impl ProductivityPanel {
                                 [ui.available_width(), 26.0],
                                 Button::new(Self::pomodoro_button_label(
                                     STOP,
-                                    &t!("productivity.pomodoro.stop").to_string(),
+                                    t!("productivity.pomodoro.stop").as_ref(),
                                     danger_color,
                                 )),
                             )
@@ -1017,7 +1017,7 @@ impl ProductivityPanel {
                                 [half_w, 26.0],
                                 Button::new(Self::pomodoro_button_label(
                                     PLAY,
-                                    &t!("productivity.pomodoro.start_work").to_string(),
+                                    t!("productivity.pomodoro.start_work").as_ref(),
                                     accent_color,
                                 )),
                             )
@@ -1030,7 +1030,7 @@ impl ProductivityPanel {
                                 [half_w, 26.0],
                                 Button::new(Self::pomodoro_button_label(
                                     COFFEE,
-                                    &t!("productivity.pomodoro.start_break").to_string(),
+                                    t!("productivity.pomodoro.start_break").as_ref(),
                                     success_color,
                                 )),
                             )

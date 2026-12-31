@@ -335,7 +335,7 @@ impl SettingsPanel {
                     .get(&key)
                     .cloned()
                     .unwrap_or_default();
-                let desired = f32::max(120.0, f32::min(ui.available_width() - 72.0, 420.0));
+                let desired = (ui.available_width() - 72.0).clamp(120.0, 420.0);
                 let te = egui::TextEdit::singleline(&mut path)
                     .desired_width(desired)
                     .hint_text(t!("settings.editor.language_server_default_path").to_string());

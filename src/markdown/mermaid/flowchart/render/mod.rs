@@ -54,7 +54,7 @@ pub fn render_flowchart(
                     let edge_length = ((to_center.x - from_center.x).powi(2)
                         + (to_center.y - from_center.y).powi(2))
                     .sqrt();
-                    let max_label_width = edge_length.max(60.0).min(200.0) * 0.8;
+                    let max_label_width = edge_length.clamp(60.0, 200.0) * 0.8;
 
                     // Measure and potentially truncate
                     let text_size = text_measurer.measure(label, label_font_size);

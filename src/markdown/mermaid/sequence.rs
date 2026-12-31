@@ -1066,6 +1066,7 @@ fn draw_activation_box(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_note(
     painter: &egui::Painter,
     note: &SeqNote,

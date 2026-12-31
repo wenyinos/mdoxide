@@ -77,15 +77,14 @@ pub fn parse_frontmatter(source: &str) -> (Option<MermaidFrontmatter>, &str) {
     let after_opening = after_dashes.trim_start_matches([' ', '\t']);
 
     // Must have a newline after opening ---
-    let (newline_len, after_newline) = if after_opening.starts_with("\r\n") {
-        (2, &after_opening[2..])
-    } else if after_opening.starts_with('\n') {
-        (1, &after_opening[1..])
+    let after_newline = if let Some(rest) = after_opening.strip_prefix("\r\n") {
+        rest
+    } else if let Some(rest) = after_opening.strip_prefix('\n') {
+        rest
     } else {
         // No newline after opening ---, invalid frontmatter
         return (None, source);
     };
-    let _ = newline_len; // silence unused warning
 
     // Find the closing --- by scanning line by line
     let mut yaml_end = None;
@@ -124,10 +123,10 @@ pub fn parse_frontmatter(source: &str) -> (Option<MermaidFrontmatter>, &str) {
     let after_closing = after_closing.trim_start_matches([' ', '\t']);
 
     // Skip the newline after closing ---
-    let diagram_source = if after_closing.starts_with("\r\n") {
-        &after_closing[2..]
-    } else if after_closing.starts_with('\n') {
-        &after_closing[1..]
+    let diagram_source = if let Some(rest) = after_closing.strip_prefix("\r\n") {
+        rest
+    } else if let Some(rest) = after_closing.strip_prefix('\n') {
+        rest
     } else {
         after_closing
     };

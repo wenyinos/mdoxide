@@ -98,7 +98,7 @@ impl WelcomePanel {
                     // ── Theme ─────────────────────────────────────────
                     Self::section_heading(
                         ui,
-                        &t!("welcome.section.appearance").to_string(),
+                        t!("welcome.section.appearance").as_ref(),
                         text_color,
                     );
 
@@ -212,17 +212,13 @@ impl WelcomePanel {
                     });
 
                     // ── Editor ─────────────────────────────────────────
-                    Self::section_heading(
-                        ui,
-                        &t!("welcome.section.editor").to_string(),
-                        text_color,
-                    );
+                    Self::section_heading(ui, t!("welcome.section.editor").as_ref(), text_color);
 
                     if Self::setting_toggle(
                         ui,
                         &mut settings.word_wrap,
-                        &t!("settings.editor.word_wrap").to_string(),
-                        &t!("settings.editor.word_wrap_tooltip").to_string(),
+                        t!("settings.editor.word_wrap").as_ref(),
+                        t!("settings.editor.word_wrap_tooltip").as_ref(),
                         weak_color,
                     ) {
                         changed = true;
@@ -231,8 +227,8 @@ impl WelcomePanel {
                     if Self::setting_toggle(
                         ui,
                         &mut settings.show_line_numbers,
-                        &t!("settings.editor.show_line_numbers").to_string(),
-                        &t!("settings.editor.line_numbers_tooltip").to_string(),
+                        t!("settings.editor.show_line_numbers").as_ref(),
+                        t!("settings.editor.line_numbers_tooltip").as_ref(),
                         weak_color,
                     ) {
                         changed = true;
@@ -241,8 +237,8 @@ impl WelcomePanel {
                     if Self::setting_toggle(
                         ui,
                         &mut settings.minimap_enabled,
-                        &t!("settings.editor.show_minimap").to_string(),
-                        &t!("settings.editor.minimap_tooltip").to_string(),
+                        t!("settings.editor.show_minimap").as_ref(),
+                        t!("settings.editor.minimap_tooltip").as_ref(),
                         weak_color,
                     ) {
                         changed = true;
@@ -251,8 +247,8 @@ impl WelcomePanel {
                     if Self::setting_toggle(
                         ui,
                         &mut settings.highlight_matching_pairs,
-                        &t!("settings.editor.highlight_brackets").to_string(),
-                        &t!("settings.editor.brackets_tooltip").to_string(),
+                        t!("settings.editor.highlight_brackets").as_ref(),
+                        t!("settings.editor.brackets_tooltip").as_ref(),
                         weak_color,
                     ) {
                         changed = true;
@@ -261,8 +257,8 @@ impl WelcomePanel {
                     if Self::setting_toggle(
                         ui,
                         &mut settings.auto_close_brackets,
-                        &t!("settings.editor.auto_close_brackets").to_string(),
-                        &t!("settings.editor.auto_close_tooltip").to_string(),
+                        t!("settings.editor.auto_close_brackets").as_ref(),
+                        t!("settings.editor.auto_close_tooltip").as_ref(),
                         weak_color,
                     ) {
                         changed = true;
@@ -271,8 +267,8 @@ impl WelcomePanel {
                     if Self::setting_toggle(
                         ui,
                         &mut settings.syntax_highlighting_enabled,
-                        &t!("settings.editor.syntax_highlighting").to_string(),
-                        &t!("settings.editor.syntax_tooltip").to_string(),
+                        t!("settings.editor.syntax_highlighting").as_ref(),
+                        t!("settings.editor.syntax_tooltip").as_ref(),
                         weak_color,
                     ) {
                         changed = true;
@@ -281,8 +277,8 @@ impl WelcomePanel {
                     if Self::setting_toggle(
                         ui,
                         &mut settings.use_spaces,
-                        &t!("settings.editor.use_spaces").to_string(),
-                        &t!("settings.editor.use_spaces_tooltip").to_string(),
+                        t!("settings.editor.use_spaces").as_ref(),
+                        t!("settings.editor.use_spaces_tooltip").as_ref(),
                         weak_color,
                     ) {
                         changed = true;
@@ -327,7 +323,7 @@ impl WelcomePanel {
                     // ── Line Width ─────────────────────────────────────
                     Self::section_heading(
                         ui,
-                        &t!("settings.editor.max_line_width").to_string(),
+                        t!("settings.editor.max_line_width").as_ref(),
                         text_color,
                     );
 
@@ -392,7 +388,7 @@ impl WelcomePanel {
                     });
 
                     // ── CJK Font Preference ───────────────────────────
-                    Self::section_heading(ui, &t!("welcome.section.cjk").to_string(), text_color);
+                    Self::section_heading(ui, t!("welcome.section.cjk").as_ref(), text_color);
 
                     ui.label(
                         RichText::new(t!("settings.editor.cjk_preference_hint").to_string())
@@ -489,13 +485,13 @@ impl WelcomePanel {
                     );
 
                     // ── Files ──────────────────────────────────────────
-                    Self::section_heading(ui, &t!("welcome.section.files").to_string(), text_color);
+                    Self::section_heading(ui, t!("welcome.section.files").as_ref(), text_color);
 
                     if Self::setting_toggle(
                         ui,
                         &mut settings.auto_save_enabled_default,
-                        &t!("settings.files.enable_auto_save").to_string(),
-                        &t!("settings.files.auto_save_tooltip").to_string(),
+                        t!("settings.files.enable_auto_save").as_ref(),
+                        t!("settings.files.auto_save_tooltip").as_ref(),
                         weak_color,
                     ) {
                         changed = true;
@@ -505,8 +501,8 @@ impl WelcomePanel {
                     if Self::setting_toggle(
                         ui,
                         &mut settings.show_welcome_on_empty_launch,
-                        &t!("welcome.show_on_empty_launch").to_string(),
-                        &t!("welcome.show_on_empty_launch_hint").to_string(),
+                        t!("welcome.show_on_empty_launch").as_ref(),
+                        t!("welcome.show_on_empty_launch_hint").as_ref(),
                         weak_color,
                     ) {
                         changed = true;
@@ -531,6 +527,6 @@ mod tests {
 
     #[test]
     fn test_welcome_panel_default() {
-        let _panel = WelcomePanel::default();
+        let _panel = WelcomePanel;
     }
 }

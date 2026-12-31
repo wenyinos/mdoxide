@@ -47,9 +47,10 @@ const MAX_PANEL_HEIGHT: f32 = 500.0;
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Status of pipeline execution.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum PipelineStatus {
     /// No command has been run yet.
+    #[default]
     Idle,
     /// Command is currently executing.
     Running,
@@ -71,12 +72,6 @@ pub enum PipelineStatus {
     Cancelled,
     /// Command timed out.
     TimedOut,
-}
-
-impl Default for PipelineStatus {
-    fn default() -> Self {
-        Self::Idle
-    }
 }
 
 impl PipelineStatus {
@@ -857,15 +852,14 @@ impl PipelinePanel {
                         }
 
                         // Cancel button (only when running for this tab)
-                        if is_running_for_tab {
-                            if ui
+                        if is_running_for_tab
+                            && ui
                                 .button(phosphor_rich_text(STOP, 14.0).color(error_color))
                                 .on_hover_text(t!("pipeline.cancel_tooltip").to_string())
                                 .clicked()
-                            {
-                                self.cancel();
-                                tab_state.status = PipelineStatus::Cancelled;
-                            }
+                        {
+                            self.cancel();
+                            tab_state.status = PipelineStatus::Cancelled;
                         }
                     });
                 });

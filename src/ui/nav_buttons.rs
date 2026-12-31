@@ -94,7 +94,7 @@ pub fn render_nav_buttons(ui: &mut Ui, editor_rect: Rect, is_dark_mode: bool) ->
 
     // Expand the hover detection area slightly for better UX
     let hover_area = container_rect.expand(20.0);
-    let is_near = mouse_pos.map_or(false, |pos| hover_area.contains(pos));
+    let is_near = mouse_pos.is_some_and(|pos| hover_area.contains(pos));
 
     // Only render buttons if mouse is near the area
     // This prevents visual clutter when not navigating
@@ -142,7 +142,7 @@ pub fn render_nav_buttons(ui: &mut Ui, editor_rect: Rect, is_dark_mode: bool) ->
             let button_rect = Rect::from_min_size(pos, Vec2::splat(BUTTON_SIZE));
 
             // Check if this specific button is hovered
-            let button_hovered = mouse_pos.map_or(false, |mp| button_rect.contains(mp));
+            let button_hovered = mouse_pos.is_some_and(|mp| button_rect.contains(mp));
 
             // Determine colors based on hover state and theme
             let (bg_color, text_color) = get_button_colors(is_dark_mode, button_hovered);

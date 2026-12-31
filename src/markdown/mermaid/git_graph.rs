@@ -150,7 +150,6 @@ pub fn parse_git_graph(source: &str) -> Result<GitGraph, String> {
         // Parse checkout
         else if line_lower.starts_with("checkout") {
             let name = line[8..]
-                .trim()
                 .split_whitespace()
                 .next()
                 .unwrap_or("")

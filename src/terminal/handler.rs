@@ -49,7 +49,7 @@ impl<'a> vte::Perform for TerminalHandler<'a> {
             // Horizontal Tab (HT)
             0x09 => self.screen.tab(),
             // Line Feed (LF), Vertical Tab (VT), Form Feed (FF)
-            0x0A | 0x0B | 0x0C => self.screen.line_feed(),
+            0x0A..=0x0C => self.screen.line_feed(),
             // Carriage Return (CR)
             0x0D => self.screen.carriage_return(),
             // Shift Out (SO) - switch to G1 character set

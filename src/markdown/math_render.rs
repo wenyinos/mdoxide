@@ -68,11 +68,13 @@ pub fn render_latex(
 
     let effective_font_size = font_size.max(6.0);
     let padding = 2.0;
-    let mut opts = RenderOptions::default();
-    opts.font_size = effective_font_size;
-    opts.padding = padding;
-    opts.background_color = Color::new(0.0, 0.0, 0.0, 0.0);
-    opts.device_pixel_ratio = dpr.clamp(1.0, 4.0);
+    let opts = RenderOptions {
+        font_size: effective_font_size,
+        padding,
+        background_color: Color::new(0.0, 0.0, 0.0, 0.0),
+        device_pixel_ratio: dpr.clamp(1.0, 4.0),
+        ..Default::default()
+    };
 
     let png = render_to_png(&display_list, &opts)?;
 

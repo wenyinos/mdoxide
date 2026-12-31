@@ -587,7 +587,7 @@ fn find_arrow_pattern(
 
     for &(pattern, style, arrow_start, arrow_end) in ARROW_PATTERNS {
         if let Some(pos) = text.find(pattern) {
-            let dominated = best_match.map_or(false, |(best_pos, best_pat, _, _, _)| {
+            let dominated = best_match.is_some_and(|(best_pos, best_pat, _, _, _)| {
                 pos > best_pos || (pos == best_pos && pattern.len() <= best_pat.len())
             });
             if !dominated {
@@ -604,10 +604,10 @@ fn parse_edge_label(text: &str) -> (Option<String>, &str) {
     let text = text.trim();
 
     // Check for label syntax: |label|
-    if text.starts_with('|') {
-        if let Some(end_pos) = text[1..].find('|') {
-            let label = text[1..=end_pos].trim();
-            let rest = text[end_pos + 2..].trim();
+    if let Some(inner) = text.strip_prefix('|') {
+        if let Some(end_pos) = inner.find('|') {
+            let label = inner[..end_pos].trim();
+            let rest = inner[end_pos + 1..].trim();
             return (Some(clean_label(label)), rest);
         }
     }
@@ -628,8 +628,8 @@ fn extract_dash_label(node_text: &str) -> (&str, Option<String>) {
         let after_closer = &text[closer_pos + 1..];
 
         for pattern in &label_start_patterns {
-            if after_closer.starts_with(pattern) {
-                let label = after_closer[pattern.len()..].trim();
+            if let Some(stripped) = after_closer.strip_prefix(pattern) {
+                let label = stripped.trim();
                 let node_part = &text[..=closer_pos];
                 log::trace!(
                     "extract_dash_label: found dash label, node='{}', label='{}'",
@@ -641,8 +641,7 @@ fn extract_dash_label(node_text: &str) -> (&str, Option<String>) {
         }
 
         for pattern_start in ["--", "-.", "=="] {
-            if after_closer.starts_with(pattern_start) {
-                let rest = &after_closer[pattern_start.len()..];
+            if let Some(rest) = after_closer.strip_prefix(pattern_start) {
                 if rest.is_empty() || rest.starts_with(char::is_whitespace) {
                     let label = rest.trim();
                     let node_part = &text[..=closer_pos];
@@ -707,15 +706,14 @@ fn split_by_ampersand(text: &str) -> Vec<&str> {
     }
 }
 
+/// Parsed nodes `(id, label, shape)` for an edge line.
+pub(crate) type ParsedFlowNode = (String, String, NodeShape);
+
 /// Parse a line that may contain chained edges, returning all nodes and all edges.
-pub(crate) fn parse_edge_line_full(
-    line: &str,
-) -> Option<(Vec<(String, String, NodeShape)>, Vec<FlowEdge>)> {
+pub(crate) fn parse_edge_line_full(line: &str) -> Option<(Vec<ParsedFlowNode>, Vec<FlowEdge>)> {
     let line = strip_trailing_semicolon(line.trim());
 
-    if find_arrow_pattern(line).is_none() {
-        return None;
-    }
+    find_arrow_pattern(line)?;
 
     let mut all_nodes: Vec<(String, String, NodeShape)> = Vec::new();
     let mut all_edges: Vec<FlowEdge> = Vec::new();

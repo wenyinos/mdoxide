@@ -200,7 +200,7 @@ impl SyntaxHighlighter {
             })
             .collect();
         // Sort by display name
-        themes.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        themes.sort_by_key(|a| a.1.to_lowercase());
         themes
     }
 
@@ -683,7 +683,7 @@ pub fn get_available_languages() -> Vec<(String, String)> {
     }
 
     // Sort by display name
-    languages.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+    languages.sort_by_key(|a| a.1.to_lowercase());
 
     languages
 }
@@ -712,7 +712,7 @@ fn prettify_theme_name(name: &str) -> String {
         "zenburn" => "Zenburn".to_string(),
         // Default: capitalize and replace separators
         _ => name
-            .split(|c| c == '-' || c == '_' || c == '.')
+            .split(['-', '_', '.'])
             .map(|word| {
                 let mut chars = word.chars();
                 match chars.next() {
@@ -1022,13 +1022,11 @@ mod tests {
             let syntax1 = highlighter.find_syntax_for_language(alias);
             let syntax2 = highlighter.find_syntax_for_language(canonical);
 
-            if syntax1.is_some() && syntax2.is_some() {
+            if let (Some(s1), Some(s2)) = (syntax1, syntax2) {
                 assert_eq!(
-                    syntax1.unwrap().name,
-                    syntax2.unwrap().name,
+                    s1.name, s2.name,
                     "Alias {} should map to same syntax as {}",
-                    alias,
-                    canonical
+                    alias, canonical
                 );
             }
         }

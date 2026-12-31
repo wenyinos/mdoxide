@@ -62,7 +62,7 @@ pub trait TextMeasurer {
         let mut high = chars.len();
 
         while low < high {
-            let mid = (low + high + 1) / 2;
+            let mid = (low + high).div_ceil(2);
             let truncated: String = chars[..mid].iter().collect();
             let width = self.measure(&truncated, font_size).width;
 

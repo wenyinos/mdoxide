@@ -388,16 +388,12 @@ pub fn find_trigger_at_cursor(
     }
 
     // Check if it's a valid trigger
-    if let Some(expansion) = manager.get_expansion(word) {
-        Some(SnippetMatch {
-            start: word_start,
-            end: cursor_byte_pos,
-            trigger: word.to_string(),
-            expansion,
-        })
-    } else {
-        None
-    }
+    manager.get_expansion(word).map(|expansion| SnippetMatch {
+        start: word_start,
+        end: cursor_byte_pos,
+        trigger: word.to_string(),
+        expansion,
+    })
 }
 
 /// Apply a snippet expansion to text content.
@@ -503,8 +499,10 @@ mod tests {
 
     #[test]
     fn test_disabled_snippets() {
-        let mut config = SnippetConfig::default();
-        config.enabled = false;
+        let mut config = SnippetConfig {
+            enabled: false,
+            ..Default::default()
+        };
         config.set_snippet("test".to_string(), "expansion".to_string());
 
         // Should return None when disabled

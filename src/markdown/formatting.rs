@@ -310,9 +310,7 @@ fn apply_table_snippet_format(
     let core = lines.join("\n");
 
     // Blank line before/after keeps the table a standalone block.
-    let prefix = if start == 0 {
-        ""
-    } else if text[..start].ends_with("\n\n") {
+    let prefix = if start == 0 || text[..start].ends_with("\n\n") {
         ""
     } else if text[..start].ends_with('\n') {
         "\n"

@@ -11,6 +11,24 @@
 #![allow(clippy::option_map_unit_fn)]
 #![allow(clippy::explicit_counter_loop)]
 
+/// Background backlink scan / index build message payload.
+type BacklinkScanPayload = (
+    String,
+    Option<std::path::PathBuf>,
+    Option<Vec<crate::state::BacklinkEntry>>,
+    Option<crate::state::BacklinkIndex>,
+);
+/// Receiver for background backlink scan / index build results.
+type BacklinkScanReceiver = std::sync::mpsc::Receiver<BacklinkScanPayload>;
+/// Collected tab metadata queued for auto-save: (index, tab_id, path, content, disk_hash).
+type AutoSaveTab = (
+    usize,
+    usize,
+    Option<std::path::PathBuf>,
+    String,
+    Option<u64>,
+);
+
 mod central;
 pub(crate) mod commands;
 mod dialogs;
@@ -114,14 +132,7 @@ pub struct MDOxideApp {
     /// Per-tab PDF viewer runtime (background parser + bounded ±2 page GPU textures)
     pdf_runtimes: HashMap<usize, central::PdfTabRuntime>,
     /// Background backlink scan / index build receiver
-    backlink_scan_rx: Option<
-        std::sync::mpsc::Receiver<(
-            String,
-            Option<std::path::PathBuf>,
-            Option<Vec<crate::state::BacklinkEntry>>,
-            Option<crate::state::BacklinkIndex>,
-        )>,
-    >,
+    backlink_scan_rx: Option<BacklinkScanReceiver>,
     /// Track if we should exit (after confirmation)
     should_exit: bool,
     /// User chose "Don't Save" on exit: skip recovery writes and strip dirty drafts on exit
@@ -1206,13 +1217,7 @@ impl MDOxideApp {
         // autosave file records the disk identity it was anchored to —
         // recovery uses this to detect external edits between sessions
         // (task 106 — hardened recovery).
-        let mut tabs_to_save: Vec<(
-            usize,
-            usize,
-            Option<std::path::PathBuf>,
-            String,
-            Option<u64>,
-        )> = Vec::new();
+        let mut tabs_to_save: Vec<AutoSaveTab> = Vec::new();
 
         for i in 0..tab_count {
             if let Some(tab) = self.state.tab(i) {

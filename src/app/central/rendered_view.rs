@@ -14,7 +14,7 @@ impl MDOxideApp {
             is_dark,
             zen_mode,
             font_size,
-            font_family,
+            font_family: _,
             rendered_font_family,
             word_wrap,
             theme,

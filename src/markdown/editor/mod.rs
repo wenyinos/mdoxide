@@ -1158,13 +1158,13 @@ impl<'a> MarkdownEditor<'a> {
         let folded_headings = rendered_session.folded_headings.clone();
         let hidden_blocks = compute_hidden_blocks(&doc.root.children, &folded_headings);
         let current_fold_signature = fold_signature(&folded_headings);
-        let block_structure_valid = culling_state.as_ref().map_or(false, |s| {
+        let block_structure_valid = culling_state.as_ref().is_some_and(|s| {
             s.block_heights.len() == block_count
                 && (s.available_width - outer_available_width).abs() < 1.0
                 && s.fold_signature == current_fold_signature
                 && block_structure_matches(&s.block_line_ranges, &doc.root.children)
         });
-        let has_valid_heights = culling_state.as_ref().map_or(false, |s| {
+        let has_valid_heights = culling_state.as_ref().is_some_and(|s| {
             s.content_version == effective_content_version
                 && s.block_heights.len() == block_count
                 && (s.available_width - outer_available_width).abs() < 1.0
@@ -2676,7 +2676,7 @@ mod tests {
     }
 
     fn first_image_node(doc: &crate::markdown::parser::MarkdownDocument) -> &MarkdownNode {
-        fn walk<'a>(node: &'a MarkdownNode) -> Option<&'a MarkdownNode> {
+        fn walk(node: &MarkdownNode) -> Option<&MarkdownNode> {
             if matches!(node.node_type, MarkdownNodeType::Image { .. }) {
                 return Some(node);
             }

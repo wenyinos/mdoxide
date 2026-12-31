@@ -973,8 +973,10 @@ mod tests {
 
     #[test]
     fn test_blocks_widget_clicks_includes_resize_cursor_hover() {
-        let mut state = WindowResizeState::default();
-        state.current_direction = Some(ResizeDirection::East);
+        let state = WindowResizeState {
+            current_direction: Some(ResizeDirection::East),
+            ..Default::default()
+        };
         assert!(state.blocks_widget_clicks());
         assert!(state.resize_cursor_active());
     }

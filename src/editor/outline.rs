@@ -1161,7 +1161,7 @@ mod tests {
     #[test]
     fn test_estimated_read_time() {
         // ~400 words should be ~2 minutes
-        let words: Vec<&str> = std::iter::repeat("word").take(400).collect();
+        let words: Vec<&str> = std::iter::repeat_n("word", 400).collect();
         let text = format!("# Title\n\n{}", words.join(" "));
         let outline = extract_outline(&text);
 

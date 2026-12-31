@@ -154,7 +154,9 @@ fn rasterize_pdf_page(
 
     let rgba_data = pixmap.data_as_u8_slice();
     let pixels: Vec<egui::Color32> = rgba_data
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| egui::Color32::from_rgba_premultiplied(c[0], c[1], c[2], c[3]))
         .collect();
 

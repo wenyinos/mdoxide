@@ -246,7 +246,7 @@ fn flowchart_layout_to_svg(
                 ));
             }
             NodeShape::RoundRect => {
-                let r = (nh * 0.22).min(12.0).max(4.0);
+                let r = (nh * 0.22).clamp(4.0, 12.0);
                 out.push_str(&format!(
                     r#"<rect x="{x}" y="{y}" width="{nw}" height="{nh}" rx="{r}" ry="{r}" fill="{}" stroke="{}" stroke-width="{sw}"/>"#,
                     rgba(fill_c),

@@ -172,21 +172,19 @@ fn classify_minimap_line(line: &str) -> MinimapLineKind {
         MinimapLineKind::Heading
     } else if trimmed.starts_with("```") {
         MinimapLineKind::CodeMarker
-    } else if (trimmed.starts_with('-') || trimmed.starts_with('*') || trimmed.starts_with('+'))
+    } else if ((trimmed.starts_with('-') || trimmed.starts_with('*') || trimmed.starts_with('+'))
         && trimmed
             .chars()
             .nth(1)
             .map(|c| c.is_whitespace())
-            .unwrap_or(false)
-    {
-        MinimapLineKind::List
-    } else if trimmed.len() > 1
-        && trimmed
-            .chars()
-            .next()
-            .map(|c| c.is_ascii_digit())
-            .unwrap_or(false)
-        && trimmed.contains('.')
+            .unwrap_or(false))
+        || (trimmed.len() > 1
+            && trimmed
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_digit())
+                .unwrap_or(false)
+            && trimmed.contains('.'))
     {
         MinimapLineKind::List
     } else if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with(" *") {
@@ -309,7 +307,7 @@ impl<'a> Minimap<'a> {
             .theme_colors
             .as_ref()
             .map(|c| c.editor.heading)
-            .unwrap_or_else(|| crate::theme::accent::default_accent());
+            .unwrap_or_else(crate::theme::accent::default_accent);
         let colors = MinimapColors::new(is_dark, mdoxide_accent);
 
         // Build or reuse cached line summary keyed by content_version
@@ -782,7 +780,7 @@ impl<'a> SemanticMinimap<'a> {
             .theme_colors
             .as_ref()
             .map(|c| c.editor.heading)
-            .unwrap_or_else(|| crate::theme::accent::default_accent());
+            .unwrap_or_else(crate::theme::accent::default_accent);
         let colors = SemanticMinimapColors::new(is_dark, mdoxide_accent);
 
         // Get available space

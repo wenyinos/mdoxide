@@ -279,7 +279,7 @@ fn index_workspace_thread(
         entries_scanned += 1;
 
         let Ok(entry) = entry else {
-            if entries_scanned % PROGRESS_INTERVAL == 0 {
+            if entries_scanned.is_multiple_of(PROGRESS_INTERVAL) {
                 let _ = tx.send(FileIndexMsg::Batch {
                     generation,
                     entries_scanned,
@@ -304,7 +304,7 @@ fn index_workspace_thread(
             }
         }
 
-        if entries_scanned % PROGRESS_INTERVAL == 0 {
+        if entries_scanned.is_multiple_of(PROGRESS_INTERVAL) {
             let _ = tx.send(FileIndexMsg::Batch {
                 generation,
                 entries_scanned,

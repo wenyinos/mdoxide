@@ -101,7 +101,7 @@ impl<'a> TerminalWidget<'a> {
     }
 
     /// Set whether the terminal is waiting for input.
-    pub fn is_waiting(mut self, waiting: bool) -> Self {
+    pub fn waiting(mut self, waiting: bool) -> Self {
         self.is_waiting = waiting;
         self
     }

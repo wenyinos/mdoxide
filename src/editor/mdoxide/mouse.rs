@@ -137,6 +137,7 @@ impl MDOxideEditor {
     ///
     /// This function accounts for folded (hidden) lines - when lines are collapsed,
     /// the visual y-position doesn't map 1-to-1 with document lines.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn pos_to_cursor(
         &self,
         pos: Pos2,
