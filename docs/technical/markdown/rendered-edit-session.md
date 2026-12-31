@@ -4,6 +4,8 @@ Status: **implemented** (Phases 0–5; legacy `rendered_focus` removed in task 1
 
 Rendered (WYSIWYG) mode editing is coordinated by a **single per-tab session** instead of per-widget focus/defer hacks. One block (heading, paragraph, list item, formatted block, or table cell) is active at a time; switching blocks commits the previous buffer and opens the new target in **one click**.
 
+Math blocks use the same session contract; see [`math-rendering.md`](./math-rendering.md).
+
 **PRD:** [`prd-rendered-edit-session.md`](../../ai-workflow/prds/prd-rendered-edit-session.md)
 
 ---

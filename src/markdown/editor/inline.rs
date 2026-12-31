@@ -443,7 +443,9 @@ impl TextStyle {
     ) -> RichText {
         // Get the appropriate font family for the style combination
         let family = fonts::get_rendered_styled_font_family(self.bold, self.italic, editor_font);
-        let mut styled = text.font(FontId::new(font_size, family));
+        let mut styled = text.font(FontId::new(font_size, family)).line_height(Some(
+            font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR,
+        ));
 
         // Strikethrough is a separate decoration, not a font variant
         if self.strikethrough {
@@ -569,7 +571,107 @@ pub(super) fn compute_displayed_cursor_index(
     displayed_idx.min(displayed_text.chars().count())
 }
 
+/// Approximate the text ascender for the current font and size.
+fn preview_text_ascent(ui: &Ui, font_size: f32, editor_font: &EditorFont) -> f32 {
+    let family = fonts::get_rendered_styled_font_family(false, false, editor_font);
+    let galley = ui.fonts_mut(|fonts| {
+        fonts.layout_no_wrap(
+            "Mg".to_owned(),
+            FontId::new(font_size, family),
+            Color32::PLACEHOLDER,
+        )
+    });
+    galley
+        .rows
+        .first()
+        .and_then(|row| row.glyphs.first().map(|glyph| glyph.pos.y))
+        .filter(|ascent| ascent.is_finite() && *ascent > 0.0)
+        .unwrap_or(font_size * 0.8)
+}
+
+/// Find the maximum inline-formula baseline so neighbouring text can align.
+fn accumulate_inline_math_ascent(
+    ui: &Ui,
+    node: &MarkdownNode,
+    font_size: f32,
+    color: Color32,
+    row_ascent: &mut f32,
+) {
+    match &node.node_type {
+        MarkdownNodeType::Math {
+            literal,
+            display: false,
+        } => {
+            if let Some(baseline) =
+                crate::markdown::math_widget::math_baseline(ui, literal, font_size, color)
+            {
+                *row_ascent = row_ascent.max(baseline);
+            }
+        }
+        MarkdownNodeType::Math { display: true, .. } => {}
+        _ => {
+            for child in &node.children {
+                accumulate_inline_math_ascent(ui, child, font_size, color, row_ascent);
+            }
+        }
+    }
+}
+
+/// Paint a text run aligned to the formula baseline stored for the current row.
+fn paint_text_on_math_baseline(
+    ui: &mut Ui,
+    text: &str,
+    color: Color32,
+    font_size: f32,
+    editor_font: &EditorFont,
+    style: TextStyle,
+    styled: RichText,
+) {
+    let row_ascent = ui.ctx().data(|data| {
+        data.get_temp::<f32>(crate::markdown::math_widget::math_row_ascent_id())
+            .unwrap_or(0.0)
+    });
+    if row_ascent <= 0.0 {
+        ui.label(styled);
+        return;
+    }
+
+    let family = fonts::get_rendered_styled_font_family(style.bold, style.italic, editor_font);
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    job.append(
+        text,
+        0.0,
+        egui::text::TextFormat {
+            font_id: FontId::new(font_size, family),
+            color,
+            line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
+            strikethrough: if style.strikethrough {
+                egui::Stroke::new(1.0, color)
+            } else {
+                egui::Stroke::NONE
+            },
+            ..Default::default()
+        },
+    );
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let text_ascent = galley
+        .rows
+        .first()
+        .and_then(|row| row.glyphs.first().map(|glyph| glyph.pos.y))
+        .unwrap_or(0.0);
+    let pad = (row_ascent - text_ascent).max(0.0);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(galley.size().x, pad + galley.size().y),
+        egui::Sense::hover(),
+    );
+    ui.painter()
+        .galley(rect.min + egui::vec2(0.0, pad), galley, color);
+}
+
 /// Render inline content (text, links, bold, italic, etc.) with proper formatting.
+///
+/// `leading_indent` is the horizontal offset before the first inline node.
 pub(super) fn render_inline_content(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -578,12 +680,24 @@ pub(super) fn render_inline_content(
     colors: &EditorColors,
     font_size: f32,
     editor_font: &EditorFont,
-    indent_level: usize,
+    leading_indent: f32,
 ) {
-    ui.horizontal_wrapped(|ui| {
+    let has_inline_math = node_has_inline_math(node);
+    if has_inline_math {
+        let text_ascent = preview_text_ascent(ui, font_size, editor_font);
+        let mut row_ascent = text_ascent;
+        accumulate_inline_math_ascent(ui, node, font_size, colors.text, &mut row_ascent);
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                crate::markdown::math_widget::math_row_ascent_id(),
+                row_ascent,
+            );
+        });
+    }
+
+    let paint = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        // Add base left indent + any extra indentation
-        ui.add_space(4.0 + indent_level as f32 * 20.0);
+        ui.add_space(leading_indent);
 
         let style = TextStyle::new();
         for child in &node.children {
@@ -598,7 +712,19 @@ pub(super) fn render_inline_content(
                 style,
             );
         }
-    });
+    };
+
+    if has_inline_math {
+        ui.with_layout(
+            egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true),
+            paint,
+        );
+        ui.ctx().data_mut(|data| {
+            data.remove::<f32>(crate::markdown::math_widget::math_row_ascent_id());
+        });
+    } else {
+        ui.horizontal_wrapped(paint);
+    }
 }
 
 /// Render a single inline node (text, link, bold, italic, etc.).
@@ -618,9 +744,17 @@ pub(super) fn render_inline_node(
             // Apply accumulated styles to the text.
             // GitHub-style emoji shortcodes are expanded for display only.
             let display = crate::markdown::emoji::replace_shortcodes(text);
-            let rich_text = RichText::new(display).color(colors.text);
+            let rich_text = RichText::new(display.clone()).color(colors.text);
             let styled = style.apply(rich_text, font_size, editor_font);
-            ui.label(styled);
+            paint_text_on_math_baseline(
+                ui,
+                &display,
+                colors.text,
+                font_size,
+                editor_font,
+                style,
+                styled,
+            );
         }
 
         MarkdownNodeType::Link { url, title } => {
@@ -713,7 +847,13 @@ pub(super) fn render_inline_node(
         }
 
         MarkdownNodeType::Math { literal, display } => {
-            crate::markdown::math_widget::show_math(ui, literal, *display, font_size, colors.text);
+            crate::markdown::math_widget::show_math_inline(
+                ui,
+                literal,
+                *display,
+                font_size,
+                colors.text,
+            );
         }
 
         MarkdownNodeType::Code(code) => {

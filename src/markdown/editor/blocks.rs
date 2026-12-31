@@ -357,6 +357,7 @@ pub(super) fn paragraph_has_inline_elements(node: &MarkdownNode) -> bool {
                 | MarkdownNodeType::Strikethrough
                 | MarkdownNodeType::Code(_)
                 | MarkdownNodeType::Image { .. }
+                | MarkdownNodeType::Math { .. }
         )
     })
 }
@@ -869,6 +870,28 @@ pub(super) fn render_paragraph(
     } else {
         0.0
     };
+
+    if node_contains_math(node) {
+        let cold_text = extract_paragraph_content(source, node.start_line, node.end_line);
+        render_math_formatted_session(
+            ui,
+            BlockRef::FormattedParagraph {
+                line: node.start_line,
+                structural: false,
+            },
+            cold_text,
+            node,
+            source,
+            edit_state,
+            session,
+            colors,
+            font_size,
+            editor_font,
+            4.0 + indent_level as f32 * 20.0 + cjk_indent,
+            false,
+        );
+        return;
+    }
 
     if has_inline_elements {
         // Formatted paragraphs (non-structural): session-backed click-to-edit.
@@ -1641,6 +1664,7 @@ pub(super) fn render_list_item(
                         | MarkdownNodeType::Code(_)
                         | MarkdownNodeType::Image { .. }
                         | MarkdownNodeType::LineBreak
+                        | MarkdownNodeType::Math { .. }
                 )
             })
         })
@@ -1757,82 +1781,104 @@ pub(super) fn render_list_item(
         // Render item content
         if has_inline_formatting {
             if let Some(para) = para_node {
-                // Formatted list items (non-structural): session-backed click-to-edit.
-                let block_ref = BlockRef::FormattedListItem {
-                    line: para.start_line,
-                    item: item_number,
-                    structural: false,
-                };
-                let cold_text = extract_list_item_content(source, para.start_line);
-                let node_id = edit_state.add_node(cold_text.clone(), para.start_line, para.end_line);
-                ensure_formatted_block_initialized(session, block_ref, cold_text);
-
-                let editing = session
-                    .blocks
-                    .get(&block_ref)
-                    .map(|s| s.formatted_editing)
-                    .unwrap_or(false);
-
-                if editing {
-                    let (has_focus, selection) = render_session_formatted_edit_text(
+                if node_contains_math(para) {
+                    let cold_text = extract_list_item_content(source, para.start_line);
+                    render_math_formatted_session(
                         ui,
-                        block_ref,
-                        session,
+                        BlockRef::FormattedListItem {
+                            line: para.start_line,
+                            item: item_number,
+                            structural: false,
+                        },
+                        cold_text,
+                        para,
                         source,
                         edit_state,
+                        session,
+                        colors,
                         font_size,
-                        font_family.clone(),
-                        colors.text,
-                        0.0,
                         editor_font,
+                        0.0,
                         true,
                     );
-                    if has_focus {
-                        edit_state.set_focus(node_id, selection);
-                    }
                 } else {
-                    let raw_display = session
+                    // Formatted list items (non-structural): session-backed click-to-edit.
+                    let block_ref = BlockRef::FormattedListItem {
+                        line: para.start_line,
+                        item: item_number,
+                        structural: false,
+                    };
+                    let cold_text = extract_list_item_content(source, para.start_line);
+                    let node_id = edit_state.add_node(cold_text.clone(), para.start_line, para.end_line);
+                    ensure_formatted_block_initialized(session, block_ref, cold_text);
+
+                    let editing = session
                         .blocks
                         .get(&block_ref)
-                        .map(|s| s.text.as_str())
-                        .unwrap_or("");
-                    let layout_wrap_w = ui.available_width();
-                    let display_response = show_formatted_block_galley_display(
-                        ui,
-                        raw_display,
-                        font_size,
-                        editor_font,
-                        colors,
-                        layout_wrap_w,
-                        source.as_str(),
-                    );
+                        .map(|s| s.formatted_editing)
+                        .unwrap_or(false);
 
-                    let sense_id = block_ref.widget_id(ui).with("display_sense");
-                    let sense_response =
-                        ui.interact(display_response.rect, sense_id, egui::Sense::click());
-                    add_display_block_context_menu(
-                        &sense_response,
-                        raw_display,
-                        source.as_str(),
-                    );
-
-                    if sense_response.clicked() {
-                        let displayed_plaintext = para.text_content();
-                        enter_formatted_edit_on_display_click(
+                    if editing {
+                        let (has_focus, selection) = render_session_formatted_edit_text(
                             ui,
                             block_ref,
                             session,
                             source,
                             edit_state,
-                            display_response.rect,
-                            &displayed_plaintext,
+                            font_size,
+                            font_family.clone(),
+                            colors.text,
+                            0.0,
+                            editor_font,
+                            true,
+                        );
+                        if has_focus {
+                            edit_state.set_focus(node_id, selection);
+                        }
+                    } else {
+                        let raw_display = session
+                            .blocks
+                            .get(&block_ref)
+                            .map(|s| s.text.as_str())
+                            .unwrap_or("");
+                        let layout_wrap_w = ui.available_width();
+                        let display_response = show_formatted_block_galley_display(
+                            ui,
+                            raw_display,
                             font_size,
                             editor_font,
+                            colors,
                             layout_wrap_w,
+                            source.as_str(),
                         );
-                    }
-                    if sense_response.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+
+                        let sense_id = block_ref.widget_id(ui).with("display_sense");
+                        let sense_response =
+                            ui.interact(display_response.rect, sense_id, egui::Sense::click());
+                        add_display_block_context_menu(
+                            &sense_response,
+                            raw_display,
+                            source.as_str(),
+                        );
+
+                        if sense_response.clicked() {
+                            let displayed_plaintext = para.text_content();
+                            enter_formatted_edit_on_display_click(
+                                ui,
+                                block_ref,
+                                session,
+                                source,
+                                edit_state,
+                                display_response.rect,
+                                &displayed_plaintext,
+                                font_size,
+                                editor_font,
+                                layout_wrap_w,
+                            );
+                        }
+                        if sense_response.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+                        }
                     }
                 }
             }

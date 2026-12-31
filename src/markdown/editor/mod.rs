@@ -141,6 +141,7 @@ mod cleanup;
 mod culling;
 mod image;
 mod inline;
+mod math_block;
 mod session_bridge;
 mod source_patch;
 
@@ -151,6 +152,7 @@ pub(in crate::markdown::editor) use blocks::*;
 pub(in crate::markdown::editor) use culling::*;
 pub(in crate::markdown::editor) use image::*;
 pub(in crate::markdown::editor) use inline::*;
+pub(in crate::markdown::editor) use math_block::*;
 pub(in crate::markdown::editor) use session_bridge::*;
 pub(in crate::markdown::editor) use source_patch::{
     char_index_to_line_col, commit_unlink_markup, extract_line_prefix, format_heading,
@@ -733,9 +735,7 @@ impl<'a> MarkdownEditor<'a> {
                         egui::text::TextFormat {
                             font_id,
                             color: ui.visuals().text_color(),
-                            line_height: Some(
-                                font_size * crate::markdown::RENDER_LINE_HEIGHT_FACTOR,
-                            ),
+                            line_height: Some(font_size * crate::markdown::RAW_LINE_HEIGHT_FACTOR),
                             ..Default::default()
                         },
                     );
