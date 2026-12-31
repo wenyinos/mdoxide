@@ -797,12 +797,15 @@ recovery:
     reload_disk_tooltip: 用磁盘上的当前文件替换缓冲区，丢弃恢复的更改。
   untitled: 未命名文档
 common:
+  untitled: "未命名"
   ok: 确定
   copy: 复制
   error: 错误
   dismiss: 关闭
 widgets:
   code_block:
+    edit: "编辑"
+    done: "完成"
     copy_tooltip: 复制到剪贴板
     finish_tooltip: 完成编辑
     edit_tooltip: 编辑代码
@@ -896,6 +899,8 @@ tab:
   reveal_in_explorer: 在资源管理器中显示
 mermaid:
   badge: mermaid
+  source: 源码
+  source: 源码
   empty: (空图表)
   rendering_error: 渲染错误：%{error}
   popup_title: Mermaid 图表

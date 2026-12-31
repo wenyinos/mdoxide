@@ -467,9 +467,13 @@ impl<'a> EditableCodeBlock<'a> {
                         }
 
                         // Edit/Done button - ONLY way to toggle edit mode
-                        let edit_text = if self.data.is_editing { "Done" } else { "Edit" };
+                        let edit_text = if self.data.is_editing {
+                            t!("widgets.code_block.done")
+                        } else {
+                            t!("widgets.code_block.edit")
+                        };
                         if ui
-                            .add(egui::Button::new(edit_text).small())
+                            .add(egui::Button::new(edit_text.to_string()).small())
                             .on_hover_text(if self.data.is_editing {
                                 t!("widgets.code_block.finish_tooltip").to_string()
                             } else {

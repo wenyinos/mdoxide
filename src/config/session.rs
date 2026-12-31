@@ -217,7 +217,7 @@ impl Default for SessionTabState {
         Self {
             tab_id: 0,
             path: None,
-            display_title: "Untitled".to_string(),
+            display_title: rust_i18n::t!("common.untitled").to_string(),
             view_mode: ViewMode::Raw,
             cursor_char_index: 0,
             cursor_position: (0, 0),

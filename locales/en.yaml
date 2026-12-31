@@ -855,6 +855,7 @@ recovery:
 
 # Common buttons and actions
 common:
+  untitled: "Untitled"
   ok: "OK"
   copy: "Copy"
   error: "Error"
@@ -863,6 +864,8 @@ common:
 # Code blocks and widgets
 widgets:
   code_block:
+    edit: "Edit"
+    done: "Done"
     copy_tooltip: "Copy to clipboard"
     finish_tooltip: "Finish editing"
     edit_tooltip: "Edit code"
@@ -957,6 +960,7 @@ tab:
 # Mermaid diagrams
 mermaid:
   badge: "mermaid"
+  source: "Source"
   empty: "(empty diagram)"
   rendering_error: "Rendering error: %{error}"
   popup_title: "Mermaid Diagram"

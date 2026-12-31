@@ -453,7 +453,7 @@ impl<'a> MermaidBlock<'a> {
                                 );
                                 ui.add(
                                     egui::Button::new(
-                                        RichText::new("Source")
+                                        RichText::new(t!("mermaid.source").to_string())
                                             .color(text_color)
                                             .size(self.font_size - 2.0),
                                     )

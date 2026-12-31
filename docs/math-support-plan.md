@@ -513,9 +513,9 @@ unicode-math-class = "0.1"  # TeX atom classification
 
 ## Related Documents
 
-- [Mermaid Crate Plan](./mermaid-crate-plan.md) - Similar rendering architecture
-- [Custom Editor Plan](./technical/planning/custom-editor-widget-plan.md) - Enables WYSIWYG math
-- [Modular Refactor Plan](./refactor.md) - Feature flag architecture
+- Mermaid Crate Plan - Similar rendering architecture (historical upstream doc, no longer in this repository)
+- Custom Editor Plan - Enables WYSIWYG math (historical upstream doc, no longer in this repository)
+- Modular Refactor Plan - Feature flag architecture (historical upstream doc, no longer in this repository)
 
 ---
 

@@ -1283,7 +1283,7 @@ impl Tab {
         } else {
             self.untitled_display_name
                 .clone()
-                .unwrap_or_else(|| "Untitled".to_string())
+                .unwrap_or_else(|| t!("common.untitled").to_string())
         }
     }
 
@@ -1291,7 +1291,7 @@ impl Tab {
     pub fn untitled_rename_buffer_initial(&self) -> String {
         self.untitled_display_name
             .clone()
-            .unwrap_or_else(|| "Untitled".to_string())
+            .unwrap_or_else(|| t!("common.untitled").to_string())
     }
 
     /// Get the display title for this tab.
@@ -1331,7 +1331,7 @@ impl Tab {
         } else {
             self.untitled_display_name
                 .clone()
-                .unwrap_or_else(|| "Untitled".to_string())
+                .unwrap_or_else(|| t!("common.untitled").to_string())
         };
 
         if self.is_loading() {
