@@ -682,11 +682,41 @@ pub(super) fn render_inline_content(
     editor_font: &EditorFont,
     leading_indent: f32,
 ) {
+    render_inline_content_with_color(
+        ui,
+        node,
+        source,
+        edit_state,
+        colors,
+        colors.text,
+        TextStyle::new(),
+        font_size,
+        editor_font,
+        leading_indent,
+    );
+}
+
+/// Like [`render_inline_content`], but paints text/formula runs with `text_color`.
+///
+/// Headings pass `colors.heading` so inline formulas match the heading tint;
+/// paragraphs and list items keep `colors.text`.
+pub(super) fn render_inline_content_with_color(
+    ui: &mut Ui,
+    node: &MarkdownNode,
+    source: &mut String,
+    edit_state: &mut EditState,
+    colors: &EditorColors,
+    text_color: Color32,
+    base_style: TextStyle,
+    font_size: f32,
+    editor_font: &EditorFont,
+    leading_indent: f32,
+) {
     let has_inline_math = node_has_inline_math(node);
     if has_inline_math {
         let text_ascent = preview_text_ascent(ui, font_size, editor_font);
         let mut row_ascent = text_ascent;
-        accumulate_inline_math_ascent(ui, node, font_size, colors.text, &mut row_ascent);
+        accumulate_inline_math_ascent(ui, node, font_size, text_color, &mut row_ascent);
         ui.ctx().data_mut(|data| {
             data.insert_temp(
                 crate::markdown::math_widget::math_row_ascent_id(),
@@ -699,17 +729,17 @@ pub(super) fn render_inline_content(
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(leading_indent);
 
-        let style = TextStyle::new();
         for child in &node.children {
-            render_inline_node(
+            render_inline_node_with_color(
                 ui,
                 child,
                 source,
                 edit_state,
                 colors,
+                text_color,
                 font_size,
                 editor_font,
-                style,
+                base_style,
             );
         }
     };
@@ -724,6 +754,74 @@ pub(super) fn render_inline_content(
         });
     } else {
         ui.horizontal_wrapped(paint);
+    }
+}
+
+/// Render a single inline node using `text_color` for text/formula runs.
+fn render_inline_node_with_color(
+    ui: &mut Ui,
+    node: &MarkdownNode,
+    source: &mut String,
+    edit_state: &mut EditState,
+    colors: &EditorColors,
+    text_color: Color32,
+    font_size: f32,
+    editor_font: &EditorFont,
+    style: TextStyle,
+) {
+    match &node.node_type {
+        MarkdownNodeType::Text(text) => {
+            let display = crate::markdown::emoji::replace_shortcodes(text);
+            let rich_text = RichText::new(display.clone()).color(text_color);
+            let styled = style.apply(rich_text, font_size, editor_font);
+            paint_text_on_math_baseline(
+                ui,
+                &display,
+                text_color,
+                font_size,
+                editor_font,
+                style,
+                styled,
+            );
+        }
+        MarkdownNodeType::Math { literal, display } => {
+            crate::markdown::math_widget::show_math_inline(
+                ui, literal, *display, font_size, text_color,
+            );
+        }
+        MarkdownNodeType::Strong | MarkdownNodeType::Emphasis | MarkdownNodeType::Strikethrough => {
+            let new_style = match &node.node_type {
+                MarkdownNodeType::Strong => style.with_bold(),
+                MarkdownNodeType::Emphasis => style.with_italic(),
+                MarkdownNodeType::Strikethrough => style.with_strikethrough(),
+                _ => style,
+            };
+            for child in &node.children {
+                render_inline_node_with_color(
+                    ui,
+                    child,
+                    source,
+                    edit_state,
+                    colors,
+                    text_color,
+                    font_size,
+                    editor_font,
+                    new_style,
+                );
+            }
+        }
+        _ => {
+            render_inline_node(
+                ui,
+                node,
+                source,
+                edit_state,
+                colors,
+                font_size,
+                editor_font,
+                style,
+            );
+        }
     }
 }
 

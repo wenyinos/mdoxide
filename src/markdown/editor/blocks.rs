@@ -478,6 +478,26 @@ pub(super) fn heading_click_cursor(
     )
 }
 
+/// Extract the raw heading content from source (keeps inline math `$...$`).
+///
+/// For ATX headings strips the leading `#` markers; for setext headings returns
+/// the content line as-is (the underline stays untouched on commit).
+pub(super) fn heading_raw_text(source: &str, line: usize) -> String {
+    let Some(raw) = source.lines().nth(line.saturating_sub(1)) else {
+        return String::new();
+    };
+    // Strip blockquote/list indentation first so `> # Heading` yields `Heading`.
+    let content = extract_line_prefix(raw).1.trim_start();
+    if content.starts_with('#') {
+        let hashes = content.chars().take_while(|&c| c == '#').count();
+        let after = &content[hashes..];
+        if hashes <= 6 && (after.is_empty() || after.starts_with(' ') || after.starts_with('\t')) {
+            return after.trim().to_string();
+        }
+    }
+    content.trim().to_string()
+}
+
 /// Render a heading as an editable widget (session-backed; `structural` selects widget id path).
 pub(super) fn render_heading(
     ui: &mut Ui,
@@ -493,6 +513,12 @@ pub(super) fn render_heading(
     structural: bool,
 ) {
     let source_text = node.text_content();
+    let has_math = node_contains_math(node);
+    let raw_heading = if has_math {
+        heading_raw_text(source, node.start_line)
+    } else {
+        source_text.clone()
+    };
     let node_id = edit_state.add_node(source_text.clone(), node.start_line, node.end_line);
     let block_ref = BlockRef::Heading {
         line: node.start_line,
@@ -514,8 +540,13 @@ pub(super) fn render_heading(
 
     let widget_id = block_ref.widget_id(ui);
     if !session.blocks.contains_key(&block_ref) {
-        session.on_text_changed(block_ref, source_text.clone());
+        if has_math {
+            ensure_formatted_block_initialized(session, block_ref, raw_heading.clone());
+        } else {
+            session.on_text_changed(block_ref, source_text.clone());
+        }
     }
+    let is_heading_active = session.active == Some(block_ref);
 
     let available_width = ui.available_width();
     // MarkText fades the source marker in only while the block is being edited.
@@ -581,6 +612,73 @@ pub(super) fn render_heading(
                         .font(FontId::new(font_size * 0.75, font_family.clone()))
                         .color(colors.quote_text.gamma_multiply(0.55)),
                 );
+            }
+
+            if has_math && !is_heading_active {
+                // Display state: render the heading AST inline so formulas appear
+                // as images; clicking enters edit mode with the raw `$...$` source.
+                let raw_snapshot = session
+                    .blocks
+                    .get(&block_ref)
+                    .map(|s| s.text.clone())
+                    .unwrap_or_default();
+                let wrap_w = ui.available_width();
+                let display = ui.horizontal(|ui| {
+                    ui.set_max_width(wrap_w);
+                    render_inline_content_with_color(
+                        ui,
+                        node,
+                        source,
+                        edit_state,
+                        colors,
+                        colors.heading,
+                        TextStyle::new().with_bold(),
+                        font_size,
+                        editor_font,
+                        0.0,
+                    );
+                });
+                let sense_id = widget_id.with("math_display");
+                let sense = ui.interact(display.response.rect, sense_id, egui::Sense::click());
+                add_display_block_context_menu(&sense, &raw_snapshot, source.as_str());
+                let link_consumed = ui.memory(|mem| {
+                    mem.data
+                        .get_temp::<bool>(egui::Id::new("link_click_consumed_this_frame"))
+                        .unwrap_or(false)
+                });
+                if sense.clicked() && !link_consumed {
+                    let click_cursor = ui.ctx().input(|i| i.pointer.interact_pos()).map(|pos| {
+                        let displayed = node.text_content();
+                        compute_displayed_cursor_index(
+                            ui,
+                            &displayed,
+                            pos,
+                            display.response.rect,
+                            font_size,
+                            editor_font,
+                            &raw_snapshot,
+                            0.0,
+                            wrap_w,
+                        )
+                        .min(raw_snapshot.chars().count())
+                    });
+                    session_switch_to_ui(
+                        ui,
+                        session,
+                        block_ref,
+                        PendingActivation {
+                            cursor_char_index: click_cursor,
+                            request_focus: true,
+                        },
+                        source,
+                        edit_state,
+                    );
+                    mark_session_active_clicked_if_clicked(ui);
+                }
+                if sense.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+                }
+                return (false, None);
             }
 
             let mut output = {
@@ -2381,5 +2479,32 @@ pub(super) fn yaml_scalar_text(value: &serde_yaml::Value) -> String {
         other => serde_yaml::to_string(other)
             .map(|text| text.trim().replace('\n', " "))
             .unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heading_raw_text_strips_atx_markers() {
+        assert_eq!(heading_raw_text("# Title $x^2$", 1), "Title $x^2$");
+        assert_eq!(heading_raw_text("### Deep $$a+b$$", 1), "Deep $$a+b$$");
+        assert_eq!(heading_raw_text("#NoSpace", 1), "#NoSpace");
+    }
+
+    #[test]
+    fn heading_raw_text_preserves_setext_and_blockquote_content() {
+        assert_eq!(heading_raw_text("Setext $x$\n---", 1), "Setext $x$");
+        assert_eq!(heading_raw_text("> ## Quote $y$", 1), "Quote $y$");
+        assert_eq!(heading_raw_text("", 3), "");
+    }
+
+    #[test]
+    fn heading_math_node_detected() {
+        let doc = crate::markdown::parser::parse_markdown("# Inline $x^2$ heading").unwrap();
+        let heading = &doc.root.children[0];
+        assert!(node_contains_math(heading));
+        assert!(node_has_inline_math(heading));
     }
 }
