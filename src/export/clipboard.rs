@@ -6,7 +6,6 @@
 // Allow dead code - this module includes fallback methods for future clipboard enhancements
 // - enum_variant_names: Error variants follow standard naming convention
 #![allow(dead_code)]
-#![allow(clippy::enum_variant_names)]
 
 use super::html::{generate_html_fragment, HtmlExportError};
 use arboard::Clipboard;

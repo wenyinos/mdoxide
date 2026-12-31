@@ -6,8 +6,6 @@
 // Allow clippy lints:
 // - collapsible_if: Nested if statements are clearer for key handling logic
 // - ptr_arg: Using &PathBuf for consistency with PathBuf file icons
-#![allow(clippy::collapsible_if)]
-#![allow(clippy::ptr_arg)]
 
 use crate::ui::icons::phosphor_rich_text;
 use crate::ui::phosphor_icons::{self, MAGNIFYING_GLASS, TIMER};

@@ -8,10 +8,6 @@
 // - ptr_arg: Using &PathBuf for consistency with PathBuf storage in dialog state
 // - needless_late_init: Result declaration pattern is intentional for match clarity
 // - collapsible_else_if: Nested if/else is clearer for file/folder logic
-#![allow(clippy::too_many_arguments)]
-#![allow(clippy::ptr_arg)]
-#![allow(clippy::needless_late_init)]
-#![allow(clippy::collapsible_else_if)]
 
 use crate::ui::phosphor_icons::{file_icon_for_path, phosphor_rich_text, FILE_TEXT, FOLDER, TRASH};
 use eframe::egui::{self, Color32, Key, RichText};

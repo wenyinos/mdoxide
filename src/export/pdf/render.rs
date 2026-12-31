@@ -14,8 +14,6 @@
 //!
 //! plan. Known v1 limitations are documented inline below.
 
-#![allow(clippy::too_many_arguments)]
-
 use comrak::nodes::{AstNode, NodeValue};
 use comrak::{parse_document, Arena, Options};
 use krilla::action::{Action, LinkAction};

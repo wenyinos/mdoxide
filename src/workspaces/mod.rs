@@ -9,7 +9,6 @@
 // persistence and tree operations that may not all be used yet
 // - only_used_in_recursion: Recursive file collection uses self for future state
 #![allow(dead_code)]
-#![allow(clippy::only_used_in_recursion)]
 
 mod file_index;
 mod file_tree;

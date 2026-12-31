@@ -13,8 +13,6 @@
 // - needless_return: Explicit returns can be clearer for early exit patterns
 // - manual_range_contains: Explicit comparisons can be clearer
 #![allow(dead_code)]
-#![allow(clippy::needless_return)]
-#![allow(clippy::manual_range_contains)]
 
 //! # Usage
 //! ```ignore

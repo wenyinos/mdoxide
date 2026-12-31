@@ -8,7 +8,6 @@
 // file tree features like search, bulk operations, and state restoration
 // - manual_strip: Pattern matching for glob patterns is clearer with explicit slicing
 #![allow(dead_code)]
-#![allow(clippy::manual_strip)]
 
 use std::path::{Path, PathBuf};
 

@@ -39,10 +39,6 @@
 // - needless_range_loop: Index loops are clearer for line-by-line source manipulation
 #![allow(dead_code)]
 #![allow(unused_imports)]
-#![allow(clippy::too_many_arguments)]
-#![allow(clippy::only_used_in_recursion)]
-#![allow(clippy::ptr_arg)]
-#![allow(clippy::needless_range_loop)]
 
 use crate::config::{EditorFont, HeaderSpacing, MaxLineWidth, ParagraphIndent, Settings, Theme};
 use crate::fonts;

@@ -15,8 +15,6 @@
 // Allow dead code - this module has utility functions and fields for future extensibility
 // - too_many_arguments: Rendering functions need many parameters for tree traversal
 // - ptr_arg: Using &mut Vec for dynamic tree modification
-#![allow(clippy::too_many_arguments)]
-#![allow(clippy::ptr_arg)]
 #![allow(dead_code)]
 
 use eframe::egui::{self, Color32, RichText, ScrollArea, TextEdit, Ui, Vec2};

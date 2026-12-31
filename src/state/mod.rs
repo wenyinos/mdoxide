@@ -7,7 +7,6 @@
 // Allow dead code - this module has many state management methods for future use
 // - redundant_closure: Sometimes closure is clearer for method reference
 #![allow(dead_code)]
-#![allow(clippy::redundant_closure)]
 
 use crate::config::{load_config, save_config_silent, Settings, TabInfo, ViewMode};
 use crate::editor::{compute_edit_ops, EditHistory, EditOperation, TextStats};

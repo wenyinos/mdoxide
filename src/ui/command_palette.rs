@@ -3,8 +3,6 @@
 //! Provides an Alt+Space searchable command launcher that shows recent
 //! commands first, with fuzzy search across all available actions.
 
-#![allow(clippy::collapsible_if)]
-
 use crate::app::commands::{all_palette_commands, PaletteCommand};
 use crate::config::{KeyboardShortcuts, ShortcutCommand};
 use crate::ui::icons::phosphor_rich_text;

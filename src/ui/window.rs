@@ -7,7 +7,6 @@
 
 // Allow clippy lints:
 // - collapsible_if: Corner detection logic is clearer with nested conditions
-#![allow(clippy::collapsible_if)]
 
 //! ## Usage
 //!

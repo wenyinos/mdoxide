@@ -7,9 +7,6 @@
 // - if_same_then_else: Tab hover cursor handling intentionally uses same code for clarity
 // - option_map_unit_fn: Keyboard handling closure pattern is clearer than suggested alternative
 // - explicit_counter_loop: Loop counter pattern is clearer for some string processing
-#![allow(clippy::if_same_then_else)]
-#![allow(clippy::option_map_unit_fn)]
-#![allow(clippy::explicit_counter_loop)]
 
 /// Background backlink scan / index build message payload.
 type BacklinkScanPayload = (
