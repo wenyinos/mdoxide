@@ -1196,8 +1196,9 @@ impl<'a> MarkdownEditor<'a> {
         } else {
             Vec::new()
         };
+        let sel_color = ui.visuals().selection.bg_fill;
         let selection_fill =
-            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 64);
+            Color32::from_rgba_unmultiplied(sel_color.r(), sel_color.g(), sel_color.b(), 64);
 
         let scroll_output = scroll_area.show_viewport(ui, |ui, viewport| {
             // Tell the scroll area the total content height so the scrollbar
