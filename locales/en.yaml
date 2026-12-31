@@ -234,13 +234,8 @@ settings:
     theme_duskfox_blurred: "Duskfox Blurred"
     restore_session: "Restore previous session on startup"
   editor:
-    language_servers: "Language servers"
-    language_servers_hint: "Optional path to the server binary per detected server. Leave empty to use PATH."
-    language_server_default_path: "default from PATH"
     strict_line_breaks: "Strict Line Breaks"
     strict_line_breaks_tooltip: "Treat single newlines as hard line breaks in rendered view"
-    lsp_enabled: "LSP (Language Servers)"
-    lsp_enabled_tooltip: "Auto-detect and start language servers for code intelligence (requires servers on PATH)"
     title: "Editor"
     enable_auto_save: "Enable Auto-Save by Default"
     font_family: "Font"

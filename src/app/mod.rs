@@ -112,7 +112,7 @@ pub struct MDOxideApp {
     /// Cached document outline (updated when content changes)
     cached_outline: DocumentOutline,
     /// Mermaid diagnostics cached by (tab id, content revision).
-    cached_mermaid_diagnostics: Vec<crate::lsp::state::DiagnosticEntry>,
+    cached_mermaid_diagnostics: Vec<crate::editor::DiagnosticEntry>,
     cached_mermaid_key: Option<(usize, u64)>,
     /// Semantic minimap outline cached by (tab id, content revision).
     cached_minimap_outline: Option<(usize, u64, DocumentOutline)>,
@@ -146,30 +146,6 @@ pub struct MDOxideApp {
     /// Previous view mode for detecting mode switches (for sync scroll)
     #[allow(dead_code)]
     previous_view_mode: Option<ViewMode>,
-    /// Tracks previous LSP enabled state to detect toggle transitions.
-    lsp_was_enabled: bool,
-    /// Latest LSP status per server key (from `LspManagerEvent::StatusChanged`).
-    lsp_status_by_server: std::collections::HashMap<String, crate::lsp::state::ServerStatus>,
-    /// Workspace root last seen for LSP status (reset map when folder changes).
-    lsp_status_workspace: Option<std::path::PathBuf>,
-    /// Fingerprint of `lsp_server_overrides` to restart servers when paths change.
-    lsp_overrides_fingerprint: u64,
-    /// Paths already opened with `textDocument/didOpen` so we don't re-send.
-    lsp_opened_docs: std::collections::HashSet<std::path::PathBuf>,
-    /// Per-path LSP document version counters for `textDocument/didChange`.
-    lsp_doc_versions: std::collections::HashMap<std::path::PathBuf, i32>,
-    /// Per-path `last_edit_time` snapshot — only sync when it changes.
-    lsp_last_edit_times: std::collections::HashMap<std::path::PathBuf, std::time::Instant>,
-    /// Per-path `(tab_id, content_version)` synced to LSP `didOpen`/`didChange`.
-    lsp_synced_versions: std::collections::HashMap<std::path::PathBuf, (usize, u64)>,
-    /// Per-path debounce: when the last `didChange` was sent.
-    lsp_last_change_sent: std::collections::HashMap<std::path::PathBuf, std::time::Instant>,
-    /// Tab ID → (normalized_path, server_key) for tabs with an active didOpen.
-    lsp_tab_server: std::collections::HashMap<usize, (std::path::PathBuf, String)>,
-    /// Number of open documents per server key (for idle shutdown).
-    lsp_open_doc_count: std::collections::HashMap<String, usize>,
-    /// Instant when a server's doc count dropped to 0 (idle timer start).
-    lsp_idle_since: std::collections::HashMap<String, std::time::Instant>,
     /// Window resize state for borderless window edge dragging
     window_resize_state: WindowResizeState,
     /// Session save throttle for crash recovery persistence
@@ -442,10 +418,6 @@ impl MDOxideApp {
         let productivity_panel = ProductivityPanel::new();
         crate::log_memory("After ProductivityPanel::new()");
 
-        let lsp_overrides_fingerprint =
-            crate::lsp::overrides_fingerprint(&state.settings.lsp_server_overrides);
-        let lsp_was_enabled_init = state.settings.lsp_enabled;
-
         let (file_load_tx_init, file_load_rx_init) = std::sync::mpsc::channel();
 
         let mut app = Self {
@@ -481,18 +453,6 @@ impl MDOxideApp {
             last_window_pos: None,
             start_time: std::time::Instant::now(),
             previous_view_mode: None,
-            lsp_was_enabled: lsp_was_enabled_init,
-            lsp_status_by_server: std::collections::HashMap::new(),
-            lsp_status_workspace: None,
-            lsp_overrides_fingerprint,
-            lsp_opened_docs: std::collections::HashSet::new(),
-            lsp_doc_versions: std::collections::HashMap::new(),
-            lsp_last_edit_times: std::collections::HashMap::new(),
-            lsp_synced_versions: std::collections::HashMap::new(),
-            lsp_last_change_sent: std::collections::HashMap::new(),
-            lsp_tab_server: std::collections::HashMap::new(),
-            lsp_open_doc_count: std::collections::HashMap::new(),
-            lsp_idle_since: std::collections::HashMap::new(),
             window_resize_state: WindowResizeState::new(),
             session_save_throttle: SessionSaveThrottle::default(),
             recovery_writer: recovery_writer::RecoveryWriter::new(),
@@ -962,34 +922,6 @@ impl MDOxideApp {
         // Dropping the JoinHandle detaches the thread; it will notice the
         // channel receiver is gone when it tries to send the next message.
         self.loading_tasks.remove(&tab_id);
-
-        // Send didClose and update doc count if this tab had an active LSP session
-        if let Some((norm_path, server_key)) = self.lsp_tab_server.remove(&tab_id) {
-            let still_open = self.state.tabs().iter().any(|t| {
-                t.path
-                    .as_ref()
-                    .map(|p| crate::lsp::normalize_lsp_path(p) == norm_path)
-                    .unwrap_or(false)
-            });
-            if !still_open {
-                let uri = crate::lsp::path_to_uri(&norm_path);
-                self.state.lsp.did_close(&server_key, uri);
-                self.lsp_opened_docs.remove(&norm_path);
-                self.lsp_doc_versions.remove(&norm_path);
-                self.lsp_last_edit_times.remove(&norm_path);
-                self.lsp_synced_versions.remove(&norm_path);
-                self.lsp_last_change_sent.remove(&norm_path);
-                log::debug!("LSP didClose on tab close: {}", norm_path.display());
-            }
-            if let Some(count) = self.lsp_open_doc_count.get_mut(&server_key) {
-                *count = count.saturating_sub(1);
-                if *count == 0 {
-                    self.lsp_idle_since
-                        .insert(server_key.clone(), std::time::Instant::now());
-                    log::debug!("LSP server {} idle (0 open docs)", server_key);
-                }
-            }
-        }
 
         // Clean up egui temporary data for rendered editor widgets
         if let Some(ctx) = ctx {
@@ -1564,9 +1496,9 @@ impl MDOxideApp {
 
         let mut deferred_format_action: Option<DeferredFormatAction> = None;
 
-        // Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰
+        // ───────────────────────────────────────────────────────────────────
         // Outline Panel (if enabled) - hidden in Zen Mode
-        // Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰
+        // ───────────────────────────────────────────────────────────────────
         let mut file_tree_file_clicked: Option<std::path::PathBuf> = None;
         let mut file_tree_path_toggled: Option<std::path::PathBuf> = None;
         let mut file_tree_needs_loading: Option<std::path::PathBuf> = None;
@@ -1755,11 +1687,11 @@ impl MDOxideApp {
             }
         }
 
-        // Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰
+        // ───────────────────────────────────────────────────────────────────
         // (Frontmatter is now rendered inside the outline panel's FM tab)
 
         // File Tree Panel (workspace mode only) - hidden in Zen Mode
-        // Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰
+        // ───────────────────────────────────────────────────────────────────
 
         if self.state.should_show_file_tree()
             && !zen_mode
@@ -1835,9 +1767,9 @@ impl MDOxideApp {
             self.handle_file_tree_context_action(action);
         }
 
-        // Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰
+        // ───────────────────────────────────────────────────────────────────
         // Live Pipeline Panel (Bottom panel for JSON/YAML command piping)
-        // Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰Î“Ã²Ã‰
+        // ───────────────────────────────────────────────────────────────────
         // Only show if:
         // 1. Pipeline feature is enabled globally
         // 2. Not in Zen Mode (hide for distraction-free writing)
@@ -2641,9 +2573,6 @@ impl eframe::App for MDOxideApp {
         } else if self.workspace_file_index.is_indexing() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
-
-        // Poll LSP manager for status changes and spawn failures
-        self.handle_lsp_events(ctx);
 
         // Handle automatic Git status refresh (focus, periodic, debounced)
         // Debounced settings persistence and periodic crash recovery.

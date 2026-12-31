@@ -60,7 +60,7 @@ pub(super) struct EditorViewContext {
     pub(super) transient_hl: Option<(usize, usize)>,
     pub(super) structured_type: Option<crate::markdown::tree_viewer::StructuredFileType>,
     pub(super) tabular_type: Option<crate::markdown::csv_viewer::TabularFileType>,
-    pub(super) mermaid_diagnostics: Vec<crate::lsp::state::DiagnosticEntry>,
+    pub(super) mermaid_diagnostics: Vec<crate::editor::DiagnosticEntry>,
 }
 
 impl MDOxideApp {

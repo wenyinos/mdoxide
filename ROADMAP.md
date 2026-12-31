@@ -71,4 +71,4 @@
 - WebView、Electron、JavaScript 运行时
 - PlantUML 渲染（首版）
 - 拼写检查（产品决策取消，不进入任何里程碑）
-- LSP 集成（`lsp` feature 默认关闭，仅保留 `lsp_stub.rs`）
+- LSP 集成（已移除；源码与设置项不再包含 LSP 客户端）

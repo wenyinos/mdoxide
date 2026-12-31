@@ -227,13 +227,8 @@ settings:
     theme_duskfox_blurred: Duskfox 模糊
     restore_session: 启动时恢复之前的会话
   editor:
-    language_servers: 语言服务器
-    language_servers_hint: 为每个检测到的服务器指定可执行文件路径，留空则使用 PATH。
-    language_server_default_path: 使用 PATH 默认值
     strict_line_breaks: 严格换行
     strict_line_breaks_tooltip: 在渲染视图中将单个换行视为硬换行
-    lsp_enabled: LSP（语言服务器）
-    lsp_enabled_tooltip: 自动检测并启动语言服务器以提供代码智能（需要服务器位于 PATH）
     title: 编辑器
     enable_auto_save: 默认启用自动保存
     font_family: 字体

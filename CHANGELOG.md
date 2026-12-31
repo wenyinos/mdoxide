@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 移除
+
+- **LSP 客户端彻底移除**（产品边界决策）：移除 `src/lsp/`、`src/lsp_stub.rs`、`lsp` feature、设置中的 LSP 开关与语言服务器路径覆盖 UI 及 `lsp_enabled` / `lsp_server_overrides` 配置字段（旧配置中的这两项因设置使用 `#[serde(default)]` 而被忽略）；编辑器波浪线诊断与 Mermaid 校验使用的 `DiagnosticEntry` / `DiagnosticSeverity` 抽离至 `src/editor/diagnostics.rs`。LSP 运行时代码、事件轮询与按需启动逻辑一并删除。
+
 ### 新增
 
 - **标题公式渲染**：含 `$...$` / `$$...$$` 的标题在 V（渲染）模式下按标题字色/粗体绘制公式图片；点击进入单行编辑显示原始 `$...$` 源码，失焦/切换后按 `#` 级别回写，折叠/锚点/`#` 标记不变。

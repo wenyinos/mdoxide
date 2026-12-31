@@ -46,19 +46,14 @@ impl AppState {
             }
         };
 
-        // Reset workspace-scoped indexes, diagnostics, and any previous LSP servers
-        self.lsp.stop_all_servers();
+        // Reset workspace-scoped indexes
         self.backlink_index = BacklinkIndex::new();
-        self.diagnostics.clear();
 
         // Update app mode
         self.app_mode = AppMode::from_folder(root.clone());
         self.workspace = Some(workspace);
         self.workspace_watcher = watcher;
         self.pending_file_events.clear();
-
-        // LSP servers are started on demand when a tab with a matching
-        // file extension becomes active (see sync_active_doc_to_lsp).
 
         // Add to recent workspaces
         self.settings.add_recent_workspace(root);
@@ -79,10 +74,8 @@ impl AppState {
             }
         }
 
-        // Stop all LSP servers and clear workspace-scoped indexes/diagnostics before closing
-        self.lsp.stop_all_servers();
+        // Clear workspace-scoped indexes before closing
         self.backlink_index = BacklinkIndex::new();
-        self.diagnostics.clear();
 
         self.app_mode = AppMode::SingleFile;
         self.workspace = None;
@@ -90,16 +83,6 @@ impl AppState {
         self.pending_file_events.clear();
 
         info!("Workspace closed, returned to single-file mode");
-    }
-
-    /// Previously started all detected LSP servers eagerly on workspace open.
-    ///
-    /// Now a no-op: servers are started on demand when a tab with a matching
-    /// file extension becomes active. Kept for API compatibility with override
-    /// restart logic in `handle_lsp_events`.
-    #[allow(unused_variables)]
-    pub fn start_lsp_for_workspace(&self, root: &Path) {
-        // On-demand: servers are started lazily by sync_active_doc_to_lsp
     }
 
     /// Poll the file watcher for new events.

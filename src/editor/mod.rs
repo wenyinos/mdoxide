@@ -7,6 +7,7 @@
 mod mdoxide;
 
 // Other editor modules
+pub mod diagnostics;
 mod find_replace;
 pub mod folding;
 mod line_numbers;
@@ -20,6 +21,7 @@ mod widget;
 pub use mdoxide::{compute_edit_ops, EditHistory, EditOperation};
 
 // Re-export other editor types
+pub use diagnostics::{DiagnosticEntry, DiagnosticSeverity};
 pub use find_replace::{FindReplacePanel, FindState};
 pub use line_numbers::count_lines;
 pub use minimap::{

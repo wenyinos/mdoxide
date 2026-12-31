@@ -11,7 +11,6 @@
 
 use crate::config::{load_config, save_config_silent, Settings, TabInfo, ViewMode};
 use crate::editor::{compute_edit_ops, EditHistory, EditOperation, TextStats};
-use crate::lsp::{DiagnosticMap, LspManager};
 use crate::ui::TabPipelineState;
 use crate::workspaces::{filter_events, AppMode, Workspace, WorkspaceEvent, WorkspaceWatcher};
 use log::{debug, info, warn};
@@ -403,10 +402,6 @@ pub struct AppState {
     pub pending_file_events: Vec<WorkspaceEvent>,
     /// Backlink index for tracking which files link to which
     pub backlink_index: BacklinkIndex,
-    /// Language server processes and channels (background thread).
-    pub lsp: LspManager,
-    /// Aggregated LSP diagnostics keyed by file path.
-    pub diagnostics: DiagnosticMap,
     /// Optional toast message to display on the first frame (for startup errors).
     pub pending_toast: Option<String>,
     /// Active recovery-vs-disk conflicts keyed by `tab_id`.
@@ -448,8 +443,6 @@ impl AppState {
             workspace_watcher: None,
             pending_file_events: Vec::new(),
             backlink_index: BacklinkIndex::new(),
-            lsp: LspManager::new(),
-            diagnostics: DiagnosticMap::new(),
             pending_toast: None,
             recovery_conflicts: HashMap::new(),
         };
@@ -486,8 +479,6 @@ impl AppState {
             workspace_watcher: None,
             pending_file_events: Vec::new(),
             backlink_index: BacklinkIndex::new(),
-            lsp: LspManager::new(),
-            diagnostics: DiagnosticMap::new(),
             pending_toast: None,
             recovery_conflicts: HashMap::new(),
         };

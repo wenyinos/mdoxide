@@ -244,7 +244,7 @@ pub struct EditorWidget<'a> {
     /// Whether Vim modal editing is enabled.
     vim_mode: bool,
     /// LSP diagnostics for this file (set each frame from AppState).
-    diagnostics: Vec<crate::lsp::state::DiagnosticEntry>,
+    diagnostics: Vec<crate::editor::DiagnosticEntry>,
     /// Indent width for Tab/Shift+Tab.
     tab_size: usize,
     /// Whether Tab inserts spaces instead of a hard tab.
@@ -495,7 +495,7 @@ impl<'a> EditorWidget<'a> {
 
     /// Set LSP diagnostics for this file.
     #[must_use]
-    pub fn diagnostics(mut self, diags: Vec<crate::lsp::state::DiagnosticEntry>) -> Self {
+    pub fn diagnostics(mut self, diags: Vec<crate::editor::DiagnosticEntry>) -> Self {
         self.diagnostics = diags;
         self
     }

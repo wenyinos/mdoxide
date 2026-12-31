@@ -11,7 +11,7 @@
 //!   every fenced ```mermaid``` block, and returns LSP-style
 //!   [`DiagnosticEntry`] values pointing at the offending source lines.
 
-use crate::lsp::state::{DiagnosticEntry, DiagnosticSeverity};
+use crate::editor::{DiagnosticEntry, DiagnosticSeverity};
 
 use super::frontmatter::parse_frontmatter;
 use super::{

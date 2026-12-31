@@ -576,19 +576,6 @@ pub struct Settings {
     pub terminal_focus_on_detect: bool,
 
     // ─────────────────────────────────────────────────────────────────────────
-    // LSP (Language Server Protocol)
-    // ─────────────────────────────────────────────────────────────────────────
-    /// Whether the LSP client is enabled (auto-detect and spawn language servers).
-    /// Default off so markdown-only users are unaffected.
-    #[serde(default)]
-    pub lsp_enabled: bool,
-
-    /// Optional executable path per language server key (e.g. `"rust-analyzer"` → `/opt/bin/rust-analyzer`).
-    /// Empty value means use the default program name on `PATH`.
-    #[serde(default)]
-    pub lsp_server_overrides: std::collections::HashMap<String, String>,
-
-    // ─────────────────────────────────────────────────────────────────────────
     // Code execution (rendered markdown — opt-in, runs local processes)
     // ─────────────────────────────────────────────────────────────────────────
     /// Master switch: allow running code from markdown fenced blocks.
@@ -797,10 +784,6 @@ impl Default for Settings {
             terminal_sound_enabled: false, // Sound notification disabled by default
             terminal_sound_file: None,     // Use system beep by default
             terminal_focus_on_detect: false, // Auto-focus on prompt disabled by default
-
-            // LSP
-            lsp_enabled: false, // Disabled by default (markdown-only users unaffected)
-            lsp_server_overrides: std::collections::HashMap::new(),
 
             // Code execution (future runtime will respect these flags)
             enable_code_execution: false,

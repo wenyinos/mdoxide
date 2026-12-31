@@ -215,13 +215,9 @@ impl MDOxideApp {
                 let prev_cjk_preference = self.state.settings.cjk_font_preference;
                 let prev_language = self.state.settings.language;
 
-                let workspace_for_settings = self.state.workspace_root().map(|p| p.to_path_buf());
-                let output = self.settings_panel.show_inline(
-                    ui,
-                    &mut self.state.settings,
-                    is_dark,
-                    workspace_for_settings.as_deref(),
-                );
+                let output = self
+                    .settings_panel
+                    .show_inline(ui, &mut self.state.settings, is_dark);
 
                 if output.changed {
                     self.theme_manager.set_theme(self.state.settings.theme);

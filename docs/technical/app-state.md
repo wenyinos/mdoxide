@@ -144,7 +144,7 @@ pub struct AppState {
     pub ui: UiState,
     pub mode: AppMode,                 // Single file or workspace mode
     pub workspace: Option<Workspace>,  // Active workspace (if any)
-    // Private: next_tab_id, settings_dirty, workspace_watcher, lsp_manager, ...
+    // Private: next_tab_id, settings_dirty, workspace_watcher, ...
 }
 ```
 

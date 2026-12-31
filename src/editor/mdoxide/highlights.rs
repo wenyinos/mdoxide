@@ -464,7 +464,7 @@ impl MDOxideEditor {
         line_y_positions: &[f32],
         is_dark: bool,
     ) {
-        use crate::lsp::state::DiagnosticSeverity;
+        use crate::editor::DiagnosticSeverity;
 
         for diag in &self.diagnostics {
             // Quick reject: diagnostic completely outside visible range
@@ -633,7 +633,7 @@ impl MDOxideEditor {
     pub(crate) fn cursor_in_diagnostic_range(
         &self,
         cursor: &Cursor,
-        diag: &crate::lsp::state::DiagnosticEntry,
+        diag: &crate::editor::DiagnosticEntry,
     ) -> bool {
         let line = cursor.line;
         let col = cursor.column;

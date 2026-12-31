@@ -20,8 +20,6 @@ bundle-icon = []
 high-perf-alloc = ["mimalloc", "tikv-jemallocator"]
 # Async worker infrastructure for background operations (AI, SSH, database)
 async-workers = ["tokio"]
-# Language Server Protocol integration (diagnostics, hover, go-to-def).
-lsp = []
 
 [dependencies]
 egui = { version = "0.34", features = ["serde"] }

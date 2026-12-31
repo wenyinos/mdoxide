@@ -167,7 +167,7 @@ pub struct MDOxideEditor {
     // LSP Diagnostics
     // ─────────────────────────────────────────────────────────────────────────
     /// Diagnostics for the current file (set by the app layer each frame).
-    pub(crate) diagnostics: Vec<crate::lsp::state::DiagnosticEntry>,
+    pub(crate) diagnostics: Vec<crate::editor::DiagnosticEntry>,
     // ─────────────────────────────────────────────────────────────────────────
     // IME/CJK Support (Phase 3)
     // ─────────────────────────────────────────────────────────────────────────
@@ -1779,10 +1779,10 @@ impl MDOxideEditor {
                     for diag in &self.diagnostics {
                         if self.cursor_in_diagnostic_range(&hover_cursor, diag) {
                             let sev = match diag.severity {
-                                crate::lsp::state::DiagnosticSeverity::Error => "error",
-                                crate::lsp::state::DiagnosticSeverity::Warning => "warning",
-                                crate::lsp::state::DiagnosticSeverity::Information => "info",
-                                crate::lsp::state::DiagnosticSeverity::Hint => "hint",
+                                crate::editor::DiagnosticSeverity::Error => "error",
+                                crate::editor::DiagnosticSeverity::Warning => "warning",
+                                crate::editor::DiagnosticSeverity::Information => "info",
+                                crate::editor::DiagnosticSeverity::Hint => "hint",
                             };
                             let src = diag.source.as_deref().unwrap_or("");
                             if src.is_empty() {

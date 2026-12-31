@@ -193,11 +193,7 @@ impl MDOxideApp {
         let tab_path_for_syntax = self.state.active_tab().and_then(|t| t.path.clone());
 
         // Collect diagnostics for the active tab's file (cloned to avoid borrow conflict)
-        let mut tab_diagnostics: Vec<crate::lsp::state::DiagnosticEntry> = tab_path_for_syntax
-            .as_ref()
-            .and_then(|p| self.state.diagnostics.get(p))
-            .map(|d| d.to_vec())
-            .unwrap_or_default();
+        let mut tab_diagnostics: Vec<crate::editor::DiagnosticEntry> = Vec::new();
 
         // Append Mermaid parse-time validation diagnostics
         // for markdown files so the raw editor shows

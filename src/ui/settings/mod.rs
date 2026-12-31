@@ -393,8 +393,6 @@ pub struct SettingsPanel {
     cached_monitor_info: Option<Vec<MonitorInfo>>,
     /// Cached sorted syntect theme list `(theme_name, display_name)`
     cached_syntax_themes: Option<Vec<(String, String)>>,
-    /// Cached `detect_servers_for_workspace` result keyed by workspace root
-    cached_detected_servers: Option<(Option<std::path::PathBuf>, Vec<String>)>,
     /// Current update check state
     update_state: UpdateState,
     /// Receiver for background update check result
@@ -418,7 +416,6 @@ impl SettingsPanel {
             conflict_warning: None,
             cached_monitor_info: None,
             cached_syntax_themes: None,
-            cached_detected_servers: None,
             update_state: UpdateState::default(),
             update_check_rx: None,
         }
@@ -433,7 +430,6 @@ impl SettingsPanel {
         ui: &mut Ui,
         settings: &mut Settings,
         is_dark: bool,
-        workspace_root: Option<&std::path::Path>,
     ) -> SettingsPanelOutput {
         let mut output = SettingsPanelOutput::default();
 
@@ -609,7 +605,7 @@ impl SettingsPanel {
                                     }
                                 }
                                 SettingsSection::Editor => {
-                                    if self.show_editor_section(ui, settings, workspace_root) {
+                                    if self.show_editor_section(ui, settings) {
                                         output.changed = true;
                                     }
                                 }
