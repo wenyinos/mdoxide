@@ -19,11 +19,11 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 - MarkText-style chrome: 32px frameless title bar with hamburger application menu, quick view-mode switch, focus and settings shortcuts, centred document path, 28px tab strip with accent underline, selection format toolbar, typewriter mode
 - Text context menus in Raw and Rendered modes: copy / cut / paste / select all, plus "Copy All (Plain Text)" and "Copy as Markdown" in preview
 - Focus mode dims inactive blocks; Zen mode hides the sidebar and status bar but keeps the tab strip visible
-- Typography tuned to MarkText: 15px body text at 1.6× line height; table cells wrap and grow to fit their content
+- Typography tuned to MarkText: 15px body text, 1.8× line height in Rendered view and 1.6× in Raw view; table cells wrap and grow to fit their content
 - Bundled Source Han Sans for reliable CJK rendering; fcitx5 IME verified on Wayland (preedit, candidate window, backspace, commit, Esc)
 - CommonMark + GFM via `comrak`; syntax highlighting via `syntect`
 - Native Mermaid rendering (11 diagram types) and Mermaid SVG in HTML export
-- RaTeX math rendering in the editor and in HTML/PDF exports
+- RaTeX math rendering (inline `$...$` and display `$$...$$`, click-to-edit) in the Rendered view and in HTML/PDF exports
 - HTML and PDF export with embedded CJK fonts, tables, code blocks, links, and formula images
 - File tree, workspace mode, find & replace (regex)
 - Revision-driven editor/cache invalidation; one external-change entry point
@@ -31,15 +31,16 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 - Rich Markdown blocks: `<details>/<summary>`, aligned `<div>`, `kbd`/`sup`/`sub`, click-to-open Mermaid popup, full gitGraph attributes
 - Rendered-view keyboard navigation, preview lock and frontmatter property cards
 - Independent editor/rendered/terminal fonts, including custom system fonts and Nerd Font glyph fallback
-- Per-row settings search, runtime stats (fonts/Mermaid cache/terminal), native title bar option and Linux primary-selection paste
+- Per-row settings search, runtime stats in the Outline/Stats panel (CJK fonts, complex scripts, Mermaid cache, terminal sessions), native title bar option and Linux primary-selection paste
 - Raw edits are recorded as operations (no per-keystroke full-document conversion or diff)
 - Durable atomic writes for config, session and recovery files; previous config kept as backup
 - Crash-recovery snapshots are serialized on a background writer; workspace indexing is debounced and single-worker
 - Code execution capped at 2 MB with process-tree termination; HTML active content is opt-in; terminal layout auto-load is off by default
-- 10 UI languages (1006 aligned translation keys)
+- 5 UI languages (`en`, `zh_Hans`, `ja`, `de`, `es`; 991 translation keys, `en`/`zh_Hans` complete)
 
 ## Known limitations
 
+- Math inside table cells and headings still renders as source text
 - PDF v1: Mermaid blocks render as code blocks, images are placeholders, and bidi reordering is not applied
 - Preview text selection is per block; cross-block selection is not supported (use "Copy All" for the whole document)
 - macOS is not supported

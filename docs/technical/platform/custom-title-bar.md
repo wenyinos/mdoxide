@@ -2,12 +2,13 @@
 
 ## Overview
 
-MDOxide uses a custom title bar instead of native OS window decorations. This provides a consistent look across Windows, macOS, and Linux, and allows for integrated menu placement.
+MDOxide uses a custom title bar instead of native OS window decorations. This provides a consistent look across Windows and Linux (macOS is not supported), and follows MarkText's frameless chrome.
 
 ## Key Files
 
-- `src/app.rs` - Title bar rendering in `render_ui()` method
-- `src/main.rs` - Window configuration with `with_decorations(false)`
+- `src/app/title_bar.rs` - Title bar rendering (`render_title_bar`) and hamburger application menu
+- `src/app/mod.rs` - `render_ui()` calls `render_title_bar()` unless the Linux OS title bar option is enabled
+- `src/main.rs` - Window configuration with `with_decorations(use_system_title_bar)`
 
 ## Implementation Details
 
@@ -16,48 +17,41 @@ MDOxide uses a custom title bar instead of native OS window decorations. This pr
 The window is created without native decorations:
 
 ```rust
-let viewport = eframe::egui::ViewportBuilder::default()
+let mut viewport = eframe::egui::ViewportBuilder::default()
     .with_title(APP_NAME)
-    .with_decorations(false)  // No native title bar
+    .with_decorations(use_system_title_bar) // false = custom title bar
     .with_inner_size([width, height])
     .with_min_inner_size([400.0, 300.0]);
 ```
 
 ### Title Bar Structure
 
-The title bar and menu bar are combined into a single `TopBottomPanel`:
+The title bar is a single 32px row (`egui::Panel::top("title_bar")`) containing MarkText-style controls:
 
 ```
-┌────────────────────────────────────────────────────────────────────┐
-│ 📝 Filename - MDOxide                                  [_][□][×]  │
-│ File  View  Help                                                   │
-└────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ☰   tab title / path …   words · chars   R S V   ⚡ ⚙                  _ □ × │
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Components
 
 | Element | Description |
 |---------|-------------|
-| App Icon | 📝 emoji placeholder |
-| Window Title | Dynamic: "Filename - MDOxide" |
-| Drag Area | Empty space allows window dragging |
-| Minimize | `−` line button, triggers `ViewportCommand::Minimized` |
-| Maximize/Restore | `□`/`❐` button, toggles `ViewportCommand::Maximized` |
-| Close | `×` button with red hover, triggers exit flow |
-| Menu Bar | File, View, Help menus below title |
+| Hamburger menu | `☰` opens the application menu (File / Edit / View / Format / Tools / Help actions) |
+| Document title & path | Tab title with unsaved dot, centred parent path, word/character count |
+| View switch | `R` / `S` / `V` segmented control (Raw / Split / Rendered) |
+| Shortcuts | Focus-mode and settings quick buttons |
+| Window controls | Minimize, maximize/restore, close (red hover), hidden when maximized/zen as appropriate |
 
 ### Theme Integration
 
-Colors adapt to light/dark mode:
+The bar uses the active theme's panel background and accent:
 
 ```rust
-let title_bar_color = if is_dark {
-    Color32::from_rgb(32, 32, 32)
-} else {
-    Color32::from_rgb(240, 240, 240)
-};
-
-let close_hover_color = Color32::from_rgb(232, 17, 35);  // Windows-style red
+let title_bar_color = ctx.global_style().visuals.panel_fill;
+let accent = self.state.settings.mdoxide_accent_rgb();
+let close_hover_color = egui::Color32::from_rgb(232, 17, 35); // Windows-style red
 ```
 
 ### Window Controls
@@ -129,5 +123,4 @@ if close_btn.clicked() {
 ## Related Documentation
 
 - [eframe Window](./eframe-window.md) - Window lifecycle and configuration
-- [Keyboard Shortcuts](./keyboard-shortcuts.md) - Window shortcuts
-- [Theme System](./theme-system.md) - Title bar theming
+- [Command Palette](../ui/command-palette.md) - Hamburger-adjacent quick command launcher

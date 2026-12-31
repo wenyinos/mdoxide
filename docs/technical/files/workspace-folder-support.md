@@ -17,8 +17,8 @@ Comprehensive folder/workspace management system that enables project-based edit
 - `src/ui/search.rs` - Search in files panel (Ctrl+Shift+F)
 - `src/ui/dialogs.rs` - File operation dialogs (New File, New Folder, Rename, Delete)
 - `src/ui/file_index_progress.rs` - Indexing progress bar (quick switcher, search panel)
-- `src/state.rs` - AppState integration for workspace mode
-- `src/app/` - Main application integration (`file_ops.rs`, `central_panel.rs`, `mod.rs`)
+- `src/state/mod.rs` + `src/state/workspace.rs` + `src/state/workspace_lifecycle.rs` - AppState integration for workspace mode and backlink index
+- `src/app/` - Main application integration (`file_ops.rs`, `central/`, `mod.rs`)
 
 ## Implementation Details
 
@@ -64,7 +64,7 @@ pub enum FileTreeNodeKind {
 }
 ```
 
-Subdirectories start as `DirectoryNotLoaded` and are scanned on expand. This does **not** limit quick switcher or search — see [Workspace File Index](./workspace-file-index.md).
+Subdirectories start as `DirectoryNotLoaded` and are scanned on expand. This does **not** limit quick switcher or search — the background file index covers the whole workspace (`src/workspaces/file_index.rs`).
 
 ### Workspace File Index
 
@@ -74,7 +74,7 @@ Background `walkdir` index of **all** workspace files for Ctrl+P and Ctrl+Shift+
 - Incremental batches + progress bar on large folders (“Indexing… N files found”)
 - Same hidden-folder rules as the tree
 
-See [workspace-file-index.md](./workspace-file-index.md).
+See `src/workspaces/file_index.rs` for the background indexer.
 
 ### File Watcher
 
@@ -138,14 +138,13 @@ Modal dialogs for file operations:
 | Ctrl+P | Open quick file switcher |
 | Ctrl+Shift+F | Open search in files |
 
-## Ribbon Toolbar Buttons
+## Application Menu Entries
 
-When in workspace mode, additional buttons appear in the ribbon toolbar next to the Open Folder button:
+The old ribbon toolbar was removed in v0.3.0. Workspace actions are available from the title-bar hamburger menu and shortcuts:
 
-- **🔎 Search in Files** - Opens the search panel (same as Ctrl+Shift+F)
-- **⚡ Quick File Switcher** - Opens the file palette (same as Ctrl+P)
-
-These buttons are only visible when a workspace/folder is open. The emoji icons are temporary placeholders for future SVG/PNG replacement.
+- **Open Workspace** / **Close Workspace** - hamburger menu (File group)
+- **Search in Files** - Ctrl+Shift+F (`ShortcutCommand::SearchInFiles`)
+- **Quick File Switcher** - Ctrl+P (`ShortcutCommand::QuickOpen`)
 
 ## UI Components
 
@@ -187,7 +186,7 @@ Workspace state is saved to `.mdoxide/` directory within the workspace root:
 
 ### Opening a Workspace
 
-1. Click "Open Folder" button in ribbon (or use Ctrl+Shift+O future shortcut)
+1. Hamburger menu → **Open Workspace** (or `mdoxide <dir>` from the CLI)
 2. Or drag a folder onto the application window
 
 ### File Operations

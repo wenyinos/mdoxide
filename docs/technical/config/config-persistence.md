@@ -8,7 +8,7 @@ The configuration persistence module handles loading and saving application sett
 
 - `src/config/persistence.rs` - Core persistence functions
 - `src/config/mod.rs` - Module exports
-- `src/config/settings.rs` - Settings struct being persisted
+- `src/config/settings/mod.rs` + `appearance.rs` + `shortcuts.rs` - Settings struct being persisted
 
 ## Implementation Details
 
@@ -97,6 +97,8 @@ pub struct TabInfo {
     pub modified: bool,              // Had unsaved changes
     pub cursor_position: (usize, usize), // (line, column)
     pub scroll_offset: f32,          // Scroll position
+    pub view_mode: ViewMode,         // Raw / Rendered / Split
+    pub split_ratio: f32,            // Left pane ratio, default 0.5
 }
 ```
 
@@ -105,28 +107,27 @@ pub struct TabInfo {
 ```rust
 pub struct Settings {
     // ... other fields ...
-    pub last_open_tabs: Vec<TabInfo>,  // Tabs from last session
-    pub active_tab_index: usize,       // Which tab was active
+    pub last_open_tabs: Vec<TabInfo>,  // Persisted per-path tab metadata (LRU cap 100)
+    pub active_tab_index: usize,       // Legacy index, clamped on sanitize
 }
 ```
+
+> **Note:** Full session tabs/content live in `session.json` / `session.recovery.json` + `recovery/` (see [`../files/session-persistence.md`](../files/session-persistence.md)). `last_open_tabs` is also used as a per-path metadata store (view mode, split ratio) via `Settings::tab_info_for_path` / `upsert_tab_info`, capped at `MAX_LAST_OPEN_TABS = 100`.
 
 ### Persistence Flow
 
 **On Application Exit:**
 1. `AppState::shutdown()` is called
-2. `save_settings()` serializes current tabs via `Tab::to_tab_info()`
-3. `last_open_tabs` and `active_tab_index` are updated in settings
-4. Config is written to disk
+2. Session state is captured to `session.json` by the session module
+3. Settings (including `last_open_tabs` metadata and `active_tab_index`) are written via `save_config_silent()`
+4. Recovery snapshots are retained/cleared per the clean-shutdown rules
 
 **On Application Startup:**
 1. `AppState::new()` loads settings via `load_config()`
-2. `restore_session_tabs()` is called
-3. For each `TabInfo` with a valid path:
-   - If file exists: read content and create `Tab::from_tab_info()`
-   - If file missing: log warning and skip
-   - If path is `None`: skip (unsaved tabs not restored)
-4. `active_tab_index` is restored (clamped to valid range)
-5. If no tabs restored, create an empty tab
+2. Session restoration is driven by `session.json` / `session.recovery.json` (see [`../files/session-persistence.md`](../files/session-persistence.md)); `last_open_tabs` supplies per-path view-mode/split-ratio metadata via `tab_info_for_path`
+3. Missing/unreadable files are skipped with a warning; unsaved tabs without a path are not restored from `last_open_tabs`
+4. `active_tab_index` is clamped to a valid range
+5. If no tabs are restored, the app creates an empty tab (or shows Welcome when `show_welcome_on_empty_launch` is on)
 
 ### Error Handling
 
@@ -148,7 +149,7 @@ impl Tab {
 
 // TabInfo to Tab (for restoration)
 impl Tab {
-    pub fn from_tab_info(id: usize, info: &TabInfo, content: String) -> Self { ... }
+    pub fn from_tab_info(id, info: &TabInfo, content: String) -> Self { ... }
 }
 ```
 
@@ -182,7 +183,7 @@ state.save_settings_if_dirty();
 
 ### Window State Update Flow
 
-1. `update_window_state()` is called every frame in `app.rs`
+1. `update_window_state()` is called every frame in `src/app/mod.rs`
 2. Detects size/position changes (threshold: 1.0 pixel)
 3. Updates `settings.window_size` with current values
 4. Calls `mark_settings_dirty()` to trigger eventual save
@@ -249,7 +250,7 @@ Test coverage includes:
 - Unknown fields ignored
 - Value sanitization
 
-**Session restoration tests** (in `src/state.rs`):
+**Session restoration tests** (in `src/state/mod.rs`):
 - `test_tab_from_tab_info` - TabInfo to Tab conversion
 - `test_restore_session_tabs_empty_settings` - No tabs to restore
 - `test_restore_session_tabs_with_missing_file` - Graceful handling

@@ -8,26 +8,32 @@ The tab system provides multi-document editing support with unsaved changes trac
 
 | File | Purpose |
 |------|---------|
-| `src/state.rs` | `Tab` struct, tab management in `AppState`, `PendingAction` enum |
-| `src/app.rs` | Tab bar UI rendering, close buttons, keyboard shortcuts |
-| `src/config/settings.rs` | `TabInfo` struct for session persistence |
+| `src/state/document.rs` | `Tab` struct, tab kinds/content, view state |
+| `src/state/tab_ops.rs` | Tab lifecycle (`new_tab`, `open_file`, `close_tab`, ...) |
+| `src/state/ui_state.rs` | `UiState`, `PendingAction` enum |
+| `src/app/central/tab_bar.rs` | 28px tab-strip rendering, wrapping layout, close buttons |
+| `src/app/keyboard.rs` | Tab keyboard shortcuts |
+| `src/config/settings/mod.rs` | `TabInfo` struct for session persistence |
 
 ## Tab Data Structure
 
-### Tab Struct (`src/state.rs`)
+### Tab Struct (`src/state/document.rs`)
 
 ```rust
 pub struct Tab {
-    pub id: usize,                      // Unique identifier
-    pub path: Option<PathBuf>,          // File path (None for untitled)
-    pub content: String,                // Document content
-    original_content: String,           // For dirty state detection
-    pub cursor_position: (usize, usize), // Line, column (0-indexed)
-    pub scroll_offset: f32,             // Scroll position
-    edit_history: EditHistory,          // Operation-based undo/redo (see undo-redo.md)
-    // ... view_mode, content_version, pending_undo_snapshot, etc.
+    pub id: usize,
+    pub kind: TabKind,                  // Document / Special / ImageViewer / PdfViewer
+    pub tab_content: TabContent,        // Loading / Ready / Error
+    pub(crate) document: Document,      // content, path, encoding, EditHistory, versions
+    pub cursor_position: (usize, usize),// Line, column (0-indexed)
+    pub scroll_offset: f32,
+    pub view_mode: ViewMode,            // Raw / Rendered / Split
+    pub auto_save_enabled: bool,
+    // ... cursors, selection, fold state, split_ratio, pending scroll/anchor
 }
 ```
+
+`Tab` implements `Deref<Target = Document>` for read access (`tab.content`, `tab.path`); there is no `DerefMut` — writes go through explicit transaction methods.
 
 ### Key Methods
 
@@ -35,8 +41,8 @@ pub struct Tab {
 |--------|-------------|
 | `Tab::new(id)` | Create empty tab |
 | `Tab::with_file(id, path, content)` | Create tab from file |
-| `Tab::is_modified()` | Check if content differs from original |
-| `Tab::mark_saved()` | Update original_content after save |
+| `Tab::is_modified()` | Check if content differs from original (cached) |
+| `Tab::mark_saved()` | Update original_content / save version after save |
 | `Tab::title()` | Get display title with `*` if modified |
 | `Tab::set_content(new)` | Set content with undo tracking |
 | `Tab::undo() / redo()` | Undo/redo operations |
@@ -61,26 +67,30 @@ pub struct AppState {
 |--------|-------------|
 | `new_tab()` | Create empty tab, make active, return index |
 | `open_file(path)` | Open file in new tab (or switch if already open) |
+| `open_file_with_focus(path, focus, app_time)` | Open with optional background focus, updates recent files |
+| `open_file_loading(path)` | Create a `Loading` placeholder for large files |
+| `open_special_tab(kind)` | Open/focus Settings / About / Welcome special tab |
+| `open_image_tab(path, focus)` / `open_pdf_tab(path, focus)` | Open read-only viewers |
 | `set_active_tab(index)` | Switch to tab by index |
-| `close_tab(index)` | Close tab (prompts if unsaved changes) |
+| `close_tab(index)` | Close tab; returns bool, caller handles save prompt |
 | `force_close_tab(index)` | Close tab ignoring unsaved changes |
 | `tab_count()` | Get number of open tabs |
 | `active_tab() / active_tab_mut()` | Get reference to active tab |
 | `tab(index)` | Get tab by index |
 | `has_unsaved_changes()` | Check if any tab is modified |
 
-## Tab Bar UI (`src/app.rs`)
+## Tab Bar UI (`src/app/central/tab_bar.rs`)
 
 ### Visual Features
 
 - **Multi-line wrapping**: Tabs automatically flow to new rows when window is narrow
 - **Dynamic height**: Tab bar expands/contracts based on number of rows needed
-- **Active tab highlight**: Background color from `selection.bg_fill`
-- **Hover highlight**: Subtle background on hover for inactive tabs
-- **Unsaved indicator**: Asterisk (`*`) appended to title
-- **Close button**: `×` on each tab with red hover effect
+- **Flat MarkText style**: 28px strip, transparent inactive tabs, 2px accent underline under the active tab
+- **Unsaved indicator**: `*` appended to title
+- **Close button**: `×` on each tab with hover highlight
 - **New tab button**: `+` at end of tab bar, wraps with tabs
 - **Pointer cursor**: Shows clickable cursor on hover
+- **System title bar mode**: when Linux OS title bar is enabled, a compact `☰` menu is embedded at the start of the tab strip
 
 ### Multi-line Tab Bar Implementation
 
@@ -127,7 +137,7 @@ for (idx, (tab_info, (x_pos, row))) in tabs.iter().zip(positions.iter()).enumera
 
 - **Width calculation**: Tab width = title text width + close button + padding
 - **Minimum width**: 60px to prevent overly narrow tabs
-- **Row height**: 24px per row with 2px vertical spacing
+- **Row height**: 28px per row with 2px vertical spacing
 - **Wrapping logic**: Tabs wrap when `current_x + tab_width > available_width`
 - **Dynamic response**: Recalculates positions every frame for window resize support
 
@@ -175,7 +185,7 @@ pub enum PendingAction {
 
 ## Session Persistence
 
-### TabInfo Struct (`src/config/settings.rs`)
+### TabInfo Struct (`src/config/settings/mod.rs`)
 
 ```rust
 pub struct TabInfo {
@@ -193,7 +203,7 @@ pub struct TabInfo {
 
 ## Tests
 
-### Tab Tests (`src/state.rs`)
+### Tab Tests (`src/state/`)
 
 ```bash
 cargo test tab
@@ -226,6 +236,6 @@ cargo test tab
 
 ## Related Documentation
 
-- [App State](./app-state.md) - AppState overview
-- [Keyboard Shortcuts](./keyboard-shortcuts.md) - Full shortcut reference
-- [File Dialogs](./file-dialogs.md) - Save operations
+- [App State](../app-state.md) - AppState overview
+- [Session Persistence](./session-persistence.md) - Full session restore flow
+- [Recent Files](./recent-files.md) - Recent file list and background open

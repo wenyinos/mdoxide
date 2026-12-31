@@ -2,11 +2,18 @@
 
 ## Overview
 
-The `state.rs` module provides comprehensive application state management for MDOxide. It defines the central `AppState` struct that manages all runtime data including open tabs, user settings, and UI state.
+The `state` module provides application state management for MDOxide. It defines the central `AppState` struct that manages runtime data including open tabs, user settings, and UI state.
 
 ## Key Files
 
-- `src/state.rs` - Main state module with all state types and logic
+- `src/state/mod.rs` - Aggregation module: `AppState`, `FileType`, shared helpers
+- `src/state/document.rs` - `Document` / `Tab` types, content, encoding, undo history, revision caches
+- `src/state/tab_ops.rs` - Tab lifecycle and `open_file_with_focus` / `open_file_loading`
+- `src/state/session.rs` - Session capture/restore helpers
+- `src/state/editor_session.rs` - Editor-session state (cursors, find state, selection)
+- `src/state/ui_state.rs` - `UiState`, `PendingAction`, confirm/code-run payloads
+- `src/state/workspace.rs` / `workspace_lifecycle.rs` - Workspace and backlink state
+- `src/state/persistence_ops.rs` - Save/load persistence helpers
 
 ## Core Types
 
@@ -40,16 +47,31 @@ Runtime state for an open document tab with full editing support.
 
 ```rust
 pub struct Tab {
-    pub id: usize,                    // Unique tab identifier
-    pub path: Option<PathBuf>,        // File path (None = unsaved)
-    pub content: String,              // Current content
-    pub cursor_position: (usize, usize), // (line, column)
-    pub scroll_offset: f32,           // Scroll position
-    pub view_mode: ViewMode,          // Raw or Rendered mode (per-tab)
-    pub file_type: FileType,          // Detected file type for adaptive UI
-    // Private: undo/redo stacks, original content
+    pub id: usize,
+    pub kind: TabKind,                 // Document / Special / ImageViewer / PdfViewer
+    pub tab_content: TabContent,       // Loading(LoadingProgress) / Ready / Error(String)
+    pub(crate) document: Document,     // body, path, encoding, undo history, caches
+    pub cursor_position: (usize, usize),
+    pub scroll_offset: f32,
+    pub view_mode: ViewMode,           // Raw / Rendered / Split (per-tab)
+    pub auto_save_enabled: bool,
+    // plus cursors, selection, fold state, split ratio, pending scroll/anchor ...
+}
+
+pub struct Document {
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) content: String,
+    pub(crate) line_ending: LineEnding,
+    pub(crate) preview_locked: bool,
+    pub(crate) edit_history: EditHistory,
+    pub(crate) content_version: u64,
+    pub(crate) source_epoch: u64,
+    pub(crate) current_encoding: &'static str,
+    // original_content/original_bytes, revision caches, disk_baseline_hash ...
 }
 ```
+
+`Tab` dereferences to `Document` (`Deref` only; `DerefMut` was removed — all writes go through explicit `Tab` methods).
 
 **Key Methods:**
 - `new(id)` / `with_file(id, path, content)` - Creation
@@ -62,6 +84,11 @@ pub struct Tab {
 - `to_tab_info()` - Convert to `TabInfo` for persistence
 - `toggle_view_mode()` - Switch between Raw/Rendered
 - `get_view_mode()` / `set_view_mode()` - View mode access
+
+### `TabKind` / `TabContent`
+
+- `TabKind::Document` (editable files), `TabKind::Special(SpecialTabKind::{Settings, About, Welcome})` (non-editable panels), `TabKind::ImageViewer(ImageViewerState)`, `TabKind::PdfViewer(PdfViewerState)`.
+- `TabContent::Loading(LoadingProgress)` for background-loaded files, `Ready`, or `Error(String)`.
 
 ### `UiState` - UI Flags
 
@@ -78,8 +105,7 @@ pub struct UiState {
     pub pending_action: Option<PendingAction>,
     pub status_message: Option<String>,      // Deprecated, use toast
     pub show_find_replace: bool,
-    pub search_query: String,
-    pub replace_text: String,
+    pub find_state: crate::editor::FindState,
     pub show_error_modal: bool,
     pub error_message: String,
     pub toast_message: Option<String>,       // Temporary notification
@@ -102,6 +128,7 @@ pub enum PendingAction {
     Exit,
     OpenFile(PathBuf),
     NewDocument,
+    ChangeEncoding { tab_id: usize, encoding: &'static str },
 }
 ```
 
@@ -115,9 +142,9 @@ pub struct AppState {
     active_tab_index: usize,
     pub settings: Settings,
     pub ui: UiState,
-    pub mode: AppMode,           // Single file or workspace mode
+    pub mode: AppMode,                 // Single file or workspace mode
     pub workspace: Option<Workspace>,  // Active workspace (if any)
-    // Private: next_tab_id, settings_dirty, workspace_watcher
+    // Private: next_tab_id, settings_dirty, workspace_watcher, lsp_manager, ...
 }
 ```
 
@@ -151,7 +178,7 @@ pub struct Workspace {
 }
 ```
 
-See [Workspace Folder Support](./workspace-folder-support.md) for detailed workspace documentation.
+See [Workspace Folder Support](./files/workspace-folder-support.md) for detailed workspace documentation.
 
 ## Implementation Details
 
@@ -171,23 +198,22 @@ let state = AppState::with_settings(Settings::default());
 ### Tab Management
 
 ```rust
-// Create tabs
 let index = state.new_tab();
 let index = state.open_file(path)?;
 
-// Access tabs
 let tab = state.active_tab();
 let tab = state.active_tab_mut();
 state.set_active_tab(1);
 
-// Close tabs (respects unsaved changes)
-state.close_tab(index);       // Shows confirmation if modified
+state.close_tab(index);       // Returns bool; confirmation handled by caller
 state.force_close_tab(index); // Ignores modifications
 ```
 
+Async loading entry: `open_file_loading(path)` creates a `TabContent::Loading` placeholder for files ≥ `BACKGROUND_LOAD_BYTES` (5 MB); the app polls `FileLoadMsg` on the UI thread.
+
 ### Undo/Redo System
 
-Each tab maintains an independent `EditHistory` (500 undo groups by default, 200 for files ≥ 1 MB):
+Each tab maintains an independent `EditHistory` (200 groups for large files ≥ `DOCUMENT_LARGE_BYTES` / 1 MB; default groups otherwise):
 
 ```rust
 if let Some(tab) = state.active_tab_mut() {
@@ -197,7 +223,7 @@ if let Some(tab) = state.active_tab_mut() {
 }
 ```
 
-See [Undo/Redo System](./editor/undo-redo.md).
+Undo/redo operations are recorded as `EditOperation` lists (`compute_edit_ops`) and replayed directly onto the raw `TextBuffer` Rope.
 
 ### Event Handling
 
@@ -272,12 +298,14 @@ fn main() {
 Run state module tests:
 
 ```bash
-cargo test state::tests
+cargo test state::
 ```
 
 **Test Coverage:**
 - Tab creation and modification tracking
 - Title generation with modification indicator
+- `open_file_with_focus` focus/background behavior and recent-file updates
+- Session restore, recovery identity checks, and conflict resolution
 - Undo/redo functionality
 - AppState initialization
 - Tab management (create, switch, close)

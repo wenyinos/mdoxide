@@ -6,7 +6,7 @@ MDOxide implements a configurable auto-save feature that saves documents after a
 
 ## Key Features
 
-1. **Per-document toggle** - Each tab can have auto-save enabled/disabled independently via toolbar button
+1. **Per-document toggle** - Each tab can have auto-save enabled/disabled independently (`Tab::toggle_auto_save`, `RibbonAction::ToggleAutoSave`; the old ribbon toolbar was removed, so this is reachable from the command palette / legacy action dispatch)
 2. **Settings-based defaults** - New documents inherit auto-save state from settings
 3. **Idle-based triggering** - Saves after configurable idle delay (not interval-based)
 4. **Temp file strategy** - Writes to `.autosave/` in config directory, not the main file
@@ -72,12 +72,10 @@ Each auto-save file contains:
 
 ## UI Components
 
-### Toolbar Button
+### Settings and action dispatch
 
-Located in the File group of the ribbon:
-- **Icon**: ⏱ (enabled) / ⏸ (disabled)
-- **Color**: Green background when active
-- **Action**: `RibbonAction::ToggleAutoSave`
+- **Command palette / action dispatch**: `RibbonAction::ToggleAutoSave` toggles the active tab's `auto_save_enabled`.
+- **Note**: The Ferrite ribbon toolbar was removed in v0.3.0; there is no longer a dedicated status-bar/ribbon toggle widget.
 
 ### Settings Panel
 
@@ -101,11 +99,11 @@ Auto-save temp files are cleaned up:
 
 ## Related Files
 
-- `src/config/settings.rs` - Settings definitions
-- `src/config/session.rs` - Temp file functions
-- `src/state.rs` - Tab auto-save state
-- `src/app.rs` - Auto-save processing, recovery dialog
-- `src/ui/ribbon.rs` - Toolbar toggle button
+- `src/config/settings/mod.rs` - Settings definitions (`auto_save_enabled_default`, `auto_save_delay_ms`)
+- `src/config/session.rs` - Auto-save/recovery temp file functions
+- `src/state/document.rs` - Tab auto-save state (`auto_save_enabled`, `last_edit_time`, `last_auto_save_content_hash`, `toggle_auto_save`, `should_auto_save`)
+- `src/app/mod.rs` - `process_auto_saves()`, recovery dialog
+- `src/ui/ribbon.rs` - `RibbonAction::ToggleAutoSave` action variant
 
 ## Testing
 
@@ -121,4 +119,3 @@ Auto-save temp files are cleaned up:
 
 Windows: `%APPDATA%\mdoxide\autosave\`
 Linux: `~/.config/mdoxide/autosave/`
-macOS: `~/Library/Application Support/mdoxide/autosave/`

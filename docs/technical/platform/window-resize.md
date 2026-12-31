@@ -9,7 +9,7 @@ This document describes the custom window resize functionality implemented for M
 ### Module Location
 
 - **Source**: `src/ui/window.rs`
-- **Integration**: `src/app.rs`
+- **Integration**: `src/app/mod.rs`
 
 ### Key Components
 
@@ -120,7 +120,6 @@ Do **not** fix resize/click conflicts by moving buttons away from edges. Use:
 ## Platform Considerations
 
 - **Windows**: Fully supported via winit/eframe integration
-- **macOS**: Should work similarly (winit handles platform specifics)
 - **Linux**: Supported on X11 and Wayland (winit handles platform specifics)
 
 Note: Platform-specific behavior may vary slightly depending on the window manager.

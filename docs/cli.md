@@ -94,7 +94,7 @@ mdoxide --log-level debug README.md
   - File tree navigation
   - Quick switcher (Ctrl+P)
   - Search in files (Ctrl+Shift+F)
-  - Git status indicators
+  - Backlink index for wikilinks
 - If multiple directories are provided, only the first one is used
 
 ### Mixed Arguments
@@ -130,7 +130,7 @@ mdoxide ~/projects/my-rust-project
 ```bash
 # Open file from pipe (not directly supported, use temp file)
 # Instead, use shell redirection:
-cat file.md | mdoxide /dev/stdin  # Linux/macOS
+cat file.md | mdoxide /dev/stdin  # Linux
 
 # Edit git commit message
 GIT_EDITOR="mdoxide" git commit
@@ -177,7 +177,7 @@ mdoxide.exe README.md
 mdoxide.exe .
 ```
 
-### Linux/macOS
+### Linux
 
 ```bash
 # Standard usage

@@ -7,7 +7,7 @@ User preferences and application settings system with JSON serialization, valida
 ## Key Files
 
 - `src/config/mod.rs` - Config module declaration
-- `src/config/settings.rs` - Settings struct, enums, validation
+- `src/config/settings/mod.rs` + `appearance.rs` + `shortcuts.rs` - Settings struct, enums, validation
 
 ## Implementation Details
 
@@ -18,19 +18,22 @@ The `Settings` struct contains all user-configurable options:
 ```rust
 pub struct Settings {
     // Appearance
-    pub theme: Theme,              // Light, Dark, System
-    pub accent_color: [u8; 3],     // MDOxide UI accent RGB; see theme-system.md
-    pub view_mode: ViewMode,       // EditorOnly, PreviewOnly, SplitView
+    pub theme: Theme,              // Light, Dark, System, DuskfoxBlurred
+    pub accent_color: [u8; 3],     // MDOxide UI accent RGB; see `src/theme/mod.rs`
+    pub view_mode: ViewMode,       // Raw, Rendered, Split
+    pub default_view_mode: ViewMode,
+    pub max_line_width: MaxLineWidth, // Auto (default) / Off / Col80 / Col100 / Col120 / Custom
+    pub ui_zoom: f32,               // 1.0 = 100%
     pub show_line_numbers: bool,
     pub font_size: f32,
-    pub font_family: EditorFont,   // Inter, JetBrainsMono (see font-system.md)
+    pub font_family: EditorFont,   // Inter, JetBrainsMono (see `src/fonts/`)
     
     // Editor Behavior
     pub word_wrap: bool,
     pub tab_size: u8,
     pub use_spaces: bool,
-    pub auto_save: bool,
-    pub auto_save_interval_secs: u32,
+    pub auto_save_enabled_default: bool,
+    pub auto_save_delay_ms: u32,           // idle delay, not interval
     
     // Session & History
     pub recent_files: Vec<PathBuf>,
@@ -51,10 +54,10 @@ pub struct Settings {
 
 | Type | Purpose |
 |------|---------|
-| `Theme` | Color theme enum (Light, Dark, System) |
-| `accent_color` | RGB triplet for user **MDOxide accent** (headings, selection tint, primary chrome). Use `mdoxide_accent_rgb()` for `Color32`. Markdown **links** are not tinted by this. See [Theme System](../ui/theme-system.md#mdoxide-accent-color-user-configurable). |
-| `ViewMode` | Editor layout enum (EditorOnly, PreviewOnly, SplitView) |
-| `EditorFont` | Font selection enum (Inter, JetBrainsMono) - see [Font System](./font-system.md) |
+| `Theme` | Color theme enum (Light, Dark, System, DuskfoxBlurred / `duskfox-blurred`) |
+| `accent_color` | RGB triplet for user **MDOxide accent** (headings, selection tint, primary chrome). Use `mdoxide_accent_rgb()` for `Color32`. Markdown **links** are not tinted by this. Default `#409EFF`, defined in `src/theme/accent.rs`. |
+| `ViewMode` | Editor layout enum: `Raw`, `Rendered`, `Split` (serde lowercase) |
+| `EditorFont` | Font selection enum: `Inter`, `JetBrainsMono`, `Custom(String)` (serde lowercase; custom uses `"custom"`) |
 | `WindowSize` | Window dimensions and position |
 | `TabInfo` | Open tab state for session restoration |
 
@@ -98,8 +101,11 @@ impl Settings {
 | `tab_size` | 1 - 8 |
 | `window_size.width/height` | 200.0 - 10000.0 |
 | `split_ratio` | 0.0 - 1.0 |
+| `ui_zoom` | 0.2 - 5.0 |
+| `auto_save_delay_ms` | 5000 - 300000 |
+| `max_line_width` (Custom) | 400 - 2000 px |
 | `max_recent_files` | 1 - 100 |
-| `auto_save_interval_secs` | ≥5 when auto_save enabled |
+| `auto_save_delay_ms` | 5000 - 300000 |
 
 ## Dependencies Used
 

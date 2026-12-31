@@ -22,8 +22,8 @@ open_file_smart()
 
 | Type | Location | Purpose |
 |------|----------|---------|
-| `TabContent` | `state.rs` | Enum: `Loading(LoadingProgress)`, `Ready`, `Error(String)` |
-| `LoadingProgress` | `state.rs` | Tracks path, bytes_loaded, total_size |
+| `TabContent` | `src/state/document.rs` | Enum: `Loading(LoadingProgress)`, `Ready`, `Error(String)` |
+| `LoadingProgress` | `src/state/document.rs` | Tracks path, bytes_loaded, total_size |
 | `FileLoadMsg` | `app/types.rs` | Channel message: Progress, Complete, Error |
 
 ### Fields on `MDOxideApp`
@@ -56,12 +56,12 @@ When a loading tab is closed, `cleanup_tab_state()` removes the `JoinHandle` fro
 
 | Constant | Value | Location |
 |----------|-------|----------|
-| `BACKGROUND_LOAD_THRESHOLD` | 5 MB | `app/file_ops.rs` |
-| `LOAD_CHUNK_SIZE` | 1 MB | `app/file_ops.rs` |
+| `BACKGROUND_LOAD_THRESHOLD` | 5 MB (`BACKGROUND_LOAD_BYTES`) | `src/config/size_policy.rs` |
+| `LOAD_CHUNK_SIZE` | 1 MB | `src/app/file_ops.rs` |
 
 ## Entry Points
 
-`open_file_smart()` on `MDOxideApp` (in `file_ops.rs`) is the unified entry point. It's called from:
+`open_file_smart()` on `MDOxideApp` (in `src/app/file_ops.rs`) is the unified entry point. It's called from:
 - File > Open dialog
 - File tree click
 - Drag and drop
@@ -70,4 +70,4 @@ When a loading tab is closed, `cleanup_tab_state()` removes the `JoinHandle` fro
 - Recent files
 - Secondary instance protocol
 
-Internal navigation paths (search, wikilinks, backlinks) continue to use the synchronous `AppState::open_file()` since those files are typically small markdown documents.
+Internal navigation paths (search, wikilinks, backlinks) continue to use the synchronous `AppState::open_file()` since those files are typically small markdown documents. Files ≥ 10 MB (`LARGE_FILE_WARNING_BYTES`) additionally show a performance warning toast.

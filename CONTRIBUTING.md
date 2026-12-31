@@ -7,18 +7,18 @@ stable Rust（`rust-toolchain.toml` 指定），Linux 需 GTK3 / xkbcommon / Way
 ## 提交前检查
 
 ```bash
-cargo fmt
-cargo clippy --release      # 允许现有告警，但不得新增
-cargo test --release        # 必须全绿（当前 1583 通过 / 3 忽略）
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D clippy::correctness -A unknown_lints -A float_literal_f32_fallback
+cargo test --locked         # 必须全绿（v0.9.7：1786 通过 / 2 忽略）
 ```
 
 ## 原则
 
 - **一次提交一件事**，提交信息用 `feat:` / `fix:` / `refactor:` / `docs:` / `chore:` 前缀
 - **不引入 WebView / Electron / JS 运行时**——这是项目的硬约束
-- **内核改动必须带测试**：`src/editor/`、`src/markdown/`、`src/state.rs` 的编辑/撤销/持久化路径
+- **内核改动必须带测试**：`src/editor/`、`src/markdown/`、`src/state/` 的编辑/撤销/持久化路径
 - **不动未涉及的文件**，不顺手重构，不新增「为未来预留」的抽象
-- **UI 代码放独立模块**，不要继续往 `state.rs`（7.9k 行）、`markdown/editor.rs`（7.1k 行）、`markdown/widgets.rs`（6.4k 行）里堆
+- **UI 与状态代码放独立模块**：`src/state/`、`src/markdown/editor/`、`src/markdown/widgets/`、`src/ui/` 均已按领域拆分；新增功能放进对应模块，不要重新堆回聚合文件
 - 新增依赖前先说明理由；默认拒绝为小功能引入大依赖
 
 ## 上游关系

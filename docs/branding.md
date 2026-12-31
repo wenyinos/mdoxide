@@ -1,6 +1,6 @@
 # MDOxide 品牌规范
 
-> 状态：占位阶段。当前图标仍是 上游遗留的绿色 "F" 占位图标，M5 阶段替换为 MDOxide 自有图标。
+> 状态：已替换为 MDOxide 自有图标（深蓝圆角底 + 浅色 "M" + 橙色向下箭头），源文件与生成脚本见 `assets/icons/`。
 
 ## 品牌定位
 
@@ -11,21 +11,23 @@
 
 | 用途 | 色值 | 说明 |
 |------|------|------|
-| 主色 | `#B7410E` | 氧化铁红（rust 的字面意象），用于强调、选中态 |
-| 深色背景 | `#1E1E1E` | 暗色主题基底 |
-| 浅色背景 | `#FAFAFA` | 亮色主题基底 |
-| 正文（亮） | `#1F1F1F` | |
-| 正文（暗） | `#E6E6E6` | |
+| 强调色（默认） | `#409EFF` | MarkText 蓝，用户可在设置中修改；常量见 `src/theme/accent.rs` |
+| 亮色背景 | `#FFFFFF` / `#FAFAFA` / `#F5F5F5` | 主背景 / 次背景 / 三级背景，见 `src/theme/mod.rs` |
+| 暗色背景 | `#282C34` / `#21252B` / `#2C313A` | 同上 |
+| 正文（亮） | `#333333` | MarkText 正文色 |
+| 正文（暗） | `#ABB2BF` | MarkText 暗色正文色 |
 
-> 主题色值最终以 `src/theme/` 中的实现为准，M2 主题移植时统一校准。
+> 主题色值以 `src/theme/` 中的实现为准；另有 `DuskfoxBlurred` 半透明主题。
 
 ## 资源位置
 
 ```
 assets/icons/
 ├── icon_16.png … icon_512.png      # 应用图标（eframe 运行时读取 icon_256.png）
+├── icon_1024_transparent.png, icon-1024x1024.png  # 1024px 源图
 ├── windows/{app.ico, app.rc}       # Windows 可执行文件图标（build.rs 嵌入）
-└── linux/<size>/dev.mdoxide.app.png  # Linux 图标，按 XDG 目录安装
+├── linux/<size>x<size>/dev.mdoxide.app.png  # Linux 图标，按 XDG 目录安装
+└── generate_icons.py, generate_all_icons.py # 生成脚本（Pillow）
 assets/linux/dev.mdoxide.app.desktop # 桌面入口
 assets/linux/dev.mdoxide.app.metainfo.xml
 ```
@@ -34,7 +36,8 @@ assets/linux/dev.mdoxide.app.metainfo.xml
 
 ```bash
 cd assets/icons
-python3 generate_icons.py     # 需要 Pillow
+python3 generate_icons.py     # 生成多尺寸 PNG
+python3 generate_all_icons.py # 同步 Linux / Windows 图标集（需要 Pillow）
 ```
 
 ## Linux 安装

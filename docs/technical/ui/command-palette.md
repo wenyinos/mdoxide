@@ -10,7 +10,7 @@ Searchable command launcher accessible via **Alt+Space** (configurable). Address
 | `src/app/commands.rs` | Command registry: maps `ShortcutCommand` to palette metadata (icon, category) |
 | `src/app/platform.rs` | Platform hooks: Windows `WH_KEYBOARD` hook to suppress Alt+Space system menu |
 | `src/app/input_handling.rs` | Pre-render key consumption for non-conflicting shortcuts (Ctrl+Shift+P) |
-| `src/app/central_panel.rs` | Palette rendering (during render) + `dispatch_palette_command()` |
+| `src/app/central/overlays.rs` | Palette rendering (during render) + `dispatch_palette_command()` |
 | `src/app/mod.rs` | Deferred dispatch: stores pending command, executes after render |
 
 ## Key Design Decisions
@@ -39,11 +39,11 @@ Commands like `OpenWorkspace` and `CloseWorkspace` have no default keyboard shor
 Alt+Space pressed
   ├─ [Windows] WH_KEYBOARD hook → blocks key, sets PALETTE_TOGGLED flag
   │   └─ update() checks flag → command_palette.toggle()
-  └─ [macOS/Linux] consume_command_palette_key() → consume_key() from egui input
+  └─ [Linux] consume_command_palette_key() → consume_key() from egui input
       └─ command_palette.toggle()
 
 User selects command
-  └─ central_panel: palette.show() → output.selected_command = Some(cmd)
+  └─ central/overlays: palette.show() → output.selected_command = Some(cmd)
       └─ stored in pending_palette_command (NOT dispatched mid-render)
 
 After render (in update())
@@ -61,8 +61,8 @@ Stored in `VecDeque<ShortcutCommand>` (max 20). Persisted via `Settings::command
 
 ## Adding New Commands
 
-1. Add variant to `ShortcutCommand` in `src/config/settings.rs`
+1. Add variant to `ShortcutCommand` in `src/config/settings/shortcuts.rs`
 2. Add to `all()`, `display_name()`, `category()`, `default_binding()`
 3. Add icon in `src/app/commands.rs` → `icon_for_command()`
-4. Add dispatch in `src/app/central_panel.rs` → `dispatch_palette_command()`
-5. Add name in `src/ui/settings.rs` → `shortcut_command_name()`
+4. Add dispatch in `src/app/central/overlays.rs` → `dispatch_palette_command()`
+5. Add name in `src/ui/settings/mod.rs` → `shortcut_command_name()`

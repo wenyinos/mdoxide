@@ -2,12 +2,12 @@
 
 ## Overview
 
-MDOxide v0.2.6 adds comprehensive character encoding support, allowing users to open, edit, and save files in various encodings beyond UTF-8. The encoding is auto-detected on file open and can be manually changed via the status bar.
+MDOxide v0.2.6 adds comprehensive character encoding support, allowing users to open, edit, and save files in various encodings beyond UTF-8. The encoding is auto-detected on file open and can be manually changed from the title-bar **File → Encoding** menu.
 
 ## Key Files
 
-- `src/state.rs` - Tab struct encoding fields, detection logic, encode/decode methods
-- `src/app.rs` - Status bar encoding UI with dropdown picker
+- `src/state/document.rs` - `Document`/`Tab` encoding fields, detection logic, encode/decode methods
+- `src/app/title_bar.rs` - File menu encoding picker (`TitleBarAction::ChangeEncoding`)
 - `Cargo.toml` - Added `encoding_rs` and `chardetng` dependencies
 
 ## Implementation Details
@@ -101,22 +101,17 @@ pub fn set_encoding(&mut self, new_encoding: &'static str) -> Result<(), String>
 }
 ```
 
-### Status Bar UI
+### Encoding Menu UI
 
-The encoding is displayed as a clickable button in the status bar. Clicking opens a dropdown with common encodings:
+The encoding picker lives in the title-bar hamburger menu → **File → Encoding** (`src/app/title_bar.rs`). The current encoding label opens a submenu listing `Tab::COMMON_ENCODINGS`; selecting one emits `TitleBarAction::ChangeEncoding(encoding)` and is confirmed when the tab is dirty.
 
 ```rust
-// In app.rs status bar
-let encoding_btn = ui.button(tab.encoding_display_name());
-if encoding_btn.clicked() {
-    ui.memory_mut(|mem| mem.toggle_popup(popup_id));
-}
-
-egui::popup_below_widget(ui, popup_id, &encoding_btn, |ui| {
-    for &enc in Tab::COMMON_ENCODINGS {
-        if ui.selectable_label(enc == tab.current_encoding, enc.to_uppercase()).clicked() {
-            pending_encoding_change = Some(enc);
-            ui.memory_mut(|mem| mem.close_popup());
+// In app/title_bar.rs
+ui.menu_button(format!("{}: {}", t!("menu.file.encoding"), tab.encoding_display_name()), |ui| {
+    for &encoding in crate::state::Tab::COMMON_ENCODINGS {
+        if ui.selectable_label(current_encoding.eq_ignore_ascii_case(encoding), encoding.to_uppercase()).clicked() {
+            action = Some(TitleBarAction::ChangeEncoding(encoding));
+            ui.close();
         }
     }
 });
@@ -165,8 +160,8 @@ Regenerate with: `python test_md/encoding_tests/create_test_files.py`
 
 ## Usage
 
-1. **Open file** - Encoding auto-detected, shown in status bar
-2. **Check encoding** - Look at status bar (e.g., "UTF-8", "SHIFT_JIS")
+1. **Open file** - Encoding auto-detected, shown in File → Encoding menu label
+2. **Check encoding** - Open the title-bar menu (e.g., "UTF-8", "SHIFT_JIS")
 3. **Change encoding** - Click encoding button, select from dropdown
 4. **Save** - File saved in currently selected encoding
 
@@ -175,4 +170,4 @@ Regenerate with: `python test_md/encoding_tests/create_test_files.py`
 - UTF-16 files require BOM for reliable detection
 - Some similar encodings may be mis-detected (e.g., ISO-8859-1 vs Windows-1252)
 - New documents always default to UTF-8
-- Original bytes are kept in memory for re-decoding (increases memory per tab)
+- Original bytes are kept in memory for re-decoding on small files; large files (`≥ DOCUMENT_LARGE_BYTES`, 1 MB) clear them to save memory and cannot be re-decoded in place

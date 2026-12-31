@@ -45,7 +45,7 @@ Secondary instance                 Primary instance
 1. **Lock file (exclusive ownership)**: `{config_dir}/instance.lock` is held with an exclusive OS file lock (`File::try_lock`) for the lifetime of the primary instance. While locked, the file contains the TCP port of the running instance as plain text.
    - Windows: `%APPDATA%\mdoxide\instance.lock`
    - Linux: `~/.config/mdoxide/instance.lock`
-   - macOS: `~/Library/Application Support/mdoxide/instance.lock`
+   - (macOS is not a supported build target; `dirs` would resolve `~/Library/Application Support/mdoxide/`)
    - Only the lock owner may write, clear, or clean up port/pid metadata.
 
 2. **PID file**: `{config_dir}/instance.pid` stores the primary process ID

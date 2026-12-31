@@ -53,6 +53,16 @@
   - ✅ v0.9.2：同步 Ferrite #207 安全替换保存与 #193 解析测试；修复 Linux CI 进程组误杀；依赖清理第一阶段（移除 `krilla-svg`/`poll-promise`/`palette`，关闭 `comrak` 默认特性）
   - ✅ v0.9.5：全仓审查整改 Phase 1–4 落地（UTF-8/安全导出/IPC/更新/终端布局加固、有界 LRU 缓存与清零字体 `Box::leak`、死代码与 5 空壳语言清理、CI/Release 门禁加固、移除 `Tab` `DerefMut`、7 组巨型文件模块化拆分与 30+ 高风险单测补强）
   - ✅ v0.9.6：修复 R/V 普通模式正文靠左；最大行宽新增 `Auto` 自适应（70%，720–1200px）；分屏移除深色分隔条
+  - ✅ v0.9.7：修复 V 模式 `$...$` / `$$...$$` 公式渲染（行内基线对齐、块级居中缩放、点击编辑）；V 模式正文行高调整为 1.8×（Raw 保持 1.6×）
+
+## 已知限制
+
+- 表格单元格与标题内的 `$...$` 公式仍显示为源码文本
+- PDF v1：Mermaid 输出为代码块、图片为占位符、无 bidi 重排
+- 预览选中以块为单位，不支持跨段拖选
+- 不支持 macOS
+- Windows Authenticode / RPM GPG 签名尚未接入
+- `Document.content` 仍为 `String` 与 Raw `Rope` 双份同步（P1-01 阶段 B 待迁移）
 
 ## 明确不做
 
@@ -61,4 +71,4 @@
 - WebView、Electron、JavaScript 运行时
 - PlantUML 渲染（首版）
 - 拼写检查（产品决策取消，不进入任何里程碑）
-- LSP 集成
+- LSP 集成（`lsp` feature 默认关闭，仅保留 `lsp_stub.rs`）

@@ -2,11 +2,9 @@
 
 Rendered WYSIWYG blocks use a stable egui id hierarchy so commits during editing do not remap TextEdit focus/cursor state.
 
-**PRD:** [Rendered Edit Session](../../../ai-workflow/prds/prd-rendered-edit-session.md)
-
 ## Id hierarchy
 
-Inside `show_rendered_editor` (`src/markdown/editor.rs`):
+Inside `show_rendered_editor` (`src/markdown/editor/mod.rs`):
 
 ```rust
 ui.push_id(editor_id, |ui| {           // per tab (e.g. main_editor_rendered + tab.id)
@@ -16,7 +14,7 @@ ui.push_id(editor_id, |ui| {           // per tab (e.g. main_editor_rendered + t
 });
 ```
 
-- **`editor_id`** — `rendered_editor_id(tab.id)` from `rendered_session.rs` (set in `central_panel.rs` for both rendered-only and split preview). See [split view parity](./rendered-edit-session-split-view.md).
+- **`editor_id`** — `rendered_editor_id(tab.id)` from `rendered_session.rs` (set in the rendered and split view hosts for both rendered-only and split preview).
 - **`source_epoch`** — from `Tab::source_epoch()` via `MarkdownEditor::source_epoch(...)`.
 
 Block-level suffixes are defined by `BlockRef::widget_id_in_scope` in `rendered_session.rs`.
@@ -32,15 +30,15 @@ A hash of `self.content` remains for **viewport culling** and block height cache
 
 ## When `source_epoch` bumps
 
-See [Phase 0 doc](./rendered-edit-session-phase0.md). Rendered WYSIWYG commits use `Tab::record_edit_from_snapshot()` and do **not** bump epoch.
+Rendered WYSIWYG commits use `Tab::record_edit_from_snapshot()` and do **not** bump epoch; raw edits, undo/redo, reload and find-replace do.
 
 ## Related modules
 
 | File | Role |
 |------|------|
-| `src/markdown/editor.rs` | `push_id` hierarchy in rendered view |
-| `src/app/central_panel.rs` | Passes `tab.source_epoch()` into `MarkdownEditor` |
-| `src/state.rs` | `Tab::source_epoch()`, bump helpers |
+| `src/markdown/editor/mod.rs` | `push_id` hierarchy in rendered view |
+| `src/app/central/rendered_view.rs` / `split_view.rs` | Pass `tab.source_epoch()` into `MarkdownEditor` |
+| `src/state/document.rs` | `Tab::source_epoch()`, bump helpers |
 | `src/markdown/rendered_session.rs` | `BlockRef::widget_id_in_scope`, `rendered_widget_scope_id` |
 
 ## Tests

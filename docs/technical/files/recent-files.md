@@ -2,22 +2,18 @@
 
 ## Overview
 
-The Recent Files feature provides quick access to recently opened files directly from the status bar. Clicking the file path in the status bar opens a popup showing the 5 most recently accessed files.
+The Recent Files feature provides quick access to recently opened files from the title-bar hamburger menu. **File → Recent** lists up to 10 most recently accessed files.
 
 ## User Interface
 
-### Status Bar File Path
+### Recent Files Menu
 
-- **Location**: Left side of the bottom status bar
-- **Display**: Shows current file path (or "Untitled" / "No file open")
-- **Clickable**: When recent files exist, clicking opens the popup
+- **Location**: Application hamburger menu → File → Recent
+- **Shows**: Up to 10 most recent files (`recent_files.iter().take(10)`)
+- **Display format**: File name (deduplicated; full path used when no file name)
+- **Empty state**: The Recent submenu is omitted when no recent files exist
 
-### Recent Files Popup
-
-- **Triggered by**: Click on file path in status bar
-- **Shows**: Up to 5 most recent files
-- **Display format**: File name (bold) with parent directory below
-- **Hover info**: Full path with usage instructions
+> The legacy bottom status bar (and its popup) was removed in v0.3.0. `UiState::show_recent_files_popup` still exists as a field but the popup UI is no longer rendered.
 
 ## Interaction Modes
 
@@ -25,7 +21,7 @@ The Recent Files feature provides quick access to recently opened files directly
 
 - Opens the file in a new tab
 - Switches focus to the new tab immediately
-- Default behavior for normal clicks
+- Default behavior for the Recent menu item and normal file opens
 
 ### Shift+Click (Open in Background)
 
@@ -39,16 +35,21 @@ The Recent Files feature provides quick access to recently opened files directly
 
 ### Files Modified
 
-- `src/state.rs` - Added `open_file_with_focus(path, focus: bool)` method
-- `src/state.rs` - Added `show_recent_files_popup` to `UiState`
-- `src/app.rs` - Status bar file path button and popup UI
+- `src/state/tab_ops.rs` - `open_file_with_focus(path, focus: bool, app_time)` method
+- `src/state/ui_state.rs` - `show_recent_files_popup` field on `UiState`
+- `src/app/title_bar.rs` - File → Recent submenu (`TitleBarAction::OpenRecent`)
 
 ### Key Components
 
-#### `AppState::open_file_with_focus(path, focus)`
+#### `AppState::open_file_with_focus(path, focus, app_time)`
 
 ```rust
-pub fn open_file_with_focus(&mut self, path: PathBuf, focus: bool) -> Result<usize, std::io::Error>
+pub fn open_file_with_focus(
+    &mut self,
+    path: PathBuf,
+    focus: bool,
+    app_time: Option<f64>,
+) -> Result<usize, std::io::Error>
 ```
 
 Opens a file with control over whether to switch focus:
@@ -98,14 +99,14 @@ The recent files list is designed to survive unexpected shutdowns:
 
 ## Testing
 
-Unit tests in `src/state.rs`:
+Unit tests in `src/state/mod.rs` / `src/state/tab_ops.rs`:
 - `test_open_file_with_focus_true` - Verifies focus behavior
 - `test_open_file_with_focus_false` - Verifies background open
 - `test_open_file_already_open_with_focus` - Handles duplicate opens
 - `test_open_file_already_open_without_focus` - Background duplicate
 - `test_open_file_updates_recent_files` - Recent files list updated
 
-Unit tests in `src/config/settings.rs`:
+Unit tests in `src/config/settings/`:
 - `test_add_recent_file` - Adding files, deduplication, and list trimming
 - `test_prune_stale_recent_files` - Pruning non-existent files
 - `test_prune_stale_recent_files_empty_list` - Edge case for empty list

@@ -110,16 +110,22 @@ let search_end = (cursor_line + 100).min(total_lines);
 
 ### Modular `impl` Pattern
 
-MDOxideEditor uses Rust's ability to split `impl` blocks across files. The struct is defined in `editor.rs`, but methods are distributed across logical modules:
+MDOxideEditor uses Rust's ability to split `impl` blocks across files. The struct is defined in `editor.rs`, but methods are distributed across logical modules (`src/editor/mdoxide/`):
 
 ```
 src/editor/mdoxide/
 ├── editor.rs       # struct MDOxideEditor { ... } + ui() + core methods
-├── selection.rs    # impl MDOxideEditor { render_selection(), select_all(), ... }
-├── highlights.rs   # impl MDOxideEditor { render_search_highlights(), ... }
-├── find_replace.rs # impl MDOxideEditor { replace_current_match(), ... }
-├── mouse.rs        # impl MDOxideEditor { pos_to_cursor(), ... }
-└── search.rs       # impl MDOxideEditor { search_matches(), set_search_matches(), ... }
+├── buffer.rs       # TextBuffer (Rope wrapper)
+├── cursor.rs       # MultiCursor
+├── editing.rs      # insert/delete/auto-close handling
+├── selection.rs    # render_selection(), select_all(), ...
+├── highlights.rs   # render_search_highlights(), ...
+├── find_replace.rs # replace_current_match(), ...
+├── input/          # keyboard.rs, mouse.rs
+├── rendering/      # cursor.rs, gutter.rs, scrollbar.rs, text.rs
+├── ime.rs / vim.rs / formatting.rs / syntax.rs / shaping.rs
+├── line_cache.rs / history.rs / view.rs / search.rs
+└── mod.rs          # module wiring and public re-exports
 ```
 
 **Benefits:**
@@ -256,46 +262,23 @@ File Save:
 
 ### Tab ↔ Editor Relationship
 
-**Current (problematic):**
+**Current (after v0.9.2 / v0.9.5 work):**
 ```
 Tab {
-    content: String,        // 80MB - redundant
-    cursor_position: (usize, usize),
+    document: Document,     // content: String (flat canonical text), revision, encoding
+    view_mode: ViewMode,
     ...
 }
 
 MDOxideEditor {
-    buffer: TextBuffer,     // 80MB - authoritative
-    cursor: Cursor,
-    ...
-}
-
-// Sync happens every frame - expensive
-```
-
-**Target:**
-```
-Tab {
-    editor_id: usize,       // Reference to editor in storage
-    // No content field!
-    file_path: Option<PathBuf>,
-    is_modified: bool,
-    ...
-}
-
-MDOxideEditorStorage {
-    editors: HashMap<usize, MDOxideEditor>,
-}
-
-MDOxideEditor {
-    buffer: TextBuffer,     // Single source of truth
+    buffer: TextBuffer,     // Rope for raw editing; synced from Document via revision
     cursor: Cursor,
     view: ViewState,
     ...
 }
-
-// Tab only stores metadata, editor owns content
 ```
+
+`Document.content` remains `String`; the raw editor keeps its `TextBuffer` Rope and they sync by revision (`sync_mdoxide_editor_version`). Raw undo/redo replays operations directly against the Rope. **Outstanding debt (P1-01 stage B):** migrating `Document.content` itself to Rope with a lazy flat-string cache so `String` allocations stop on every raw edit — tracked in `docs/plans/v0.9.2-代码审查与优化实施方案.md` (Phase 4B).
 
 ---
 
@@ -338,11 +321,11 @@ MDOxideEditor {
 - [x] Syntax highlighting: viewport-aware, per-line caching
 - [x] Search highlights: capped at 1000 matches
 
-### Phase 3: Remove Content Duplication ✅ (v0.2.6)
-- [x] `Tab.content` still exists but is synced lazily (not per-frame)
-- [x] Save/export get content from `Tab.content` (synced from editor buffer)
-- [x] MDOxideEditor.buffer is the authoritative source during editing
-- [ ] *Future:* Make `Tab.content` optional for full memory optimization
+### Phase 3: Remove Content Duplication (partially done)
+- [x] `Tab.content` is synced lazily (not per-frame) and owned by `Document`
+- [x] Save/export get content from `Document.content`
+- [x] MDOxideEditor.buffer is authoritative during raw editing
+- [ ] *Future (Phase 4B):* store `Document.content` as `Rope` with lazy flat-string cache; make the flat `String` optional
 
 ### Phase 4: Validate ✅ (v0.2.6)
 - [x] Test with 1MB, 10MB, 50MB, 80MB files
@@ -412,7 +395,8 @@ process_within_window(window); // Works for any file size
 
 ## Related Documents
 
-- [TextBuffer Implementation](text-buffer.md)
-- [ViewState Implementation](view-state.md)
-- [Line Cache Strategy](line-cache.md)
-- [Large File Performance Fixes](large-file-performance.md) (legacy, to be superseded)
+- [Background File Loading](../performance/background-file-loading.md)
+- [Per-Frame Cache Elimination](../performance/per-frame-cache-elimination.md)
+- [`src/editor/mdoxide/buffer.rs`](../../../src/editor/mdoxide/buffer.rs) - TextBuffer Rope wrapper
+- [`src/editor/mdoxide/view.rs`](../../../src/editor/mdoxide/view.rs) - ViewState / viewport helpers
+- [`src/editor/mdoxide/line_cache.rs`](../../../src/editor/mdoxide/line_cache.rs) - Line cache

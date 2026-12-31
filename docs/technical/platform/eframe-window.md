@@ -6,7 +6,7 @@ The main application window implementation using eframe/egui. Handles window lif
 
 ## Key Files
 
-- `src/app.rs` - Main `MDOxideApp` struct implementing `eframe::App`
+- `src/app/mod.rs` - Main `MDOxideApp` struct implementing `eframe::App`
 - `src/main.rs` - Application entry point with `eframe::run_native`
 
 ## Implementation Details
@@ -27,12 +27,12 @@ pub struct MDOxideApp {
 The application is launched via `eframe::run_native()` with `NativeOptions`:
 
 ```rust
-let viewport = egui::ViewportBuilder::default()
+let mut viewport = eframe::egui::ViewportBuilder::default()
     .with_title(APP_NAME)
+    .with_decorations(use_system_title_bar) // custom chrome by default; Linux can opt into OS title bar
     .with_inner_size([window_size.width, window_size.height])
-    .with_min_inner_size([400.0, 300.0])
-    .with_position([x, y])  // If saved
-    .with_maximized(maximized);
+    .with_min_inner_size([400.0, 300.0]);
+// .with_position([x, y]) when saved; .with_maximized(true) when saved maximized
 ```
 
 ### Dynamic Window Title
@@ -75,14 +75,16 @@ if ctx.input(|i| i.viewport().close_requested()) {
 
 | Panel | Purpose |
 |-------|---------|
-| `TopBottomPanel::top` | Menu bar (File, Help) |
-| `TopBottomPanel::bottom` | Status bar (message, cursor position) |
-| `CentralPanel` | Main content area (tabs, editor placeholder) |
+| `egui::Panel::top("title_bar")` | MarkText-style 32px title bar with hamburger menu, view-mode R/S/V switch, focus/settings shortcuts, centred path and window controls (hidden when the Linux OS title bar option is enabled) |
+| Tab strip | 28px tab bar rendered above the central editor (`src/app/central/tab_bar.rs`) |
+| `CentralPanel` | Main content area (editor / viewers) |
+
+There is no bottom status bar in the current UI; word/character counts sit in the title bar.
 
 ### Dialog Windows
 
 - **Confirmation Dialog**: Unsaved changes on exit/close
-- **About Dialog**: Application version and info
+- **About / Settings / Welcome special tabs** (`SpecialTabKind`) instead of modal dialogs
 
 ## Dependencies Used
 
@@ -99,7 +101,7 @@ cargo run
 
 The window will:
 1. Load size/position from settings (or use defaults: 1200x800)
-2. Display with menu bar, status bar, and tab bar
+2. Display with 32px title bar (hamburger menu + controls) and tab strip
 3. Track and save window state changes
 4. Show confirmation dialog on exit if unsaved changes exist
 
@@ -111,9 +113,9 @@ This module uses manual testing:
 2. **Position persistence**: Move window → close → reopen → verify position
 3. **Title updates**: Create tabs, modify content → verify title changes
 4. **Exit handling**: Modify tab → try to close → verify confirmation dialog
-5. **Menu actions**: File → New, Exit; Help → About
+5. **Menu actions**: hamburger menu → New / Open / Save / Exit
 
 ## Related Documentation
 
-- [App State](./app-state.md) - AppState integration
-- [Settings & Config](./settings-config.md) - WindowSize struct
+- [App State](../app-state.md) - AppState integration
+- [Settings & Config](../config/settings-config.md) - WindowSize struct

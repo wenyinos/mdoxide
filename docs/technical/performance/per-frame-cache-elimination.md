@@ -1,6 +1,6 @@
 # Per-Frame O(N) Cache Elimination
 
-Eliminates 7 per-frame O(N) operations on `tab.content` using the existing `content_version: u64` counter on `Tab` for cache invalidation.
+Eliminates 7 per-frame O(N) operations on `tab.content` using the `content_version: u64` counter on `Tab`/`Document` for cache invalidation.
 
 ## Problem
 
@@ -8,7 +8,7 @@ Several code paths scanned the entire `tab.content` string every frame:
 
 | Site | Operation | Cost (50MB file) |
 |------|-----------|-----------------|
-| `status_bar.rs` | `TextStats::from_text()` | ~25ms (word/char/line counting) |
+| `status_bar.rs` (removed in v0.3.0; counts now in title bar) | `TextStats::from_text()` | ~25ms (word/char/line counting) |
 | `central_panel.rs` / `mod.rs` | `tab.title()` → `is_modified()` | ~15ms (hash or string compare) |
 | `mod.rs` | `needs_cjk()` / `needs_complex_script_fonts()` | ~10ms (char scan) |
 | `mod.rs` | `should_auto_save()` → `hash_content()` | ~10ms |
@@ -31,7 +31,7 @@ if tab.content_version != tab.cached_xxx_version {
 
 `content_version` increments on undo, redo, and `increment_content_version()` calls — never during scroll or idle frames.
 
-### Cached Fields on `Tab` (state.rs)
+### Cached Fields on `Document` (`src/state/document.rs`)
 
 | Field | Guards | Source |
 |-------|--------|--------|
@@ -62,14 +62,14 @@ Both must match for the cache to be valid.
 
 Replaced `DefaultHasher` content hashing with a `(tab_id, content_version)` cache key. The content clone only happens when the active tab or its content actually changes (not every frame).
 
-> **Note (v0.3.x):** The first cut of this change keyed on `content_version` alone, which is unsafe because the counter is per-tab and starts at `0` for every new tab — two unedited tabs share key `0` and the panel never re-parses on tab switch. Pairing with the stable `Tab.id` is required; see [`docs/technical/ui/frontmatter-panel.md`](../ui/frontmatter-panel.md) (*Caching*).
+> **Note (v0.3.x):** The first cut of this change keyed on `content_version` alone, which is unsafe because the counter is per-tab and starts at `0` for every new tab — two unedited tabs share key `0` and the panel never re-parses on tab switch. Pairing with the stable `Tab.id` is required (`src/ui/frontmatter_panel.rs`).
 
 ## Files Changed
 
 | File | Change |
 |------|--------|
-| `src/state.rs` | Added 12 cache fields to `Tab`, `is_modified_cached()`, `text_stats()`, `needs_cjk_cached()`, `needs_complex_script_cached()`, `warm_tab_caches()` |
-| `src/app/mod.rs` | Call `warm_tab_caches()` at frame start; use cached font detection |
-| `src/app/status_bar.rs` | Use `tab.text_stats()` instead of `TextStats::from_text()` |
+| `src/state/document.rs` + `src/state/mod.rs` | Revision-guarded caches on `Document` (`text_stats()`, `needs_cjk_cached()`, `is_modified()`, ...); `AppState::warm_tab_caches()` |
+| `src/app/mod.rs` | Calls `warm_tab_caches()` at frame start; cached font detection |
+| `src/app/title_bar.rs` | Uses `tab.text_stats()` for the title-bar word/character count |
 | `src/ui/frontmatter_panel.rs` | `update_from_content_versioned(content, tab_id, content_version)` with `(tab_id, content_version)` cache key (initial version used `content_version` alone — see note above) |
-| `src/markdown/editor.rs` | Eliminate content clones in both editor modes |
+| `src/markdown/editor/mod.rs` | Content-clone elimination in rendered/raw editor paths |

@@ -6,7 +6,7 @@ Rendered (WYSIWYG) mode editing is coordinated by a **single per-tab session** i
 
 Math blocks use the same session contract; see [`math-rendering.md`](./math-rendering.md).
 
-**PRD:** [`prd-rendered-edit-session.md`](../../ai-workflow/prds/prd-rendered-edit-session.md)
+**PRD:** archived upstream design notes (see `docs/plans/` for current plans)
 
 ---
 
@@ -43,10 +43,12 @@ Math blocks use the same session contract; see [`math-rendering.md`](./math-rend
 | Module | Role |
 |--------|------|
 | `src/markdown/rendered_session.rs` | Types, state machine, tab-scoped egui storage |
-| `src/markdown/editor.rs` | Render paths, `switch_to_ui`, dismiss, table sync |
-| `src/markdown/widgets.rs` | `EditableTable`, force-commit signal, cell focus |
+| `src/markdown/editor/mod.rs` | Render entry, `switch_to_ui`, dismiss, table sync |
+| `src/markdown/editor/blocks.rs` | Paragraph / list / heading / table render paths |
+| `src/markdown/editor/session_bridge.rs` | UI-side session helpers (`session_switch_to_ui`, edit launchers) |
+| `src/markdown/widgets/table.rs` | `EditableTable`, force-commit signal, cell focus |
 | `src/markdown/rendered_commit_undo.rs` | One undo step per commit boundary |
-| `src/state.rs` | `Tab::source_epoch()`, bump helpers |
+| `src/state/document.rs` | `Tab::source_epoch()`, bump helpers |
 
 ---
 
@@ -54,7 +56,7 @@ Math blocks use the same session contract; see [`math-rendering.md`](./math-rend
 
 Rendered TextEdit ids live under `ui.push_id(editor_id)` + `ui.push_id(source_epoch)`, **not** `content_hash`. Viewport culling still uses content hash independently.
 
-See [`rendered-widget-identity.md`](./rendered-widget-identity.md) and [`rendered-edit-session-phase0.md`](./rendered-edit-session-phase0.md).
+See [`rendered-widget-identity.md`](./rendered-widget-identity.md).
 
 | Event | Bumps `source_epoch`? |
 |-------|------------------------|
@@ -80,6 +82,8 @@ On epoch mismatch, `load_for_epoch` calls `invalidate_buffers()` — session buf
 | `FormattedParagraph { line, structural }` | Same as paragraph | `formatted_paragraph[_sk]` + line + `text_edit` |
 | `FormattedListItem { line, item, structural }` | Line + item index | `formatted_list_item[_sk]` + line + item + `text_edit` |
 | `TableCell { table_line, row, col }` | Table start line (1-indexed) + cell coords | `table` + table_line + `cell` + row + col |
+
+Math paragraphs and list items reuse `FormattedParagraph` / `FormattedListItem` and are rendered through `math_block::render_math_formatted_session` (see [`math-rendering.md`](./math-rendering.md)).
 
 **Rules:**
 
@@ -115,7 +119,7 @@ pub struct BlockEditState {
 | `invalidate_buffers` | Clear all state after epoch bump |
 | `load_for_epoch` / `save_for_epoch` | Tab-scoped temp memory + epoch tracking |
 
-Storage id: `editor_id.with("rendered_edit_session")`. Editor id: `rendered_editor_id(tab.id)` — shared by rendered-only and split preview ([split view doc](./rendered-edit-session-split-view.md)).
+Storage id: `editor_id.with("rendered_edit_session")`. Editor id: `rendered_editor_id(tab.id)` — shared by rendered-only and split preview. The session also carries `locked: bool` (preview lock) and `folded_headings: HashSet<usize>` (transient fold state).
 
 ---
 
@@ -131,7 +135,7 @@ Storage id: `editor_id.with("rendered_edit_session")`. Editor id: `rendered_edit
 
 **Close triggers:** `switch_to` another block; click-outside dismiss (`session_dismiss_if_clicked_outside`); Enter/Escape on formatted blocks; tab close / mode switch to raw.
 
-**Undo:** One logical undo step per commit boundary — see [`rendered-edit-session-undo.md`](./rendered-edit-session-undo.md).
+**Undo:** One logical undo step per commit boundary via `rendered_commit_undo`.
 
 ---
 
@@ -159,25 +163,18 @@ User clicks B while A active
   → stable ids throughout (source_epoch unchanged)
 ```
 
-Tables: cross-block exit runs `commit_fn` → `signal_table_force_commit(table_line)`; intra-table Tab uses direct `session.active` assign (no commit). See [`rendered-edit-session-tables.md`](./rendered-edit-session-tables.md).
+Tables: cross-block exit runs `commit_fn` → `signal_table_force_commit(table_line)`; intra-table Tab uses direct `session.active` assign (no commit).
 
-Formatted blocks: display click → galley cursor → `PendingActivation`. See [`click-to-edit-formatting.md`](./click-to-edit-formatting.md) and [`galley-cursor-positioning.md`](../editor/galley-cursor-positioning.md).
+Formatted blocks: display click → galley cursor → `PendingActivation` (see `inline.rs` / `session_bridge.rs` for the click-to-edit path).
 
 ---
 
-## Block-type documentation
+## Related documentation
 
-| Block type | Detail doc |
-|------------|------------|
-| Core types & API | [`rendered-edit-session-core.md`](./rendered-edit-session-core.md) |
-| Headings | [`rendered-edit-session-headings.md`](./rendered-edit-session-headings.md) |
-| Paragraphs & lists | [`rendered-edit-session-paragraphs-lists.md`](./rendered-edit-session-paragraphs-lists.md) |
-| Formatted blocks | [`rendered-edit-session-formatted.md`](./rendered-edit-session-formatted.md) |
-| Tables | [`rendered-edit-session-tables.md`](./rendered-edit-session-tables.md) |
-| Split view / RS-6 | [`rendered-edit-session-split-view.md`](./rendered-edit-session-split-view.md) |
-| Undo | [`rendered-edit-session-undo.md`](./rendered-edit-session-undo.md) |
-| Widget ids | [`rendered-widget-identity.md`](./rendered-widget-identity.md) |
-| Phase 0 history | [`rendered-edit-session-phase0.md`](./rendered-edit-session-phase0.md) |
+| Topic | Document |
+|-------|----------|
+| Widget ids / epoch scope | [`rendered-widget-identity.md`](./rendered-widget-identity.md) |
+| Math rendering and editing | [`math-rendering.md`](./math-rendering.md) |
 
 ---
 
@@ -194,7 +191,7 @@ Formatted blocks: display click → galley cursor → `PendingActivation`. See [
 
 ## Regression matrix — rendered editing (RS-1…RS-7)
 
-Manual acceptance tests for the session model. Full execution log: [`v0.3.0-regression-matrix.md`](../platform/v0.3.0-regression-matrix.md) §3.12.
+Manual acceptance tests for the session model.
 
 | ID | Steps | Expected result |
 |----|-------|-----------------|
@@ -208,7 +205,7 @@ Manual acceptance tests for the session model. Full execution log: [`v0.3.0-regr
 
 ### Table scenarios (TBLE-1…TBLE-3)
 
-Under session model, table **intra-grid** behaviour is unchanged; **cross-block** exit goes through session + force-commit signal. See §3.11 in the regression matrix.
+Under session model, table **intra-grid** behaviour is unchanged; **cross-block** exit goes through session + force-commit signal.
 
 | ID | Steps | Expected result |
 |----|-------|-----------------|
@@ -224,7 +221,7 @@ Under session model, table **intra-grid** behaviour is unchanged; **cross-block*
 cargo test rendered_session::
 ```
 
-Covers switch/commit/discard, widget id suffixes, table cross-block/intra-table, epoch invalidation, force-commit signal (see `widgets.rs` tests).
+Covers switch/commit/discard, widget id suffixes, table cross-block/intra-table, epoch invalidation, force-commit signal (see `widgets/table.rs` tests).
 
 ---
 
@@ -232,7 +229,6 @@ Covers switch/commit/discard, widget id suffixes, table cross-block/intra-table,
 
 | Doc | Update |
 |-----|--------|
-| [`wysiwyg-editor.md`](./wysiwyg-editor.md) | Rendered mode overview + session pointer |
-| [`click-to-edit-formatting.md`](./click-to-edit-formatting.md) | Session owns formatted buffers |
-| [`table-editing-focus.md`](./table-editing-focus.md) | Session triggers commit on leave |
-| [`table-cell-focus-navigation.md`](./table-cell-focus-navigation.md) | Tab/empty cells + session sync |
+| [`rendered-widget-identity.md`](./rendered-widget-identity.md) | Widget id/epoch scope |
+| [`math-rendering.md`](./math-rendering.md) | Math display/edit path |
+| [`../files/tab-system.md`](../files/tab-system.md) | Tab model and view modes |

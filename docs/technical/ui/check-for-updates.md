@@ -33,7 +33,7 @@ User clicks button
 | File | Purpose |
 |------|---------|
 | `src/update.rs` | Update module: GitHub API, version comparison, URL validation |
-| `src/ui/settings.rs` | About section UI, `UpdateState` polling, result display |
+| `src/ui/settings/about.rs` | About section UI, `UpdateState` polling, result display |
 | `locales/en.yaml` | Translation keys under `settings.about.*` |
 
 ## Security Model
@@ -50,17 +50,14 @@ This is documented explicitly because it's the only internet-touching code in th
 - Deserialized via `serde` into a flat struct — no dynamic evaluation
 
 ### URL validation
-The `html_url` from the API response is validated before being opened:
+The untrusted `html_url` from the API response is **discarded**. The release URL is rebuilt from `tag_name` after whitelist validation (`build_safe_release_url`: only `[A-Za-z0-9._-]`, rejects `..` and empty strings):
 
 ```rust
 const GITHUB_RELEASES_PREFIX: &str = "https://github.com/wenyinos/mdoxide/releases/";
 
-// Only open URLs that match our repo's release prefix
-if release.html_url.starts_with(GITHUB_RELEASES_PREFIX) {
-    release.html_url  // pass through
-} else {
-    // Construct safe URL from tag name instead
-    format!("{}tag/{}", GITHUB_RELEASES_PREFIX, release.tag_name)
+fn build_safe_release_url(tag_name: &str) -> Result<String, String> {
+    // rejects empty, "..", and any character outside [A-Za-z0-9._-]
+    Ok(format!("{}tag/{}", GITHUB_RELEASES_PREFIX, tag_name))
 }
 ```
 
@@ -82,13 +79,15 @@ This prevents a compromised API response from redirecting users to a malicious s
 
 ## Version Comparison
 
-Versions are compared as `(major, minor, patch)` tuples. Pre-release suffixes (e.g., `-hotfix.1`) are stripped before comparison:
+Versions are compared as `(major, minor, patch, hotfix)` tuples (hotfix defaults to `0`). A hyphenated pre-release suffix such as `-hotfix.1` or `-beta.2` is ignored; trailing empty parts (`0.2.6.`) and extra parts (`0.2.6.1.2`) are rejected:
 
 ```rust
-parse_version("v0.2.6-hotfix.1") → Some((0, 2, 6))
-parse_version("0.3.0")           → Some((0, 3, 0))
+parse_version("v0.2.6-hotfix.1") → Some((0, 2, 6, 0))
+parse_version("v0.2.6.1")        → Some((0, 2, 6, 1))
+parse_version("0.2.6.")          → None
 
 is_newer("v0.2.7", "0.2.6")           → true
+is_newer("v0.2.6.1", "0.2.6")         → true
 is_newer("v0.2.6-hotfix.1", "0.2.6")  → false (same base version)
 ```
 
@@ -120,9 +119,10 @@ The HTTP request runs on a dedicated background thread (`update-checker`) to avo
 
 Located in `src/update.rs`:
 
-- `test_parse_version_basic` — standard version strings
+- `test_parse_version_basic` — 3-part and 4-part version strings
 - `test_parse_version_with_prerelease` — strips `-hotfix.1`, `-beta.2`
 - `test_parse_version_invalid` — graceful `None` for bad input
-- `test_is_newer` — full comparison matrix (newer, same, older)
+- `test_is_newer` / `test_is_newer_with_hotfix_number` — comparison matrix including four-part hotfixes
 - `test_current_version` — `env!("CARGO_PKG_VERSION")` is parseable
-- `test_github_url_validation` — URL prefix validation catches spoofs
+- `test_github_url_validation` — legacy URL prefix check
+- `test_build_safe_release_url_valid` / `_rejects_malicious_tags` / `_rejects_whitespace_and_control_chars` — whitelist and path-traversal rejection

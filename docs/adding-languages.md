@@ -10,7 +10,7 @@ This guide explains how to add new translations to MDOxide and set up community 
 | English (en) | ✅ Complete (base language) |
 | Language Selector | ✅ In Settings → Appearance |
 | Auto-detect System Locale | ✅ First launch detection |
-| Translation Portal | 🔜 To be set up |
+| Translation Portal | Not set up (manual PRs only) |
 
 ## Quick Start: Adding a New Language
 
@@ -20,11 +20,7 @@ Copy `locales/en.yaml` to a new file with the appropriate locale code:
 
 ```bash
 # Examples:
-cp locales/en.yaml locales/zh-CN.yaml   # Chinese (Simplified)
-cp locales/en.yaml locales/ja.yaml      # Japanese
-cp locales/en.yaml locales/ko.yaml      # Korean
-cp locales/en.yaml locales/de.yaml      # German
-cp locales/en.yaml locales/fr.yaml      # French
+cp locales/en.yaml locales/<locale>.yaml  # e.g. ja.yaml, de.yaml, es.yaml
 ```
 
 ### Step 2: Translate the Strings
@@ -54,7 +50,7 @@ menu:
 
 ### Step 3: Register the Language in Code
 
-Edit `src/config/settings.rs` to add the new language variant:
+Edit `src/config/settings/appearance.rs` to add the new language variant:
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -64,43 +60,19 @@ pub enum Language {
     #[serde(rename = "en")]
     English,
     
-    // Add new language:
-    #[serde(rename = "zh-CN")]
+    // Add new language (keep existing variants):
+    #[serde(rename = "zh-Hans")]
     ChineseSimplified,
 }
 
 impl Language {
-    pub fn locale_code(&self) -> &'static str {
-        match self {
-            Language::English => "en",
-            Language::ChineseSimplified => "zh-CN",
-        }
-    }
-
-    pub fn native_name(&self) -> &'static str {
-        match self {
-            Language::English => "English",
-            Language::ChineseSimplified => "简体中文",
-        }
-    }
-
-    pub fn all() -> &'static [Language] {
-        &[
-            Language::English,
-            Language::ChineseSimplified,
-        ]
-    }
-
-    pub fn from_locale_code(locale: &str) -> Option<Language> {
-        let normalized = locale.to_lowercase().replace('_', "-");
-        let primary_lang = normalized.split('-').next().unwrap_or(&normalized);
-
-        match primary_lang {
-            "en" => Some(Language::English),
-            "zh" => Some(Language::ChineseSimplified),
-            _ => None,
-        }
-    }
+    pub fn locale_code(&self) -> &'static str;       // e.g. "en", "zh_Hans"
+    pub fn native_name(&self) -> &'static str;       // e.g. "English", "简体中文"
+    pub fn selector_display_name(&self) -> &'static str; // Latin-only dropdown label
+    pub fn required_cjk_font(&self) -> Option<CjkFontPreference>;
+    pub fn all() -> &'static [Language];
+    pub fn from_locale_code(locale: &str) -> Option<Language>;
+    pub fn from_system_locale() -> Language;
 }
 ```
 
@@ -110,14 +82,14 @@ impl Language {
 cargo build
 cargo run
 
-# Or run tests:
-cargo test settings::tests::test_language
+# Validate every t!("...") key against enabled locales (CI gate):
+python3 scripts/check_i18n.py
 ```
 
 ### Step 5: Test in the Application
 
-1. Delete `%APPDATA%\mdoxide\config.json` (Windows) or `~/.config/mdoxide/config.json` (Linux/macOS)
-2. Launch MDOxide - should detect system locale
+1. Delete `config.json` (`%APPDATA%\mdoxide\` on Windows, `~/.config/mdoxide/` on Linux)
+2. Launch MDOxide - should detect system locale (because `language_explicit` is false)
 3. Go to Settings → Appearance → Language
 4. Select the new language
 5. Verify all UI strings are translated
@@ -171,7 +143,7 @@ files:
 3. Configure YAML file format
 4. Add `locales/en.yaml` as source
 
-**Critical (avoids broken PRs):** In the component settings, set **Monolingual base language file** (or **Template for new translations**) to **`locales/en.yaml`**. That way Weblate mirrors the same key structure and nesting as the English file; translators only fill values. Without this, new keys can end up under wrong sections (e.g. `find.about` instead of `about` or `settings.about`) and the app’s `t!("key.path")` lookups fail. See [Weblate PR 90 review](i18n/weblate-pr90-review.md) for what went wrong and how to fix the component.
+**Critical (avoids broken PRs):** In the component settings, set **Monolingual base language file** (or **Template for new translations**) to **`locales/en.yaml`**. That way Weblate mirrors the same key structure and nesting as the English file; translators only fill values. Without this, new keys can end up under wrong sections (e.g. `find.about` instead of `about` or `settings.about`) and the app’s `t!("key.path")` lookups fail.
 
 ### Option 3: POEditor
 
@@ -228,34 +200,26 @@ files:
 
 ## File Structure
 
+Current enabled locales (`scripts/check_i18n.py`):
+
 ```
 locales/
-├── en.yaml          # English (base/source)
-├── zh-CN.yaml       # Chinese (Simplified)
-├── zh-TW.yaml       # Chinese (Traditional)
-├── ja.yaml          # Japanese
-├── ko.yaml          # Korean
-├── de.yaml          # German
-├── fr.yaml          # French
-├── es.yaml          # Spanish
-└── pt-BR.yaml       # Portuguese (Brazil)
+├── en.yaml          # English (base/source, 991 keys)
+├── zh_Hans.yaml     # Chinese (Simplified, complete)
+├── ja.yaml          # Japanese (partial, falls back to en)
+├── de.yaml          # German (partial)
+└── es.yaml          # Spanish (partial)
 ```
 
 ## Locale Codes Reference
 
-| Language | Code | Native Name |
-|----------|------|-------------|
-| English | `en` | English |
-| Chinese (Simplified) | `zh-CN` | 简体中文 |
-| Chinese (Traditional) | `zh-TW` | 繁體中文 |
-| Japanese | `ja` | 日本語 |
-| Korean | `ko` | 한국어 |
-| German | `de` | Deutsch |
-| French | `fr` | Français |
-| Spanish | `es` | Español |
-| Portuguese (Brazil) | `pt-BR` | Português (Brasil) |
-| Russian | `ru` | Русский |
-| Arabic | `ar` | العربية |
+| Language | Config value | Locale file |
+|----------|---------------|-------------|
+| English | `en` | `en.yaml` |
+| Chinese (Simplified) | `zh-Hans` | `zh_Hans.yaml` |
+| Japanese | `ja` | `ja.yaml` |
+| German | `de` | `de.yaml` |
+| Spanish | `es` | `es.yaml` |
 
 ---
 
@@ -278,8 +242,8 @@ locales/
 cargo test i18n
 cargo test settings::tests::test_language
 
-# Check for missing keys (compare with en.yaml)
-# TODO: Add validation script
+# CI key / placeholder validation (en, zh_Hans, ja, de, es):
+python3 scripts/check_i18n.py
 ```
 
 ---
@@ -315,7 +279,7 @@ The `en.yaml` file is organized into these categories:
 1. Fork the repository
 2. Create locale file: `locales/<code>.yaml`
 3. Translate strings
-4. Update `src/config/settings.rs` (add Language variant)
+4. Update `src/config/settings/appearance.rs` (add Language variant)
 5. Submit PR with title: `i18n: Add <Language> translation`
 
 ### Via Translation Portal

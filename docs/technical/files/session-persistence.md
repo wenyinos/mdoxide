@@ -51,8 +51,8 @@ The session persistence system consists of three main components:
 All session files are stored in the user's config directory:
 
 - **Windows**: `%APPDATA%\mdoxide\`
-- **macOS**: `~/Library/Application Support/mdoxide/`
 - **Linux**: `~/.config/mdoxide/`
+- **macOS**: `~/Library/Application Support/mdoxide/` (not a supported build platform)
 
 Files:
 - `session.json` - Clean session state (saved on normal shutdown)
@@ -150,7 +150,7 @@ unrelated tab in the current session that happened to be assigned the same id
 buffer named `asdasd` for `tab_id=10` overwriting
 `task_50_table_inline_formatting.md` on save).
 
-`AppState::try_apply_recovery` (`src/state.rs`) gates application of recovery
+`AppState::try_apply_recovery` (`src/state/session.rs`) gates application of recovery
 content in three layers, in order:
 
 1. **Legacy bypass.** Pre-task-106 files have neither `path` nor
@@ -243,9 +243,10 @@ after passing the identity gate.
 
 - `src/config/session.rs` - Session state model, persistence functions, and identity helpers (`check_auto_save_identity`, `prune_recovery_dir`, `prune_auto_save_dir`)
 - `src/config/mod.rs` - Module exports
-- `src/state.rs` - `capture_session_state()`, `restore_from_session_result()`, `try_apply_recovery()`, conflict-banner action methods (`keep_recovered_buffer`, `apply_reload_from_disk_for_conflict`)
+- `src/state/session.rs` - `capture_session_state()`, `restore_from_session_result()`, `try_apply_recovery()`, conflict-banner action methods (`keep_recovered_buffer`, `apply_reload_from_disk_for_conflict`)
+- `src/state/mod.rs` - `AppState` lifecycle (`update_session_recovery`, `shutdown`)
 - `src/app/mod.rs` - Lifecycle integration (startup, periodic saves, shutdown), autosave loop with `disk_content_hash` propagation
-- `src/app/central_panel.rs` - `render_recovery_conflict_banner` (task 106.5)
+- `src/app/central/overlays.rs` - `render_recovery_conflict_banner` (task 106.5)
 
 ## Workspace Session Persistence
 
