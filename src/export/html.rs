@@ -151,7 +151,7 @@ impl SyntaxHighlighterAdapter for MDOxideHtmlHighlighter<'_> {
                         IncludeBackground::IfDifferent(bg),
                         &mut line_html,
                     )
-                    .map_err(|e| io::Error::other(e))?;
+                    .map_err(io::Error::other)?;
                     output.write_all(line_html.as_bytes())?;
                 }
                 Err(_) => {

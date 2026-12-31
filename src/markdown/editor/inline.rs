@@ -1067,7 +1067,7 @@ pub(super) fn render_wikilink(
         Color32::from_rgb(
             colors.link.r().saturating_sub(30),
             colors.link.g(),
-            colors.link.b().saturating_add(20).min(255),
+            colors.link.b().saturating_add(20),
         )
     } else {
         // Broken link: dimmed red/orange

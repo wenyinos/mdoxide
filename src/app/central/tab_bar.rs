@@ -226,10 +226,8 @@ impl MDOxideApp {
                     }
                 }
             }
-            if tab_response.hovered() {
-                if egui::DragAndDrop::payload::<usize>(ui.ctx()).is_some() {
-                    is_drop_target = true;
-                }
+            if tab_response.hovered() && egui::DragAndDrop::payload::<usize>(ui.ctx()).is_some() {
+                is_drop_target = true;
             }
 
             // Close button and unsaved dot share the same slot:

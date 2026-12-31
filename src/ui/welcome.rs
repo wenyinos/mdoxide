@@ -117,25 +117,16 @@ impl WelcomePanel {
                         ] {
                             let label = match theme {
                                 Theme::Light => {
-                                    format!(
-                                        "  {}  ",
-                                        t!("settings.general.theme_light").to_string()
-                                    )
+                                    format!("  {}  ", t!("settings.general.theme_light"))
                                 }
                                 Theme::Dark => {
-                                    format!("  {}  ", t!("settings.general.theme_dark").to_string())
+                                    format!("  {}  ", t!("settings.general.theme_dark"))
                                 }
                                 Theme::System => {
-                                    format!(
-                                        "  {}  ",
-                                        t!("settings.general.theme_system").to_string()
-                                    )
+                                    format!("  {}  ", t!("settings.general.theme_system"))
                                 }
                                 Theme::DuskfoxBlurred => {
-                                    format!(
-                                        "  {}  ",
-                                        t!("settings.general.theme_duskfox_blurred").to_string()
-                                    )
+                                    format!("  {}  ", t!("settings.general.theme_duskfox_blurred"))
                                 }
                             };
                             if ui
