@@ -5,6 +5,7 @@
 
 // Allow dead code - includes panel sizing methods and constants for future
 // configurable panel width and drag-to-resize functionality
+#![allow(dead_code)]
 
 use crate::ui::docked_sidebar::{self, DockedSidebarEdge};
 use crate::ui::icons::{phosphor_font, phosphor_rich_text};

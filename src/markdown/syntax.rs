@@ -19,6 +19,7 @@
 //! ```
 
 // Allow dead code - this module has more features than currently used by the rendered editor
+#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};

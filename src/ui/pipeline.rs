@@ -5,6 +5,7 @@
 //! and see live-updating output with recent command history.
 
 // Allow dead code - includes API methods for future debounce and advanced features
+#![allow(dead_code)]
 
 use crate::ui::phosphor_icons::{phosphor_rich_text, STOP, X};
 use eframe::egui::{self, Color32, Key, RichText, ScrollArea, TextEdit, Ui};

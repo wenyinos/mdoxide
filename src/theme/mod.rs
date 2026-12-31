@@ -4,6 +4,7 @@
 //! fonts, and spacing for consistent UI styling across the application.
 
 // Allow dead code - this module has comprehensive theme utilities for future use
+#![allow(dead_code)]
 
 //! # Architecture
 //!

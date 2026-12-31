@@ -4,6 +4,7 @@
 //! optional Mermaid flowchart SVG, and image/link post-processing.
 
 // Allow dead code for export API surface
+#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};

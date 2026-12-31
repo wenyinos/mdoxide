@@ -1,3 +1,6 @@
+#![allow(dead_code)]
+#![allow(unused_imports)]
+
 use super::*;
 
 /// Clean up all rendered-editor runtime state for `tab_id` and cancel any

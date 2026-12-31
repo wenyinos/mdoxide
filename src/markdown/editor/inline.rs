@@ -1,3 +1,6 @@
+#![allow(dead_code)]
+#![allow(unused_imports)]
+
 use super::*;
 
 /// Build the `label -> number` map in first-reference order.

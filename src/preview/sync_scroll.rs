@@ -5,6 +5,7 @@
 
 // Allow dead code for infrastructure that will be used in future split-view implementation
 // - double_ended_iterator_last: filter().last() is clearer for finding last matching element
+#![allow(dead_code)]
 //!
 //! - Source line to rendered block mapping
 //! - Debounced scroll event handling

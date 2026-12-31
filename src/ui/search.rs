@@ -13,6 +13,7 @@
 //! - Works correctly with Split View and other layout modes
 
 // Allow dead code - includes ID counter and layout helpers for future search UI features
+#![allow(dead_code)]
 
 use crate::string_utils::floor_char_boundary;
 use crate::ui::icons::phosphor_rich_text;

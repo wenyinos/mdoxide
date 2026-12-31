@@ -1,3 +1,6 @@
+#![allow(dead_code)]
+#![allow(unused_imports)]
+
 use super::*;
 
 pub(super) fn mark_line_modified(edit_state: &mut EditState, line: usize) {

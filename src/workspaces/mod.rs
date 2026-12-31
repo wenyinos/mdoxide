@@ -8,6 +8,7 @@
 // Allow dead code - workspace module contains complete API for settings
 // persistence and tree operations that may not all be used yet
 // - only_used_in_recursion: Recursive file collection uses self for future state
+#![allow(dead_code)]
 
 mod file_index;
 mod file_tree;

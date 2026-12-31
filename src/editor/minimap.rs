@@ -27,6 +27,7 @@
 //! ```
 
 // MinimapSettings is available for future settings UI integration
+#![allow(dead_code)]
 
 use crate::editor::{ContentType, OutlineItem};
 use crate::theme::ThemeColors;

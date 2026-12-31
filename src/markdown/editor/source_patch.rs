@@ -1,3 +1,6 @@
+#![allow(dead_code)]
+#![allow(unused_imports)]
+
 use super::*;
 
 /// Append a fenced ```output block to `source` immediately after `end_line`

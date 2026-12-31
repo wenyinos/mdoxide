@@ -4,6 +4,7 @@
 //! (code blocks, tables, Mermaid diagrams, links, and inline layout).
 
 // Allow dead code for WYSIWYG widgets that are designed but not yet fully integrated
+#![allow(dead_code)]
 
 mod code_block;
 mod inline_parser;

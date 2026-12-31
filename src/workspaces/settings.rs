@@ -2,6 +2,7 @@
 
 // Allow dead code - includes settings methods and save functionality for future
 // workspace configuration features
+#![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;

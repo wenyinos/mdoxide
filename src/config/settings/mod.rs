@@ -5,6 +5,7 @@
 
 // Allow dead code - this module contains complete API with methods for UI display
 // labels and settings that may not all be used yet but provide consistent API
+#![allow(dead_code)]
 
 use eframe::egui;
 use serde::{Deserialize, Serialize};

@@ -7,6 +7,7 @@
 // Allow dead code - includes tree traversal methods and statistics for future
 // file tree features like search, bulk operations, and state restoration
 // - manual_strip: Pattern matching for glob patterns is clearer with explicit slicing
+#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
