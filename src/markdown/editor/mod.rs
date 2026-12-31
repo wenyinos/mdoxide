@@ -1177,7 +1177,7 @@ impl<'a> MarkdownEditor<'a> {
         let mut new_culling: Option<ViewportCullingState> = None;
 
         // Per-frame cross-block selection state (read at frame start, persisted at end).
-        let mut selection_state: Option<RenderedSelection> = ui.memory(|mem| {
+        let selection_state: Option<RenderedSelection> = ui.memory(|mem| {
             mem.data
                 .get_temp::<RenderedTabRuntime>(RenderedTabRuntime::id_for_tab(tab_id))
                 .and_then(|rt| rt.selection)
