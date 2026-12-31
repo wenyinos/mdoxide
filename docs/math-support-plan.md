@@ -1,5 +1,5 @@
 > **状态（2026-10-23）**：本文是上游时期的 KaTeX/WebView 设计草案，**已废弃**。
-> 现行方案：使用 RaTeX（纯 Rust、无 JS/WebView）；v0.9.7 起 V 模式支持行内/块级公式渲染与点击编辑，详见 [`docs/technical/markdown/math-rendering.md`](technical/markdown/math-rendering.md)。
+> 现行方案：使用 RaTeX（纯 Rust、无 JS/WebView）；v0.9.7 起 V 模式支持行内/块级公式渲染与点击编辑，v0.9.8 起覆盖标题与表格单元格，详见 [`docs/technical/markdown/math-rendering.md`](technical/markdown/math-rendering.md)。
 > 保留本文仅作历史参考（历史链接指向的上游文档已不在本仓库）。
 
 # TeX Math Support Plan

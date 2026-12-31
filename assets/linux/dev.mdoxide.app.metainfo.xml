@@ -44,6 +44,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.9.8" date="2026-12-31" type="stable">
+      <description>
+        <p>Adds cross-block drag selection in the Rendered view, inline-marker folding while editing formatted paragraphs, and math rendering inside headings and table cells. Removes the unfinished LSP client, refreshes dependencies with cargo audit in CI, and clears Clippy warnings under a -D warnings gate.</p>
+      </description>
+    </release>
     <release version="0.9.7" date="2026-12-31" type="stable">
       <description>
         <p>Fixes LaTeX math rendering in the Rendered view: inline and display formulas now render through RaTeX with baseline alignment, centring and width scaling, plus click-to-edit source. Rendered body line height rises to 1.8x while Raw stays at 1.6x.</p>

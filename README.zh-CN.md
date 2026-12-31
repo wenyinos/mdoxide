@@ -10,7 +10,7 @@ MDOxide 是对 [MarkText](https://github.com/marktext/marktext) 编辑体验的 
 
 ## 当前状态
 
-**v0.9.7 已发布。** 修复 V（渲染）模式下 LaTeX 公式不渲染的问题：`$...$` 与 `$$...$$` 现通过 RaTeX 显示为公式图片，行内公式按文本基线对齐，块级公式居中并按阅读栏宽度缩放；点击公式段落可进入编辑查看/修改 LaTeX 源码。渲染视图正文行高提升至 1.8×（默认 15px 字号下 24→27px/行），R（源码）模式保持 1.6×。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
+**v0.9.8 已发布。** 渲染视图新增跨段拖选与复制，格式化段落编辑态支持行内标记折叠，标题与表格单元格内的公式现可渲染；彻底移除未完成的 LSP 客户端，刷新依赖并在 CI 接入 `cargo audit`，Clippy 基线清零并收紧为 `-D warnings` 门禁。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
 
 ## 已具备的能力
 

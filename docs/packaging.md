@@ -34,7 +34,7 @@ mdoxide --version
 
 ```powershell
 cargo build --release --locked
-makensis /DVERSION=0.9.7 installer/windows/mdoxide.nsi
+makensis /DVERSION=0.9.8 installer/windows/mdoxide.nsi
 ```
 
 ## GitHub Actions
@@ -42,7 +42,7 @@ makensis /DVERSION=0.9.7 installer/windows/mdoxide.nsi
 打 tag 触发 `.github/workflows/release.yml`：
 
 ```bash
-git tag v0.9.7 && git push origin v0.9.7
+git tag v0.9.8 && git push origin v0.9.8
 ```
 
 流程：

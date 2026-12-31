@@ -1,6 +1,6 @@
 # Math Rendering in the Rendered Editor
 
-Status: **implemented** (v0.9.7; headings & table cells added 2026-12-31)
+Status: **implemented** (v0.9.7; headings & table cells added in v0.9.8, 2026-12-31)
 
 Rendered (V) mode draws `$...$` inline math and `$$...$$` display math as RaTeX textures. The source buffer keeps the dollar delimiters; clicking a formula block opens the regular formatted editor for that paragraph or list item.
 
