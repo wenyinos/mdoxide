@@ -11,6 +11,8 @@
 
 ### 改进
 
+- **依赖刷新与安全审计**：执行 `cargo update` 刷新 `Cargo.lock`（`rustls` 0.23.49、`serde_json` 1.0.158、`url` 2.5.9 等），CI 新增 `cargo audit` 步骤。
+- **Clippy 门禁收紧**：CI 与 `Makefile` 的 Clippy 从 `-D clippy::correctness` 提升为 `-D warnings`（保留既有 `-A unknown_lints -A float_literal_f32_fallback`），与 Clippy 基线清零后的状态对齐。
 - **Clippy 基线告警清零**：修复全部 388 条 Clippy 输出（去重后 368 处告警，覆盖 100 个源文件与 Cargo.toml），包括 `field_reassign_with_default`、`unnecessary_to_owned`、`needless_borrow`、`collapsible_if`、`unnecessary_map_or`、`manual_strip`、`needless_range_loop`、`derivable_impls`、`if_same_then_else`、`type_complexity` 等；删除 `shaping.rs` 中未使用的 `ShaperData` 缓存与相关函数、`ansi_render::render_lines`、`single_instance::poll`、`terminal::pty::pid`、`TerminalPanelState::toggle`、`HtmlExportOptions::resolved_link_base` 等死代码；`embed-resource` 移入 `[target.'cfg(windows)'.build-dependencies]`。
 
 ## [0.9.7] - 2026-12-31

@@ -36,7 +36,7 @@ fmt-check:
 
 # Run clippy lints
 clippy:
-	cargo clippy --all-targets -- -D warnings
+	cargo clippy --locked --all-targets -- -D warnings -A unknown_lints -A float_literal_f32_fallback
 
 # Run tests
 test:

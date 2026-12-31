@@ -8,11 +8,11 @@ stable Rust（`rust-toolchain.toml` 指定），Linux 需 GTK3 / xkbcommon / Way
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D clippy::correctness -A unknown_lints -A float_literal_f32_fallback
-cargo test --locked         # 必须全绿（v0.9.7：1786 通过 / 2 忽略）
+cargo clippy --locked --all-targets -- -D warnings -A unknown_lints -A float_literal_f32_fallback
+cargo test --locked         # 必须全绿（约 1790 通过 / 2 忽略；以 CI 输出为准）
 ```
 
-静态检查说明：v0.9.7 后的清理提交已将 Clippy 基线告警（此前 388 条输出、368 处）清零，新增代码应保持零新告警。
+静态检查说明：v0.9.7 后已把 Clippy 基线告警（此前 388 条输出、368 处）清零，CI 现以 `-D warnings` 作为门禁，新增代码应保持零新告警；CI 还会执行 `cargo audit` 检查依赖安全公告。
 
 ## 原则
 

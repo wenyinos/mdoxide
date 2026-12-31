@@ -42,9 +42,9 @@ winget install Microsoft.VisualStudio.2022.BuildTools
 cargo run                     # 开发运行（debug）
 cargo run --release           # 开发运行（优化）
 cargo build --release         # 产物：target/release/mdoxide（Linux）/ mdoxide.exe（Windows）
-cargo test --release          # 单元测试（v0.9.7：1786 通过 / 2 忽略，见 CI）
+cargo test --release          # 单元测试（约 1790 通过 / 2 忽略；以 CI 实际输出为准）
 cargo check                   # 快速类型检查
-cargo clippy --release        # 静态检查（v0.9.7 后风格告警已清零；CI 仍以 -D clippy::correctness 作为门禁）
+cargo clippy --release        # 静态检查（Clippy 告警已清零；CI 以 -D warnings 作为门禁）
 cargo fmt                     # 格式化
 ```
 
