@@ -138,6 +138,7 @@ mod culling;
 mod image;
 mod inline;
 mod math_block;
+mod selection;
 mod session_bridge;
 mod source_patch;
 
@@ -149,6 +150,7 @@ pub(in crate::markdown::editor) use culling::*;
 pub(in crate::markdown::editor) use image::*;
 pub(in crate::markdown::editor) use inline::*;
 pub(in crate::markdown::editor) use math_block::*;
+pub(in crate::markdown::editor) use selection::*;
 pub(in crate::markdown::editor) use session_bridge::*;
 pub(in crate::markdown::editor) use source_patch::{
     char_index_to_line_col, commit_unlink_markup, extract_line_prefix, format_heading,
@@ -1174,6 +1176,29 @@ impl<'a> MarkdownEditor<'a> {
         // Accumulator for the updated culling state (populated inside the closure).
         let mut new_culling: Option<ViewportCullingState> = None;
 
+        // Per-frame cross-block selection state (read at frame start, persisted at end).
+        let mut selection_state: Option<RenderedSelection> = ui.memory(|mem| {
+            mem.data
+                .get_temp::<RenderedTabRuntime>(RenderedTabRuntime::id_for_tab(tab_id))
+                .and_then(|rt| rt.selection)
+        });
+        let mut selection_views: Vec<BlockSelectionView> = Vec::new();
+
+        let selection_active_input = selection_state.is_some()
+            || ui.input(|i| i.pointer.primary_down() || i.pointer.primary_pressed());
+        let char_line_offsets = if selection_active_input {
+            line_start_char_offsets(self.content)
+        } else {
+            Vec::new()
+        };
+        let char_byte_offsets = if selection_active_input {
+            line_start_byte_offsets(self.content)
+        } else {
+            Vec::new()
+        };
+        let selection_fill =
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 64);
+
         let scroll_output = scroll_area.show_viewport(ui, |ui, viewport| {
             // Tell the scroll area the total content height so the scrollbar
             // range is correct even when most blocks are culled.
@@ -1242,6 +1267,7 @@ impl<'a> MarkdownEditor<'a> {
                                     let node = &doc.root.children[i];
                                     let y_before = ui.cursor().top();
                                     let block_left = ui.cursor().left();
+                                    let sel_bg_idx = ui.painter().add(egui::Shape::Noop);
 
                                     let dim_block = self.focus_mode
                                         && focus_line_prev
@@ -1268,6 +1294,40 @@ impl<'a> MarkdownEditor<'a> {
 
                                     let y_after = ui.cursor().top();
                                     let height = (y_after - y_before).max(1.0);
+
+                                    if !char_line_offsets.is_empty() {
+                                        let block_rect = egui::Rect::from_min_max(
+                                            egui::pos2(block_left, y_before),
+                                            egui::pos2(block_left + content_width, y_after),
+                                        );
+                                        let slice = block_source_slice(
+                                            self.content,
+                                            &char_byte_offsets,
+                                            node.start_line,
+                                            node.end_line,
+                                        );
+                                        let view = BlockSelectionView::new(
+                                            block_rect,
+                                            char_offset_for_line(
+                                                &char_line_offsets,
+                                                node.start_line,
+                                            ),
+                                            slice,
+                                        );
+                                        if let Some(sel) = &selection_state {
+                                            if let Some(hl) = highlight_rect(&view, sel) {
+                                                ui.painter().set(
+                                                    sel_bg_idx,
+                                                    egui::Shape::rect_filled(
+                                                        hl,
+                                                        2.0,
+                                                        selection_fill,
+                                                    ),
+                                                );
+                                            }
+                                        }
+                                        selection_views.push(view);
+                                    }
 
                                     // Paint search highlight overlays on this block
                                     if let Some(ref highlights) = self.search_highlights {
@@ -1472,6 +1532,7 @@ impl<'a> MarkdownEditor<'a> {
                                     let node = &doc.root.children[i];
                                     let y_before = ui.cursor().top();
                                     let block_left = ui.cursor().left();
+                                    let sel_bg_idx = ui.painter().add(egui::Shape::Noop);
 
                                     let within_budget =
                                         new_measures < MAX_NEW_MEASUREMENTS_PER_FRAME;
@@ -1501,6 +1562,40 @@ impl<'a> MarkdownEditor<'a> {
                                         }
                                         let y_after = ui.cursor().top();
                                         let h = (y_after - y_before).max(1.0);
+
+                                        if !char_line_offsets.is_empty() {
+                                            let block_rect = egui::Rect::from_min_max(
+                                                egui::pos2(block_left, y_before),
+                                                egui::pos2(block_left + content_width, y_after),
+                                            );
+                                            let slice = block_source_slice(
+                                                self.content,
+                                                &char_byte_offsets,
+                                                node.start_line,
+                                                node.end_line,
+                                            );
+                                            let view = BlockSelectionView::new(
+                                                block_rect,
+                                                char_offset_for_line(
+                                                    &char_line_offsets,
+                                                    node.start_line,
+                                                ),
+                                                slice,
+                                            );
+                                            if let Some(sel) = &selection_state {
+                                                if let Some(hl) = highlight_rect(&view, sel) {
+                                                    ui.painter().set(
+                                                        sel_bg_idx,
+                                                        egui::Shape::rect_filled(
+                                                            hl,
+                                                            2.0,
+                                                            selection_fill,
+                                                        ),
+                                                    );
+                                                }
+                                            }
+                                            selection_views.push(view);
+                                        }
 
                                         // Paint search highlight overlays on this block
                                         if let Some(ref highlights) = self.search_highlights {
@@ -1668,6 +1763,92 @@ impl<'a> MarkdownEditor<'a> {
         });
 
         rendered_session::save_for_epoch(ui, id, source_epoch, rendered_session);
+
+        // ── Cross-block selection interaction ───────────────────────────────
+        {
+            let rt_id = RenderedTabRuntime::id_for_tab(tab_id);
+            let mut selection = ui.memory(|mem| {
+                mem.data
+                    .get_temp::<RenderedTabRuntime>(rt_id)
+                    .and_then(|rt| rt.selection)
+            });
+            let mut press = ui.memory(|mem| {
+                mem.data
+                    .get_temp::<RenderedTabRuntime>(rt_id)
+                    .and_then(|rt| rt.selection_press)
+            });
+            let mut views = ui.memory(|mem| {
+                mem.data
+                    .get_temp::<RenderedTabRuntime>(rt_id)
+                    .map(|rt| rt.selection_views)
+                    .unwrap_or_default()
+            });
+            if !selection_views.is_empty() {
+                views = selection_views;
+            }
+            let (pressed_pos, down_pos, released) = ui.input(|i| {
+                (
+                    if i.pointer.primary_pressed() {
+                        i.pointer.interact_pos()
+                    } else {
+                        None
+                    },
+                    if i.pointer.primary_down() {
+                        i.pointer.interact_pos()
+                    } else {
+                        None
+                    },
+                    i.pointer.primary_released(),
+                )
+            });
+            if let Some(pos) = pressed_pos {
+                press = char_at_point(&views, pos).map(|ch| (ch, pos));
+                // A new press invalidates the previous cross-block selection.
+                selection = None;
+            }
+            if let (Some(pos), Some((origin_char, origin_pos))) = (down_pos, press) {
+                let moved = (pos - origin_pos).length() > 6.0;
+                if moved {
+                    if let Some(cur_char) = char_at_point(&views, pos) {
+                        selection = Some(RenderedSelection {
+                            anchor_char: origin_char,
+                            focus_char: cur_char,
+                        });
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+            if released {
+                press = None;
+                if let Some(sel) = selection {
+                    if sel.is_empty() {
+                        selection = None;
+                    }
+                }
+            }
+            // Ctrl/Cmd+C copies the cross-block selection when present.
+            let copy_pressed = ui.input(|i| {
+                i.key_pressed(egui::Key::C) && (i.modifiers.command || i.modifiers.ctrl)
+            });
+            if copy_pressed {
+                if let Some(sel) = selection {
+                    if !sel.is_empty() {
+                        let text = selection_source_slice(self.content, &sel);
+                        if !text.is_empty() {
+                            ui.ctx().copy_text(text);
+                        }
+                    }
+                }
+            }
+            ui.memory_mut(|mem| {
+                let rt = mem
+                    .data
+                    .get_temp_mut_or_default::<RenderedTabRuntime>(rt_id);
+                rt.selection = selection;
+                rt.selection_press = press;
+                rt.selection_views = views;
+            });
+        }
 
         // ── Persist culling state ────────────────────────────────────────────
         if let Some(cs) = new_culling {
@@ -1859,6 +2040,12 @@ pub struct RenderedTabRuntime {
     pub links: std::collections::HashMap<(usize, String), RenderedLinkState>,
     pub(in crate::markdown::editor) footnote_cache:
         Option<(u64, std::collections::HashMap<String, usize>)>,
+    /// Cross-block drag selection (char offsets into source).
+    pub selection: Option<RenderedSelection>,
+    /// Per-block geometry captured during the last render (for hit testing).
+    pub selection_views: Vec<BlockSelectionView>,
+    /// Press origin `(char_offset, pointer_pos)` while a drag may begin.
+    pub selection_press: Option<(usize, egui::Pos2)>,
 }
 
 impl RenderedTabRuntime {
