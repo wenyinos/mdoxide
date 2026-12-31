@@ -102,8 +102,6 @@ impl FileOperationDialog {
 
     /// Show the dialog and return the result.
     pub fn show(&mut self, ctx: &egui::Context, is_dark: bool) -> FileOperationResult {
-        let mut result = FileOperationResult::None;
-
         // Colors
         let bg_color = if is_dark {
             Color32::from_rgb(40, 40, 45)
@@ -124,7 +122,7 @@ impl FileOperationDialog {
                 error_message,
                 just_opened,
             } => {
-                result = show_create_dialog(
+                show_create_dialog(
                     ctx,
                     &t!("dialog.file.new_file"),
                     FILE_TEXT,
@@ -137,7 +135,7 @@ impl FileOperationDialog {
                     bg_color,
                     border_color,
                     true, // is_file
-                );
+                )
             }
             FileOperationDialog::NewFolder {
                 parent_dir,
@@ -145,7 +143,7 @@ impl FileOperationDialog {
                 error_message,
                 just_opened,
             } => {
-                result = show_create_dialog(
+                show_create_dialog(
                     ctx,
                     &t!("dialog.file.new_folder"),
                     FOLDER,
@@ -158,31 +156,27 @@ impl FileOperationDialog {
                     bg_color,
                     border_color,
                     false, // is_file
-                );
+                )
             }
             FileOperationDialog::Rename {
                 target_path,
                 new_name_input,
                 error_message,
                 just_opened,
-            } => {
-                result = show_rename_dialog(
-                    ctx,
-                    target_path,
-                    new_name_input,
-                    error_message,
-                    just_opened,
-                    is_dark,
-                    bg_color,
-                    border_color,
-                );
-            }
+            } => show_rename_dialog(
+                ctx,
+                target_path,
+                new_name_input,
+                error_message,
+                just_opened,
+                is_dark,
+                bg_color,
+                border_color,
+            ),
             FileOperationDialog::Delete { target_path } => {
-                result = show_delete_dialog(ctx, target_path, is_dark, bg_color, border_color);
+                show_delete_dialog(ctx, target_path, is_dark, bg_color, border_color)
             }
         }
-
-        result
     }
 }
 
