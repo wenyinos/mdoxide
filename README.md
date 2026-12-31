@@ -36,13 +36,13 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 - Durable atomic writes for config, session and recovery files; previous config kept as backup
 - Crash-recovery snapshots are serialized on a background writer; workspace indexing is debounced and single-worker
 - Code execution capped at 2 MB with process-tree termination; HTML active content is opt-in; terminal layout auto-load is off by default
-- 5 UI languages (`en`, `zh_Hans`, `ja`, `de`, `es`; 991 translation keys, `en`/`zh_Hans` complete)
+- 5 UI languages (`en`, `zh_Hans`, `ja`, `de`, `es`; 990 translation keys, `en`/`zh_Hans` complete)
 
 ## Known limitations
 
 - Math inside table cells and headings renders as formula images in Rendered view; inside a formula cell, other inline markdown (bold/italic/code/links) is shown as plain text
 - PDF v1: Mermaid blocks render as code blocks, images are placeholders, and bidi reordering is not applied
-- Preview text selection is per block; cross-block selection is not supported (use "Copy All" for the whole document)
+- Inline-marker folding currently applies to paragraph formatted-block editing in the Rendered view; headings, lists and table cells still edit raw markers
 - macOS is not supported
 
 ## Build

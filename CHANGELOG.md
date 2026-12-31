@@ -12,9 +12,15 @@
 
 - **标题公式渲染**：含 `$...$` / `$$...$$` 的标题在 V（渲染）模式下按标题字色/粗体绘制公式图片；点击进入单行编辑显示原始 `$...$` 源码，失焦/切换后按 `#` 级别回写，折叠/锚点/`#` 标记不变。
 - **表格单元格公式渲染**：单元格内的 `$...$` / `$$...$$` 在 V 模式显示为公式图片。新增 `CellSpan` 解析与共用的折行测量/绘制/点击映射（`measure_math_cell` / `paint_math_cell` / `math_cell_raw_cursor_at_click`），列宽、行高与绘制一致；编辑态仍为原单元格 TextEdit，提交保持原始 `$...$`。
+- **预览跨块选区**：V 模式支持跨段落拖选。新增 `RenderedSelection`（源码字符区间）与 `BlockSelectionView`（块矩形与逐行字符几何），渲染时采集块几何、按字符命中测试并绘制高亮；`Ctrl/Cmd+C` 复制选区对应源码。选中空区间自动清除，选区随滚动/重新渲染同步。
+- **行内标记折叠（段落 MVP）**：格式化块编辑态中，光标位于 `**粗体**`、`*斜体*`、`~~删除线~~`、`` `代码` ``、`[标签](URL)` 之外时，成对定界符以透明近零字号折叠宽度，光标进入范围后恢复原始标记；字符索引、撤销与源码保持原样。相关模块为 `src/markdown/editor/marker_fold.rs`，未闭合标记不折叠。
 
 ### 改进
 
+- **整文件 `#![allow(clippy::…)]` 清理**：移除 8 个文件顶部的 Clippy 禁用属性并修复随之暴露的 42 条告警（`too_many_arguments`、`needless_range_loop`、`ptr_arg`、`if_same_then_else`、`explicit_counter_loop`、`option_map_unit_fn`、`enum_variant_names`、`needless_late_init`）；`dead_code` 类整文件放行暂时保留，后续单独立项处理。
+- **硬编码英文本地化**：新增 `common.untitled`、`widgets.code_block.edit/done`、`mermaid.source` 等 i18n 键，替换标题栏/代码块/Mermaid 源码等处的硬编码英文（`en`/`zh_Hans` 同步）。
+- **文档死链校验**：新增 `scripts/check_docs_links.py` 并接入 CI，检查 `docs/**/*.md`、README、CONTRIBUTING、CHANGELOG、ROADMAP 中的相对链接；修复 `docs/math-support-plan.md` 中 3 处历史死链。
+- **打包声明**：`.deb` 增加 `libxkbcommon-x11-0` 运行时依赖；发布流水线 ARM64 构建环境统一为 `ubuntu-22.04-arm`。
 - **依赖刷新与安全审计**：执行 `cargo update` 刷新 `Cargo.lock`（`rustls` 0.23.49、`serde_json` 1.0.158、`url` 2.5.9 等），CI 新增 `cargo audit` 步骤。
 - **Clippy 门禁收紧**：CI 与 `Makefile` 的 Clippy 从 `-D clippy::correctness` 提升为 `-D warnings`（保留既有 `-A unknown_lints -A float_literal_f32_fallback`），与 Clippy 基线清零后的状态对齐。
 - **Clippy 基线告警清零**：修复全部 388 条 Clippy 输出（去重后 368 处告警，覆盖 100 个源文件与 Cargo.toml），包括 `field_reassign_with_default`、`unnecessary_to_owned`、`needless_borrow`、`collapsible_if`、`unnecessary_map_or`、`manual_strip`、`needless_range_loop`、`derivable_impls`、`if_same_then_else`、`type_complexity` 等；删除 `shaping.rs` 中未使用的 `ShaperData` 缓存与相关函数、`ansi_render::render_lines`、`single_instance::poll`、`terminal::pty::pid`、`TerminalPanelState::toggle`、`HtmlExportOptions::resolved_link_base` 等死代码；`embed-resource` 移入 `[target.'cfg(windows)'.build-dependencies]`。

@@ -169,6 +169,19 @@ Formatted blocks: display click → galley cursor → `PendingActivation` (see `
 
 ---
 
+## Rendered-view selection and inline-marker folding
+
+| Module | Role |
+|--------|------|
+| `src/markdown/editor/selection.rs` | `RenderedSelection` (source char anchor/focus), `BlockSelectionView` (block rect + per-line char geometry), `char_at_point`, `highlight_rect`, `selection_source_slice` |
+| `src/markdown/editor/marker_fold.rs` | `InlineMarkerSpan`, `find_inline_marker_spans`, `folded_inline_layout_job`, `current_cursor_char` |
+
+**Cross-block selection.** During the rendered pass, each block records its rect and per-line char offsets in `RenderedTabRuntime::selection_views`. A drag press maps to a source char offset via `char_at_point`; once the pointer moves past the drag threshold, `RenderedSelection { anchor_char, focus_char }` is stored on the runtime. Highlights are painted per block with `highlight_rect`, and `Ctrl/Cmd+C` copies `selection_source_slice` of the document source. A release over an empty selection clears it.
+
+**Inline-marker folding (paragraph MVP).** In formatted-block edit mode the session `TextEdit` layouter calls `current_cursor_char` (egui `TextEditState`) and `folded_inline_layout_job`. For paired delimiters (`**`, `*`, `~~`, `` ` ``, `[label](url)`) whose span does not contain the caret, the opening and closing marker characters are laid out with a transparent 0.01 px `TextFormat`, collapsing their width while keeping character indices (cursor, undo, source) unchanged. When the caret enters the span, the markers render normally for raw editing. Unclosed markers are ignored.
+
+---
+
 ## Related documentation
 
 | Topic | Document |

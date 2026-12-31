@@ -204,7 +204,7 @@ Current enabled locales (`scripts/check_i18n.py`):
 
 ```
 locales/
-├── en.yaml          # English (base/source, 991 keys)
+├── en.yaml          # English (base/source, 990 keys)
 ├── zh_Hans.yaml     # Chinese (Simplified, complete)
 ├── ja.yaml          # Japanese (partial, falls back to en)
 ├── de.yaml          # German (partial)

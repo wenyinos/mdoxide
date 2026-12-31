@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 INLINE_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 CODE_FENCE_RE = re.compile(r"^```|^~~~")
 # Inline code spans (e.g. `[text](url)` examples or `![](...)`) are not real links.
-INLINE_CODE_RE = re.compile(r"`[^`]*`")
+# Handles multi-backtick spans such as `` `code` ``.
+INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)*?\1")
 
 
 def iter_markdown_files():
