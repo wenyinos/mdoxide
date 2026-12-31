@@ -8,7 +8,6 @@
 //! - Integration with the undo/redo system
 
 // Allow dead code - some methods are for future use or completeness
-#![allow(dead_code)]
 
 use eframe::egui::{self, Color32, Key, RichText, Ui, Vec2};
 use log::debug;

@@ -6,7 +6,6 @@
 // Note: Many structs/fields in this module are defined for future diagram types
 // or represent parsed data that isn't fully utilized yet. Suppressing dead_code
 // warnings at the module level since this is actively evolving diagram code.
-#![allow(dead_code)]
 //!
 //! # Supported Diagram Types
 //!

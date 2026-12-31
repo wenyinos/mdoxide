@@ -4,7 +4,6 @@
 //! persistence, and application of themes to the egui context.
 
 // Allow dead code - manager has comprehensive theme methods for future use
-#![allow(dead_code)]
 
 //! # Usage
 //!

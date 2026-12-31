@@ -2,7 +2,6 @@
 
 // Allow dead code - includes constructor and state fields for future workspace
 // state restoration features
-#![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

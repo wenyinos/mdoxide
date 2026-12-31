@@ -6,7 +6,6 @@
 //! even when given arbitrary byte positions (e.g., from egui cursor positions).
 
 // Allow dead code - this is a utility module with functions for future use
-#![allow(dead_code)]
 //!
 //! # Problem
 //! Characters like `ø`, `æ`, `å`, `中`, `🎉` are multi-byte in UTF-8.

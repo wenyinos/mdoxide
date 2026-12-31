@@ -12,7 +12,6 @@
 
 // Allow dead code - includes utility functions for font styling that may be
 // used for advanced text rendering features
-#![allow(dead_code)]
 
 mod cache;
 mod definitions;

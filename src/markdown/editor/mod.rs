@@ -37,8 +37,6 @@
 // - only_used_in_recursion: Recursive rendering functions pass context through
 // - ptr_arg: Using &mut String for direct source modification
 // - needless_range_loop: Index loops are clearer for line-by-line source manipulation
-#![allow(dead_code)]
-#![allow(unused_imports)]
 
 use crate::config::{EditorFont, HeaderSpacing, MaxLineWidth, ParagraphIndent, Settings, Theme};
 use crate::fonts;

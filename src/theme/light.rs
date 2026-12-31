@@ -5,7 +5,6 @@
 //! for consistent UI styling.
 
 // Allow dead code - exports are available for future use
-#![allow(dead_code)]
 
 //! # Design Principles
 //!

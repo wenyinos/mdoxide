@@ -9,7 +9,6 @@
 
 // Allow unused code - these are public API functions that may be used
 // in the future or are intentionally kept for API completeness
-#![allow(dead_code)]
 
 use crate::config::{persistence::get_config_dir, ViewMode};
 use log::{debug, error, info, warn};

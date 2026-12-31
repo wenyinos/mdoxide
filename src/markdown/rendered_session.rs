@@ -1,5 +1,3 @@
-#![allow(dead_code)] // UI integration continues in follow-up tasks (Phase 1+).
-
 //! Rendered edit session coordinator — single owner of active WYSIWYG block state.
 //!
 //! See [`docs/technical/markdown/rendered-edit-session.md`](../../docs/technical/markdown/rendered-edit-session.md)

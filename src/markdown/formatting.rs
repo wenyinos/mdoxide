@@ -12,7 +12,6 @@
 // and methods for UI buttons that may not all be wired up yet
 // - needless_return: Explicit returns can be clearer for early exit patterns
 // - manual_range_contains: Explicit comparisons can be clearer
-#![allow(dead_code)]
 
 //! # Usage
 //! ```ignore

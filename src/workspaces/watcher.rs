@@ -5,7 +5,6 @@
 
 // Allow dead code - includes FileRenamed event and root_path accessor for future
 // file rename detection and watcher management
-#![allow(dead_code)]
 
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
