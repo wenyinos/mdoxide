@@ -11,6 +11,15 @@
 
 use eframe::egui::{self, Color32, FontFamily, FontId, Ui};
 
+fn take_leading(first: &mut bool, leading: f32) -> f32 {
+    if *first {
+        *first = false;
+        leading
+    } else {
+        0.0
+    }
+}
+
 /// Character range of a paired inline span's delimiters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InlineMarkerSpan {
@@ -165,14 +174,6 @@ pub fn folded_inline_layout_job(
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = wrap_width;
     let mut first_section = true;
-    let take_leading = |first: &mut bool| -> f32 {
-        if *first {
-            *first = false;
-            leading
-        } else {
-            0.0
-        }
-    };
     let spans = find_inline_marker_spans(text);
     let line_height = Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR);
     let normal = egui::text::TextFormat {
@@ -199,7 +200,7 @@ pub fn folded_inline_layout_job(
         None => Vec::new(),
     };
     if active_spans.is_empty() {
-        job.append(text, take_leading(&mut first_section), normal);
+        job.append(text, take_leading(&mut first_section, leading), normal);
         return job;
     }
     active_spans.sort_by_key(|s| s.open_start);
@@ -208,7 +209,7 @@ pub fn folded_inline_layout_job(
     let mut emit_normal = |job: &mut egui::text::LayoutJob, from: usize, to: usize| {
         if from < to {
             let seg: String = chars[from..to].iter().collect();
-            let lead = take_leading(&mut first_section);
+            let lead = take_leading(&mut first_section, leading);
             job.append(&seg, lead, normal.clone());
         }
     };
@@ -219,13 +220,13 @@ pub fn folded_inline_layout_job(
         emit_normal(&mut job, pos, span.open_start);
         // hidden opening delimiter
         let open: String = chars[span.open_start..span.open_end].iter().collect();
-        let lead = take_leading(&mut first_section);
+        let lead = take_leading(&mut first_section, leading);
         job.append(&open, lead, hidden.clone());
         // label/content between delimiters stays visible
         emit_normal(&mut job, span.open_end, span.close_start);
         // hidden closing delimiter
         let close: String = chars[span.close_start..span.close_end].iter().collect();
-        let lead = take_leading(&mut first_section);
+        let lead = take_leading(&mut first_section, leading);
         job.append(&close, lead, hidden.clone());
         pos = span.close_end;
     }
