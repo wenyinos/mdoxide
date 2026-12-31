@@ -238,7 +238,7 @@ pub(super) fn render_session_formatted_edit_text(
             egui::text::TextFormat {
                 font_id: FontId::new(font_size, font_family_clone.clone()),
                 color: text_color,
-                line_height: Some(font_size * crate::markdown::RENDER_LINE_HEIGHT_FACTOR),
+                line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
                 ..Default::default()
             },
         );
@@ -493,7 +493,7 @@ pub(super) fn render_session_plain_text_block(
             egui::text::TextFormat {
                 font_id: FontId::new(font_size, font_family_clone.clone()),
                 color: text_color,
-                line_height: Some(font_size * crate::markdown::RENDER_LINE_HEIGHT_FACTOR),
+                line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
                 ..Default::default()
             },
         );

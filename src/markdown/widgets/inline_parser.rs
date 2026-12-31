@@ -99,7 +99,7 @@ pub(crate) fn build_inline_markdown_layout_job(
             egui::text::TextFormat {
                 font_id: FontId::new(font_size, family),
                 color: text_color,
-                line_height: Some(font_size * crate::markdown::RENDER_LINE_HEIGHT_FACTOR),
+                line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
                 ..Default::default()
             },
         );
@@ -300,7 +300,7 @@ fn build_cell_layout_job_with_base_bold(
             egui::text::TextFormat {
                 font_id: FontId::new(font_size, family),
                 color: text_color,
-                line_height: Some(font_size * crate::markdown::RENDER_LINE_HEIGHT_FACTOR),
+                line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
                 ..Default::default()
             },
         );
@@ -410,7 +410,7 @@ fn append_link_span(
         font_id: FontId::new(font_size, family),
         color: link_color,
         underline: egui::Stroke::new(1.0, link_color),
-        line_height: Some(font_size * crate::markdown::RENDER_LINE_HEIGHT_FACTOR),
+        line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
         ..Default::default()
     };
     if italic {
@@ -460,7 +460,7 @@ fn parse_inline_markdown(
                     let mut fmt = egui::text::TextFormat {
                         font_id: FontId::new(font_size, family),
                         color: text_color,
-                        line_height: Some(font_size * crate::markdown::RENDER_LINE_HEIGHT_FACTOR),
+                        line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
                         ..Default::default()
                     };
                     if italic {
@@ -654,7 +654,7 @@ fn parse_inline_markdown(
                         font_id: FontId::new(font_size * 0.9, FontFamily::Monospace),
                         color: text_color,
                         background: code_bg,
-                        line_height: Some(font_size * crate::markdown::RENDER_LINE_HEIGHT_FACTOR),
+                        line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
                         ..Default::default()
                     },
                 );
@@ -738,7 +738,7 @@ fn flush_plain(
     let mut fmt = egui::text::TextFormat {
         font_id: FontId::new(font_size, family),
         color: text_color,
-        line_height: Some(font_size * crate::markdown::RENDER_LINE_HEIGHT_FACTOR),
+        line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
         ..Default::default()
     };
     if italic {

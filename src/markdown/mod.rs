@@ -37,11 +37,17 @@ pub(crate) fn markdown_accent_temp_id() -> eframe::egui::Id {
     eframe::egui::Id::new("__mdoxide_markdown_accent__")
 }
 
-/// Line-height multiplier for rendered-mode text and the raw markdown editor.
+/// Line-height multiplier for the raw markdown editor.
 ///
 /// egui's font-derived line height is roughly 1.2×, which reads as cramped for
 /// CJK prose; 1.6× matches MarkText's editor line height.
-pub(crate) const RENDER_LINE_HEIGHT_FACTOR: f32 = 1.6;
+pub(crate) const RAW_LINE_HEIGHT_FACTOR: f32 = 1.6;
+
+/// Line-height multiplier for rendered (V) mode text.
+///
+/// The rendered view uses a slightly looser rhythm than the raw editor so
+/// paragraphs, lists, tables and inline formulas stay readable.
+pub(crate) const RENDERED_LINE_HEIGHT_FACTOR: f32 = 1.8;
 
 mod ansi_render;
 pub mod cache;

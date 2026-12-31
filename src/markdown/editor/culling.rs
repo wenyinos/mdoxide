@@ -29,8 +29,9 @@ pub(super) const PARAGRAPH_TRAILING_SPACE_Y: f32 = 16.0;
 pub(super) const MAX_NEW_MEASUREMENTS_PER_FRAME: usize = 20;
 
 /// Baseline pixels-per-line used for heuristic height estimates when a block
-/// has never been rendered. Matches the 15 px body font at 1.6 line spacing.
-pub(super) const ESTIMATED_LINE_HEIGHT_PX: f32 = 24.0;
+/// has never been rendered. Matches the 15 px body font at rendered line spacing.
+pub(super) const ESTIMATED_LINE_HEIGHT_PX: f32 =
+    15.0 * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR;
 
 /// Cached block positions for the rendered view, stored in egui temp memory.
 /// Invalidated when content version, width, font size, or fold signature changes.

@@ -693,7 +693,7 @@ impl<'a> EditableTable<'a> {
         let _char_width = self.font_size * 0.6;
         let cell_h_pad = 10.0_f32;
         let cell_v_pad = 8.0_f32;
-        let line_height = self.font_size * crate::markdown::RENDER_LINE_HEIGHT_FACTOR;
+        let line_height = self.font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR;
 
         // Use the explicit max_width if provided, otherwise fall back to available
         let frame_h_margin = 4.0 * 2.0;
