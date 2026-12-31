@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 新增
+
+- **标题公式渲染**：含 `$...$` / `$$...$$` 的标题在 V（渲染）模式下按标题字色/粗体绘制公式图片；点击进入单行编辑显示原始 `$...$` 源码，失焦/切换后按 `#` 级别回写，折叠/锚点/`#` 标记不变。
+- **表格单元格公式渲染**：单元格内的 `$...$` / `$$...$$` 在 V 模式显示为公式图片。新增 `CellSpan` 解析与共用的折行测量/绘制/点击映射（`measure_math_cell` / `paint_math_cell` / `math_cell_raw_cursor_at_click`），列宽、行高与绘制一致；编辑态仍为原单元格 TextEdit，提交保持原始 `$...$`。
+
 ### 改进
 
 - **Clippy 基线告警清零**：修复全部 388 条 Clippy 输出（去重后 368 处告警，覆盖 100 个源文件与 Cargo.toml），包括 `field_reassign_with_default`、`unnecessary_to_owned`、`needless_borrow`、`collapsible_if`、`unnecessary_map_or`、`manual_strip`、`needless_range_loop`、`derivable_impls`、`if_same_then_else`、`type_complexity` 等；删除 `shaping.rs` 中未使用的 `ShaperData` 缓存与相关函数、`ansi_render::render_lines`、`single_instance::poll`、`terminal::pty::pid`、`TerminalPanelState::toggle`、`HtmlExportOptions::resolved_link_base` 等死代码；`embed-resource` 移入 `[target.'cfg(windows)'.build-dependencies]`。

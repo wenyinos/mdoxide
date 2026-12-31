@@ -40,7 +40,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Known limitations
 
-- Math inside table cells and headings still renders as source text
+- Math inside table cells and headings renders as formula images in Rendered view; inside a formula cell, other inline markdown (bold/italic/code/links) is shown as plain text
 - PDF v1: Mermaid blocks render as code blocks, images are placeholders, and bidi reordering is not applied
 - Preview text selection is per block; cross-block selection is not supported (use "Copy All" for the whole document)
 - macOS is not supported
