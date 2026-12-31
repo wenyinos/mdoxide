@@ -2,6 +2,21 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.9.7] - 2026-12-31
+
+### 修复
+
+- **V 模式公式渲染**：修复 `$...$` / `$$...$$` 在渲染视图中被当作纯文本、直接显示 LaTeX 源码的问题。根因是段落与列表项的 `has_inline_elements` / `has_inline_formatting` 判定遗漏了 `MarkdownNodeType::Math`，公式块因此走了纯文本编辑路径。现新增 `math_block` 显示/编辑控制器：含公式的段落与列表项改用 AST 内联渲染，行内公式按文本基线对齐，块级公式自动换行、居中并按阅读栏宽度缩放；点击公式段落进入编辑时仍显示原始 LaTeX，失焦后恢复公式图片。
+
+### 改进
+
+- **V 模式行距**：渲染视图正文行高由 1.6× 调整为 1.8×（默认 15px 字号下 24px → 27px/行），段落、列表、表格与公式段落统一使用 `RENDERED_LINE_HEIGHT_FACTOR`；R（源码）模式继续使用 1.6× 的 `RAW_LINE_HEIGHT_FACTOR`，不受影响。
+
+### 测试
+
+- 新增公式 AST 判定测试（行内/块级 Math 节点识别）与 `render_latex` 逻辑尺寸、基线元数据测试。
+- `cargo fmt` 与 `cargo check --all-targets` 通过；完整单元测试由 GitHub Actions `test-gate` 执行。
+
 ## [0.9.6] - 2026-12-23
 
 ### 修复

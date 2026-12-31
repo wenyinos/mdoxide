@@ -10,7 +10,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Status
 
-**v0.9.6 released.** Fixes the long-standing left-pinned reading column in Raw and Rendered views: both modes now center the content in the viewport, with gutters, fold markers, and scrollbars following the column. Introduces an adaptive `Auto` line width (70% of the viewport, clamped to 720–1200 px) as the default and migrates the old fixed 720 px default automatically. The split view's dark divider is removed and replaced with a 1 px guide shown only on hover/drag. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
+**v0.9.7 released.** Fixes LaTeX math rendering in the Rendered (V) view: `$...$` and `$$...$$` now render through RaTeX with baseline-aligned inline formulas, centred and width-scaled display formulas, and click-to-edit LaTeX source. Rendered body line height is now 1.8× (24→27 px at the default 15 px font), while Raw view keeps 1.6×. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
 
 ## What works today
 

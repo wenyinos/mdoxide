@@ -44,6 +44,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.9.7" date="2026-12-31" type="stable">
+      <description>
+        <p>Fixes LaTeX math rendering in the Rendered view: inline and display formulas now render through RaTeX with baseline alignment, centring and width scaling, plus click-to-edit source. Rendered body line height rises to 1.8x while Raw stays at 1.6x.</p>
+      </description>
+    </release>
     <release version="0.9.6" date="2026-12-23" type="stable">
       <description>
         <p>Restores centered reading columns in Raw and Rendered views, adds an adaptive line width (70% of the viewport, 720-1200 px) as the default, and removes the dark split-view divider.</p>
