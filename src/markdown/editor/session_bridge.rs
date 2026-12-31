@@ -224,20 +224,18 @@ pub(super) fn render_session_formatted_edit_text(
     };
 
     let font_family_clone = font_family.clone();
-    let leading_for_layout = leading;
+    let cursor_id = widget_id;
     let mut layouter = move |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
         let text = buf.as_str();
-        let mut job = egui::text::LayoutJob::default();
-        job.wrap.max_width = wrap_width;
-        job.append(
+        let cursor = current_cursor_char(ui, cursor_id);
+        let job = folded_inline_layout_job(
             text,
-            leading_for_layout,
-            egui::text::TextFormat {
-                font_id: FontId::new(font_size, font_family_clone.clone()),
-                color: text_color,
-                line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
-                ..Default::default()
-            },
+            cursor,
+            font_size,
+            font_family_clone.clone(),
+            text_color,
+            wrap_width,
+            leading,
         );
         ui.fonts_mut(|f| f.layout_job(job))
     };
