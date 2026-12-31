@@ -1088,6 +1088,7 @@ impl<'a> TreeViewer<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_array(
         &mut self,
         ui: &mut Ui,
@@ -1142,6 +1143,7 @@ impl<'a> TreeViewer<'a> {
         changed
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_object(
         &mut self,
         ui: &mut Ui,
