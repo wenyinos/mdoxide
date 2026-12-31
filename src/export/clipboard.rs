@@ -16,6 +16,7 @@ use arboard::Clipboard;
 
 /// Errors that can occur during clipboard operations.
 #[derive(Debug)]
+#[allow(clippy::enum_variant_names)]
 pub enum ClipboardError {
     /// Failed to access clipboard
     AccessError(String),

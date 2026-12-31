@@ -23,9 +23,8 @@ pub fn modifier_symbol() -> &'static str {
 pub(crate) fn char_index_to_line_col(text: &str, char_index: usize) -> (usize, usize) {
     let mut line = 0;
     let mut col = 0;
-    let mut current_index = 0;
 
-    for ch in text.chars() {
+    for (current_index, ch) in text.chars().enumerate() {
         if current_index >= char_index {
             break;
         }
@@ -35,7 +34,6 @@ pub(crate) fn char_index_to_line_col(text: &str, char_index: usize) -> (usize, u
         } else {
             col += 1;
         }
-        current_index += 1;
     }
 
     (line, col)

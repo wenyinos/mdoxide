@@ -12,7 +12,7 @@
 use crate::ui::phosphor_icons::{file_icon_for_path, phosphor_rich_text, FILE_TEXT, FOLDER, TRASH};
 use eframe::egui::{self, Color32, Key, RichText};
 use rust_i18n::t;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// State for an active file operation dialog.
 #[derive(Debug, Clone)]
@@ -102,7 +102,7 @@ impl FileOperationDialog {
 
     /// Show the dialog and return the result.
     pub fn show(&mut self, ctx: &egui::Context, is_dark: bool) -> FileOperationResult {
-        let result;
+        let mut result = FileOperationResult::None;
 
         // Colors
         let bg_color = if is_dark {
@@ -186,12 +186,13 @@ impl FileOperationDialog {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_create_dialog(
     ctx: &egui::Context,
     title: &str,
     icon: &str,
     label: &str,
-    parent_dir: &PathBuf,
+    parent_dir: &Path,
     name_input: &mut String,
     error_message: &mut Option<String>,
     just_opened: &mut bool,
@@ -307,9 +308,10 @@ fn show_create_dialog(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_rename_dialog(
     ctx: &egui::Context,
-    target_path: &PathBuf,
+    target_path: &Path,
     new_name_input: &mut String,
     error_message: &mut Option<String>,
     just_opened: &mut bool,
@@ -397,7 +399,7 @@ fn show_rename_dialog(
                             *error_message = Some(t!("dialog.file.exists_error").to_string());
                         } else {
                             result = FileOperationResult::Rename {
-                                old: target_path.clone(),
+                                old: target_path.to_path_buf(),
                                 new: new_path,
                             };
                         }
@@ -420,7 +422,7 @@ fn show_rename_dialog(
 
 fn show_delete_dialog(
     ctx: &egui::Context,
-    target_path: &PathBuf,
+    target_path: &Path,
     _is_dark: bool,
     bg_color: Color32,
     border_color: Color32,
@@ -500,7 +502,7 @@ fn show_delete_dialog(
                     .fill(Color32::from_rgb(200, 60, 60));
 
                     if ui.add(delete_button).clicked() {
-                        result = FileOperationResult::Delete(target_path.clone());
+                        result = FileOperationResult::Delete(target_path.to_path_buf());
                     }
 
                     ui.add_space(8.0);

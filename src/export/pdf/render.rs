@@ -883,6 +883,7 @@ impl<'a> Renderer<'a> {
         out
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn walk_inline<'b>(
         &self,
         node: &'b AstNode<'b>,
@@ -1202,6 +1203,7 @@ fn replay_op(surface: &mut Surface<'_>, fonts: &PdfFonts, op: &DrawOp) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_text_run(
     surface: &mut Surface<'_>,
     fonts: &PdfFonts,

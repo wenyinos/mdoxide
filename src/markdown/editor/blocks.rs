@@ -9,6 +9,7 @@ use super::*;
 
 /// Render a markdown node as an editable egui widget.
 /// (Legacy function for backward compatibility - without structural key handling)
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_node(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -495,6 +496,7 @@ pub(super) fn heading_raw_text(source: &str, line: usize) -> String {
 }
 
 /// Render a heading as an editable widget (session-backed; `structural` selects widget id path).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_heading(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -929,6 +931,7 @@ pub(super) fn callout_colors(
 }
 
 /// Render a paragraph as an editable widget.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_paragraph(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -1129,6 +1132,7 @@ pub(super) fn render_paragraph(
 ///
 /// This function detects mermaid code blocks and routes them to the specialized
 /// mermaid rendering widget for diagram visualization.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_code_block(
     ui: &mut Ui,
     source: &mut String,
@@ -1373,6 +1377,7 @@ pub(super) fn render_mermaid_block(
 }
 
 /// Render a block quote.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_blockquote(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -1438,6 +1443,7 @@ pub(super) fn render_blockquote(
 }
 
 /// Render a callout (GitHub-style admonition) in non-structural mode.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_callout(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -1565,6 +1571,7 @@ pub(super) fn render_callout(
 }
 
 /// Render a list (ordered or unordered).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_list(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -1694,6 +1701,7 @@ pub(super) fn extract_paragraph_content(
 }
 
 /// Render a single list item.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_list_item(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -2076,6 +2084,7 @@ pub(super) fn render_thematic_break(ui: &mut Ui, colors: &EditorColors) {
 }
 
 /// Render a table as an editable widget.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_table(
     ui: &mut Ui,
     node: &MarkdownNode,

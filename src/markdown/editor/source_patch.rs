@@ -37,9 +37,7 @@ pub(super) fn update_table_in_source(
         let mut new_lines: Vec<String> = Vec::new();
 
         // Lines before the table
-        for i in 0..(start_line - 1) {
-            new_lines.push(lines[i].to_string());
-        }
+        new_lines.extend(lines[..(start_line - 1)].iter().map(|l| l.to_string()));
 
         // The new table content
         for line in new_table.lines() {
@@ -47,9 +45,7 @@ pub(super) fn update_table_in_source(
         }
 
         // Lines after the table
-        for i in end_line..lines.len() {
-            new_lines.push(lines[i].to_string());
-        }
+        new_lines.extend(lines[end_line..].iter().map(|l| l.to_string()));
 
         let eol = crate::state::LineEnding::detect(source).as_str();
         *source = new_lines.join(eol);
@@ -367,9 +363,7 @@ pub(super) fn update_source_range(
         }
 
         // Lines after the range
-        for i in end_line..lines.len() {
-            new_lines.push(lines[i].to_string());
-        }
+        new_lines.extend(lines[end_line..].iter().map(|l| l.to_string()));
 
         let eol = crate::state::LineEnding::detect(source).as_str();
         *source = new_lines.join(eol);
@@ -389,9 +383,7 @@ pub(super) fn update_code_block(
         let mut new_lines: Vec<String> = Vec::new();
 
         // Lines before the code block
-        for i in 0..(start_line - 1) {
-            new_lines.push(lines[i].to_string());
-        }
+        new_lines.extend(lines[..(start_line - 1)].iter().map(|l| l.to_string()));
 
         // The code block
         new_lines.push(format!("```{}", language));
@@ -401,9 +393,7 @@ pub(super) fn update_code_block(
         new_lines.push("```".to_string());
 
         // Lines after the code block
-        for i in end_line..lines.len() {
-            new_lines.push(lines[i].to_string());
-        }
+        new_lines.extend(lines[end_line..].iter().map(|l| l.to_string()));
 
         let eol = crate::state::LineEnding::detect(source).as_str();
         *source = new_lines.join(eol);
@@ -412,6 +402,7 @@ pub(super) fn update_code_block(
 
 /// Update a link in the source markdown.
 /// Finds and replaces the old link syntax with the new text and URL.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_link_in_source(
     source: &mut String,
     start_line: usize,

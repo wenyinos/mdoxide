@@ -509,6 +509,7 @@ pub(super) fn add_display_block_context_menu(response: &Response, raw_text: &str
 ///
 /// # Returns
 /// The character index in `displayed_text` where the click occurred (0 to displayed_text.len())
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compute_displayed_cursor_index(
     ui: &Ui,
     displayed_text: &str,
@@ -668,6 +669,7 @@ fn paint_text_on_math_baseline(
 /// Render inline content (text, links, bold, italic, etc.) with proper formatting.
 ///
 /// `leading_indent` is the horizontal offset before the first inline node.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_inline_content(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -696,6 +698,7 @@ pub(super) fn render_inline_content(
 ///
 /// Headings pass `colors.heading` so inline formulas match the heading tint;
 /// paragraphs and list items keep `colors.text`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_inline_content_with_color(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -754,6 +757,7 @@ pub(super) fn render_inline_content_with_color(
 }
 
 /// Render a single inline node using `text_color` for text/formula runs.
+#[allow(clippy::too_many_arguments)]
 fn render_inline_node_with_color(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -823,6 +827,7 @@ fn render_inline_node_with_color(
 
 /// Render a single inline node (text, link, bold, italic, etc.).
 /// The `style` parameter accumulates formatting from parent nodes to handle nested emphasis.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_inline_node(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -1015,6 +1020,7 @@ pub(super) fn render_inline_node(
 
 /// Render a link as an editable widget with hover menu.
 /// Shows a settings icon on hover that opens a popup for editing text/URL.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_link(
     ui: &mut Ui,
     node: &MarkdownNode,
@@ -1260,6 +1266,7 @@ pub(super) fn wikilink_target_exists(
 
 /// Render inline content with accumulated text styles.
 /// This handles nested emphasis like ***bold italic*** by propagating styles through children.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_styled_inline(
     ui: &mut Ui,
     node: &MarkdownNode,

@@ -326,9 +326,7 @@ impl MDOxideApp {
             if close_response.clicked() || tab_response.middle_clicked() {
                 tab_to_close = Some(*tab_idx);
             }
-            if close_response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            } else if tab_response.hovered() {
+            if close_response.hovered() || tab_response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
 

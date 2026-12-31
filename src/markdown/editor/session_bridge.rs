@@ -202,6 +202,7 @@ pub(super) fn ensure_formatted_block_initialized(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_session_formatted_edit_text(
     ui: &mut Ui,
     block_ref: BlockRef,
@@ -383,6 +384,7 @@ pub(super) fn render_session_formatted_edit_text(
 /// Cursor mapping is displayed-position → raw-position so the caret lands where the
 /// user clicked even though the styled display elides the raw markdown markers
 /// (`**`, `_`, `` ` ``, `[…](url)`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn enter_formatted_edit_on_display_click(
     ui: &mut Ui,
     block_ref: BlockRef,
@@ -457,6 +459,7 @@ pub(super) fn enter_formatted_edit_on_display_click(
 }
 
 /// Session-backed multiline TextEdit for plain paragraphs and simple list items.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_session_plain_text_block(
     ui: &mut Ui,
     block_ref: BlockRef,

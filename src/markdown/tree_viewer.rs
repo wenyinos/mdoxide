@@ -1091,7 +1091,7 @@ impl<'a> TreeViewer<'a> {
     fn render_array(
         &mut self,
         ui: &mut Ui,
-        arr: &mut Vec<TreeNode>,
+        arr: &mut [TreeNode],
         path: &str,
         key: &str,
         colors: &TreeViewerColors,
@@ -1145,7 +1145,7 @@ impl<'a> TreeViewer<'a> {
     fn render_object(
         &mut self,
         ui: &mut Ui,
-        obj: &mut Vec<(String, TreeNode)>,
+        obj: &mut [(String, TreeNode)],
         path: &str,
         key: &str,
         colors: &TreeViewerColors,

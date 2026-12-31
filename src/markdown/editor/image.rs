@@ -284,6 +284,7 @@ pub(super) fn decode_image_on_worker(path: &Path) -> Result<(ColorImage, usize),
 /// Resolves the image path relative to the current document, loads and caches
 /// the texture in egui memory, and renders it scaled to fit the available width.
 /// Falls back to showing alt text with a placeholder icon on failure.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_image(
     ui: &mut Ui,
     node: &MarkdownNode,
