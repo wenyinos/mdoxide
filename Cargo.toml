@@ -167,7 +167,7 @@ Features include:
 - Session persistence and auto-save"""
 section = "editors"
 priority = "optional"
-depends = "$auto"
+depends = "$auto, libxkbcommon-x11-0"
 assets = [
     # Binary
     ["target/release/mdoxide", "usr/bin/mdoxide", "755"],

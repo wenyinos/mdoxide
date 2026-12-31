@@ -19,6 +19,8 @@ cargo install cargo-deb cargo-generate-rpm
 | `mdoxide-editor_*.deb` | 安装到 `/usr/bin/mdoxide`，附带桌面文件与图标 |
 | `mdoxide-editor-*.rpm` | 同上，RPM 元数据在 `Cargo.toml [package.metadata.generate-rpm]` |
 
+Linux 运行时依赖（DEB 由 `depends = "$auto, libxkbcommon-x11-0"` 声明，RPM 由 cargo-generate-rpm 记录自动依赖）：GTK3、X11/Wayland、fontconfig 与 `libxkbcommon-x11-0`（Wayland/X11 输入）。
+
 安装验证：
 
 ```bash
@@ -46,7 +48,7 @@ git tag v0.9.7 && git push origin v0.9.7
 流程：
 1. `version-check` 校验 tag（去掉 `v`）与 `Cargo.toml` 的 `version` 一致，不一致直接失败
 2. `test-gate` 在 Linux 执行 `cargo test --locked -- --test-threads=1`
-3. Ubuntu（x86_64 / aarch64）启用 `CARGO_PROFILE_RELEASE_STRIP=symbols` 构建 release，生成含 AppStream metainfo 的 DEB + RPM（`cargo deb --no-build --no-strip` 与 `cargo generate-rpm`）
+3. Ubuntu（x86_64 在 `ubuntu-22.04`，aarch64 在 `ubuntu-22.04-arm`，基线一致）启用 `CARGO_PROFILE_RELEASE_STRIP=symbols` 构建 release，生成含 AppStream metainfo 的 DEB + RPM（`cargo deb --no-build --no-strip` 与 `cargo generate-rpm`）
 4. Windows（x64 / arm64）构建 release，调用 makensis 生成安装包（版本取校验后的 `Cargo.toml` 版本）
 5. 发布前使用 `shopt -s nullglob` 断言 DEB/RPM 各恰好 2 个，并校验 DEB 的 `Version`、RPM 的 `%{VERSION}` 与 Windows 安装包文件名均等于该版本；随后生成 `checksums.txt` 并将全部产物作为 Release 附件上传
 
