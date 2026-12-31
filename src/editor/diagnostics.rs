@@ -5,6 +5,10 @@
 //! editor and Mermaid parser still rely on them for inline diagnostics.
 
 /// Diagnostic severity (mirrors the LSP spec values 1–4).
+///
+/// All variants are kept so callers can match the full severity range even
+/// though only `Warning` is currently produced (Mermaid validation).
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DiagnosticSeverity {
     Error = 1,
