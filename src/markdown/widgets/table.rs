@@ -1,6 +1,7 @@
 //! Editable markdown table widget and state.
 
 use super::inline_parser::{
+    cell_contains_math, math_cell_raw_cursor_at_click, measure_math_cell, paint_math_cell,
     serialize_inline_content, table_cell_layout_job, table_cell_raw_cursor_at_click,
 };
 use super::{WidgetColors, WidgetOutput};
@@ -721,6 +722,19 @@ impl<'a> EditableTable<'a> {
                         .enumerate()
                         .filter_map(|(ri, r)| r.get(ci).map(|c| (ri, c)))
                         .map(|(ri, c)| {
+                            if cell_contains_math(&c.text) {
+                                let (w, _) = measure_math_cell(
+                                    ui,
+                                    &c.text,
+                                    self.font_size,
+                                    &cell_editor_font,
+                                    egui::Color32::PLACEHOLDER,
+                                    colors.code_bg,
+                                    f32::INFINITY,
+                                    ri == 0,
+                                );
+                                return w;
+                            }
                             let job = table_cell_layout_job(
                                 &c.text,
                                 self.font_size,
@@ -817,6 +831,20 @@ impl<'a> EditableTable<'a> {
                         if let Some(cell) = row.get(ci) {
                             let cw = col_widths.get(ci).copied().unwrap_or(100.0);
                             let wrap_w = (cw - cell_h_pad * 2.0).max(20.0);
+                            if cell_contains_math(&cell.text) {
+                                let (_, h) = measure_math_cell(
+                                    ui,
+                                    &cell.text,
+                                    self.font_size,
+                                    &cell_editor_font,
+                                    egui::Color32::PLACEHOLDER,
+                                    colors.code_bg,
+                                    wrap_w,
+                                    ri == 0,
+                                );
+                                max_h = max_h.max(h);
+                                continue;
+                            }
                             let job = table_cell_layout_job(
                                 &cell.text,
                                 self.font_size,
@@ -1031,19 +1059,6 @@ impl<'a> EditableTable<'a> {
                                                 } else {
                                                     // DISPLAY MODE: show rich text with inline formatting
                                                     let display_bold = is_header;
-                                                    let job = table_cell_layout_job(
-                                                        &cell.text,
-                                                        self.font_size,
-                                                        &cell_editor_font,
-                                                        text_color,
-                                                        colors.code_bg,
-                                                        inner_w,
-                                                        display_bold,
-                                                    );
-                                                    let galley =
-                                                        ui.fonts_mut(|f| f.layout_job(job));
-                                                    // Full inner rect: empty cells need a non-zero hit
-                                                    // target (Label + empty galley was zero-sized).
                                                     let inner_h =
                                                         (row_h - cell_v_pad * 2.0).max(line_height);
                                                     let (_, response) = ui.allocate_exact_size(
@@ -1052,11 +1067,36 @@ impl<'a> EditableTable<'a> {
                                                     );
                                                     cell_click_targets
                                                         .push(((row_idx, col_idx), response.rect));
-                                                    ui.painter().galley(
-                                                        response.rect.min,
-                                                        galley,
-                                                        text_color,
-                                                    );
+                                                    if cell_contains_math(&cell.text) {
+                                                        paint_math_cell(
+                                                            ui,
+                                                            response.rect,
+                                                            &cell.text,
+                                                            self.font_size,
+                                                            &cell_editor_font,
+                                                            text_color,
+                                                            colors.code_bg,
+                                                            inner_w,
+                                                            display_bold,
+                                                        );
+                                                    } else {
+                                                        let job = table_cell_layout_job(
+                                                            &cell.text,
+                                                            self.font_size,
+                                                            &cell_editor_font,
+                                                            text_color,
+                                                            colors.code_bg,
+                                                            inner_w,
+                                                            display_bold,
+                                                        );
+                                                        let galley =
+                                                            ui.fonts_mut(|f| f.layout_job(job));
+                                                        ui.painter().galley(
+                                                            response.rect.min,
+                                                            galley,
+                                                            text_color,
+                                                        );
+                                                    }
 
                                                     // When a TextEdit already has focus, egui often
                                                     // uses the first click only to defocus it;
@@ -1082,18 +1122,31 @@ impl<'a> EditableTable<'a> {
                                                             .ctx()
                                                             .input(|i| i.pointer.interact_pos())
                                                             .map(|click_pos| {
-                                                                table_cell_raw_cursor_at_click(
-                                                                    ui,
-                                                                    click_pos,
-                                                                    response.rect,
-                                                                    &cell.text,
-                                                                    self.font_size,
-                                                                    &cell_editor_font,
-                                                                    text_color,
-                                                                    colors.code_bg,
-                                                                    inner_w,
-                                                                    display_bold,
-                                                                )
+                                                                if cell_contains_math(&cell.text) {
+                                                                    math_cell_raw_cursor_at_click(
+                                                                        ui,
+                                                                        click_pos,
+                                                                        response.rect,
+                                                                        &cell.text,
+                                                                        self.font_size,
+                                                                        &cell_editor_font,
+                                                                        inner_w,
+                                                                        display_bold,
+                                                                    )
+                                                                } else {
+                                                                    table_cell_raw_cursor_at_click(
+                                                                        ui,
+                                                                        click_pos,
+                                                                        response.rect,
+                                                                        &cell.text,
+                                                                        self.font_size,
+                                                                        &cell_editor_font,
+                                                                        text_color,
+                                                                        colors.code_bg,
+                                                                        inner_w,
+                                                                        display_bold,
+                                                                    )
+                                                                }
                                                             });
                                                         request_table_cell_focus(
                                                             &mut edit_state,
@@ -1206,18 +1259,31 @@ impl<'a> EditableTable<'a> {
                                     let cursor_char =
                                         self.data.rows.get(row).and_then(|r| r.get(col)).map(
                                             |cell| {
-                                                table_cell_raw_cursor_at_click(
-                                                    ui,
-                                                    pos,
-                                                    *cell_rect,
-                                                    &cell.text,
-                                                    self.font_size,
-                                                    &ef,
-                                                    text_color,
-                                                    colors.code_bg,
-                                                    inner_w,
-                                                    row == 0,
-                                                )
+                                                if cell_contains_math(&cell.text) {
+                                                    math_cell_raw_cursor_at_click(
+                                                        ui,
+                                                        pos,
+                                                        *cell_rect,
+                                                        &cell.text,
+                                                        self.font_size,
+                                                        &ef,
+                                                        inner_w,
+                                                        row == 0,
+                                                    )
+                                                } else {
+                                                    table_cell_raw_cursor_at_click(
+                                                        ui,
+                                                        pos,
+                                                        *cell_rect,
+                                                        &cell.text,
+                                                        self.font_size,
+                                                        &ef,
+                                                        text_color,
+                                                        colors.code_bg,
+                                                        inner_w,
+                                                        row == 0,
+                                                    )
+                                                }
                                             },
                                         );
                                     request_table_cell_focus(

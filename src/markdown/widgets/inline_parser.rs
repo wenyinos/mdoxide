@@ -63,8 +63,541 @@ fn serialize_inline_node(node: &MarkdownNode) -> String {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Inline Markdown → LayoutJob (for table cell rich-text display)
+// Math-aware table cell layout
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// One segment of raw table-cell text split into plain runs and math spans.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CellSpanKind {
+    /// Literal text (displayed through the inline markdown parser).
+    Text,
+    /// Formula between `$...$` (inline) or `$$...$$` (display-math delimiters).
+    Math { latex: String, display: bool },
+}
+
+/// A raw-text span and its classification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct CellSpan {
+    /// Inclusive start char index into the raw cell text.
+    pub raw_start: usize,
+    /// Exclusive end char index into the raw cell text.
+    pub raw_end: usize,
+    pub kind: CellSpanKind,
+}
+
+/// Whether the raw table-cell text contains at least one math span.
+pub(super) fn cell_contains_math(raw: &str) -> bool {
+    parse_cell_spans(raw)
+        .iter()
+        .any(|span| matches!(span.kind, CellSpanKind::Math { .. }))
+}
+
+/// Split raw table-cell markdown into text and math spans.
+///
+/// Rules:
+/// - `$$...$$` is parsed first (display delimiters; rendered inline within the cell).
+/// - `$...$` requires a non-empty body; an escaped `\$` is literal.
+/// - An unclosed `$` is consumed as plain text.
+pub(super) fn parse_cell_spans(raw: &str) -> Vec<CellSpan> {
+    let chars: Vec<char> = raw.chars().collect();
+    let len = chars.len();
+    let mut spans: Vec<CellSpan> = Vec::new();
+    let mut text_start = 0usize;
+    let mut i = 0usize;
+    while i < len {
+        if chars[i] == '\\' && i + 1 < len {
+            i += 2;
+            continue;
+        }
+        if chars[i] != '$' {
+            i += 1;
+            continue;
+        }
+        let is_double = i + 1 < len && chars[i + 1] == '$';
+        let delim = if is_double { 2 } else { 1 };
+        let body_start = i + delim;
+        let mut found_close: Option<(usize, usize)> = None;
+        let mut j = body_start;
+        while j < len {
+            if chars[j] == '\\' && j + 1 < len {
+                j += 2;
+                continue;
+            }
+            if chars[j] == '$' {
+                let next_is_dollar = j + 1 < len && chars[j + 1] == '$';
+                if is_double && next_is_dollar {
+                    found_close = Some((j, 2));
+                    break;
+                }
+                if !is_double && !next_is_dollar {
+                    found_close = Some((j, 1));
+                    break;
+                }
+            }
+            j += 1;
+        }
+        let Some((close_pos, close_delim)) = found_close else {
+            // Unclosed delimiter: treat literally.
+            i += delim;
+            continue;
+        };
+        let latex: String = chars[body_start..close_pos].iter().collect();
+        if close_pos <= body_start || latex.trim().is_empty() {
+            i = close_pos + close_delim;
+            continue;
+        }
+        if text_start < i {
+            spans.push(CellSpan {
+                raw_start: text_start,
+                raw_end: i,
+                kind: CellSpanKind::Text,
+            });
+        }
+        spans.push(CellSpan {
+            raw_start: i,
+            raw_end: close_pos + close_delim,
+            kind: CellSpanKind::Math {
+                latex: latex.trim().to_string(),
+                display: is_double,
+            },
+        });
+        i = close_pos + close_delim;
+        text_start = i;
+    }
+    if text_start < len {
+        spans.push(CellSpan {
+            raw_start: text_start,
+            raw_end: len,
+            kind: CellSpanKind::Text,
+        });
+    }
+    spans
+}
+
+/// One laid-out run inside a formula-aware table cell.
+#[derive(Debug, Clone)]
+enum CellLayoutItem {
+    /// Plain text chunk positioned at `raw_start`, covering `chars` source chars.
+    Text {
+        text: String,
+        width: f32,
+        ascent: f32,
+        raw_start: usize,
+        chars: usize,
+    },
+    /// Formula texture (or fallback text) covering `raw_chars` source chars.
+    Math {
+        latex: String,
+        display: bool,
+        width: f32,
+        ascent: f32,
+        raw_start: usize,
+        raw_chars: usize,
+    },
+}
+
+/// A wrapped row in a formula-aware table cell.
+#[derive(Debug, Clone)]
+struct CellLayoutRow {
+    items: Vec<CellLayoutItem>,
+    width: f32,
+    height: f32,
+    max_ascent: f32,
+}
+
+struct CellLayoutInput<'a> {
+    raw: &'a str,
+    font_size: f32,
+    editor_font: &'a EditorFont,
+    text_color: Color32,
+    code_bg: Color32,
+    bold: bool,
+    wrap_width: f32,
+}
+
+fn text_metrics(ui: &Ui, job: egui::text::LayoutJob) -> (f32, f32, f32) {
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let width = galley.size().x.max(0.0);
+    let height = galley.size().y.max(1.0);
+    let ascent = galley
+        .rows
+        .first()
+        .and_then(|r| r.glyphs.first().map(|g| g.pos.y))
+        .unwrap_or(height * 0.8);
+    (width, height, ascent)
+}
+
+fn layout_math_cell(ui: &Ui, input: &CellLayoutInput<'_>) -> Vec<CellLayoutRow> {
+    let spans = parse_cell_spans(input.raw);
+    let base_line_h = input.font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR;
+    let wrap_w = input.wrap_width.max(1.0);
+    let mut rows: Vec<CellLayoutRow> = Vec::new();
+    let mut cur = CellLayoutRow {
+        items: Vec::new(),
+        width: 0.0,
+        height: 0.0,
+        max_ascent: 0.0,
+    };
+
+    let flush = |rows: &mut Vec<CellLayoutRow>, cur: &mut CellLayoutRow| {
+        if !cur.items.is_empty() {
+            rows.push(std::mem::replace(
+                cur,
+                CellLayoutRow {
+                    items: Vec::new(),
+                    width: 0.0,
+                    height: 0.0,
+                    max_ascent: 0.0,
+                },
+            ));
+            cur.width = 0.0;
+            cur.height = 0.0;
+            cur.max_ascent = 0.0;
+        }
+    };
+
+    for span in &spans {
+        match &span.kind {
+            CellSpanKind::Math { latex, display } => {
+                let image = crate::markdown::math_widget::math_image(
+                    ui,
+                    latex,
+                    input.font_size,
+                    input.text_color,
+                );
+                let (w, h, ascent) = match &image {
+                    Some(img) => (
+                        img.width.max(1.0),
+                        img.height.max(1.0),
+                        img.baseline_from_top.max(1.0),
+                    ),
+                    None => {
+                        let fallback = if *display {
+                            format!("$${latex}$$")
+                        } else {
+                            format!("${latex}$")
+                        };
+                        let job = table_cell_layout_job(
+                            &fallback,
+                            input.font_size,
+                            input.editor_font,
+                            input.text_color,
+                            input.code_bg,
+                            f32::INFINITY,
+                            input.bold,
+                        );
+                        let (w, h, a) = text_metrics(ui, job);
+                        (w, h.max(base_line_h), a)
+                    }
+                };
+                if !cur.items.is_empty() && cur.width + w > wrap_w + 0.5 {
+                    flush(&mut rows, &mut cur);
+                }
+                cur.width += w;
+                cur.height = cur.height.max(h);
+                cur.max_ascent = cur.max_ascent.max(ascent);
+                cur.items.push(CellLayoutItem::Math {
+                    latex: latex.clone(),
+                    display: *display,
+                    width: w,
+                    ascent,
+                    raw_start: span.raw_start,
+                    raw_chars: span.raw_end.saturating_sub(span.raw_start),
+                });
+            }
+            CellSpanKind::Text => {
+                let chars: Vec<char> = input.raw.chars().collect();
+                let ok = span.raw_end <= chars.len();
+                if !ok {
+                    continue;
+                }
+                let text_chars: Vec<char> = chars[span.raw_start..span.raw_end].to_vec();
+                let mut pos = 0usize;
+                while pos < text_chars.len() {
+                    // Chunk = run up to (and including) next whitespace, or one char
+                    // when wrapping is needed. This mirrors break_anywhere behavior
+                    // while letting natural word groups stay together.
+                    let mut end = pos + 1;
+                    while end < text_chars.len() && !text_chars[end - 1].is_whitespace() {
+                        end += 1;
+                    }
+                    let chunk: String = text_chars[pos..end].iter().collect();
+                    let job = table_cell_layout_job(
+                        &chunk,
+                        input.font_size,
+                        input.editor_font,
+                        input.text_color,
+                        input.code_bg,
+                        f32::INFINITY,
+                        input.bold,
+                    );
+                    let (w, h, ascent) = text_metrics(ui, job);
+                    if !cur.items.is_empty() && cur.width + w > wrap_w + 0.5 {
+                        flush(&mut rows, &mut cur);
+                    }
+                    // A single chunk wider than the row: split into per-character
+                    // chunks so long unbroken tokens still wrap like break_anywhere.
+                    if w > wrap_w && chunk.chars().count() > 1 {
+                        for (idx, ch) in text_chars[pos..end].iter().enumerate() {
+                            let single = ch.to_string();
+                            let job = table_cell_layout_job(
+                                &single,
+                                input.font_size,
+                                input.editor_font,
+                                input.text_color,
+                                input.code_bg,
+                                f32::INFINITY,
+                                input.bold,
+                            );
+                            let (sw, sh, sa) = text_metrics(ui, job);
+                            if !cur.items.is_empty() && cur.width + sw > wrap_w + 0.5 {
+                                flush(&mut rows, &mut cur);
+                            }
+                            cur.width += sw;
+                            cur.height = cur.height.max(sh);
+                            cur.max_ascent = cur.max_ascent.max(sa);
+                            cur.items.push(CellLayoutItem::Text {
+                                text: single,
+                                width: sw,
+                                ascent: sa,
+                                raw_start: span.raw_start + pos + idx,
+                                chars: 1,
+                            });
+                        }
+                        pos = end;
+                        continue;
+                    }
+                    let chars_len = end - pos;
+                    cur.width += w;
+                    cur.height = cur.height.max(h);
+                    cur.max_ascent = cur.max_ascent.max(ascent);
+                    cur.items.push(CellLayoutItem::Text {
+                        text: chunk,
+                        width: w,
+                        ascent,
+                        raw_start: span.raw_start + pos,
+                        chars: chars_len,
+                    });
+                    pos = end;
+                }
+            }
+        }
+    }
+    flush(&mut rows, &mut cur);
+    if rows.is_empty() {
+        rows.push(CellLayoutRow {
+            items: Vec::new(),
+            width: 0.0,
+            height: base_line_h,
+            max_ascent: base_line_h * 0.8,
+        });
+    }
+    rows
+}
+
+/// Measure a formula-containing table cell at `wrap_width` -> `(width, height)`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn measure_math_cell(
+    ui: &Ui,
+    raw: &str,
+    font_size: f32,
+    editor_font: &EditorFont,
+    text_color: Color32,
+    code_bg: Color32,
+    wrap_width: f32,
+    bold: bool,
+) -> (f32, f32) {
+    let input = CellLayoutInput {
+        raw,
+        font_size,
+        editor_font,
+        text_color,
+        code_bg,
+        bold,
+        wrap_width,
+    };
+    let rows = layout_math_cell(ui, &input);
+    let width = rows.iter().map(|r| r.width).fold(0.0_f32, f32::max);
+    let fallback_line = font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR;
+    let height = rows
+        .iter()
+        .map(|r| r.height)
+        .sum::<f32>()
+        .max(fallback_line);
+    (width, height)
+}
+
+/// Paint a formula-containing table cell inside `cell_rect` (clipped).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_math_cell(
+    ui: &mut Ui,
+    cell_rect: egui::Rect,
+    raw: &str,
+    font_size: f32,
+    editor_font: &EditorFont,
+    text_color: Color32,
+    code_bg: Color32,
+    wrap_width: f32,
+    bold: bool,
+) {
+    let input = CellLayoutInput {
+        raw,
+        font_size,
+        editor_font,
+        text_color,
+        code_bg,
+        bold,
+        wrap_width,
+    };
+    let rows = layout_math_cell(ui, &input);
+    let base_line_h = font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR;
+    let clip = ui.painter().with_clip_rect(cell_rect);
+    let mut y = cell_rect.min.y;
+    for row in &rows {
+        let row_ascent = row.max_ascent.max(base_line_h * 0.8);
+        let mut x = cell_rect.min.x;
+        for item in &row.items {
+            match item {
+                CellLayoutItem::Math {
+                    latex,
+                    display,
+                    width,
+                    ascent,
+                    ..
+                } => {
+                    if let Some(image) =
+                        crate::markdown::math_widget::math_image(ui, latex, font_size, text_color)
+                    {
+                        let pad = (row_ascent - ascent).max(0.0);
+                        let rect = egui::Rect::from_min_size(
+                            egui::pos2(x, y + pad),
+                            egui::vec2(image.width.max(1.0), image.height.max(1.0)),
+                        );
+                        clip.image(
+                            image.texture.id(),
+                            rect,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        let fallback = if *display {
+                            format!("$${latex}$$")
+                        } else {
+                            format!("${latex}$")
+                        };
+                        let job = table_cell_layout_job(
+                            &fallback,
+                            font_size,
+                            editor_font,
+                            text_color,
+                            code_bg,
+                            f32::INFINITY,
+                            bold,
+                        );
+                        let galley = ui.fonts_mut(|f| f.layout_job(job));
+                        let pad = (row_ascent - ascent).max(0.0);
+                        clip.galley(egui::pos2(x, y + pad), galley, text_color);
+                    }
+                    x += *width;
+                }
+                CellLayoutItem::Text {
+                    text,
+                    width,
+                    ascent,
+                    ..
+                } => {
+                    let job = table_cell_layout_job(
+                        text,
+                        font_size,
+                        editor_font,
+                        text_color,
+                        code_bg,
+                        f32::INFINITY,
+                        bold,
+                    );
+                    let galley = ui.fonts_mut(|f| f.layout_job(job));
+                    let pad = (row_ascent - ascent).max(0.0);
+                    clip.galley(egui::pos2(x, y + pad), galley, text_color);
+                    x += *width;
+                }
+            }
+        }
+        y += row.height;
+        if y >= cell_rect.max.y {
+            break;
+        }
+    }
+}
+
+/// Map a display-mode click in a formula-containing cell to a raw char index.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn math_cell_raw_cursor_at_click(
+    ui: &Ui,
+    click_pos: egui::Pos2,
+    cell_rect: egui::Rect,
+    raw: &str,
+    font_size: f32,
+    editor_font: &EditorFont,
+    inner_w: f32,
+    bold: bool,
+) -> usize {
+    if raw.is_empty() {
+        return 0;
+    }
+    let input = CellLayoutInput {
+        raw,
+        font_size,
+        editor_font,
+        text_color: Color32::PLACEHOLDER,
+        code_bg: Color32::PLACEHOLDER,
+        bold,
+        wrap_width: inner_w,
+    };
+    let rows = layout_math_cell(ui, &input);
+    let local_y = (click_pos.y - cell_rect.min.y).max(0.0);
+    let local_x = (click_pos.x - cell_rect.min.x).max(0.0);
+    let mut y = 0.0_f32;
+    let mut row_idx = rows.len().saturating_sub(1);
+    for (idx, row) in rows.iter().enumerate() {
+        let row_h = row.height.max(1.0);
+        if local_y < y + row_h {
+            row_idx = idx;
+            break;
+        }
+        y += row_h;
+    }
+    let row = &rows[row_idx];
+    let mut x = 0.0_f32;
+    let mut last_end = 0usize;
+    for item in &row.items {
+        let (w, raw_start, chars) = match item {
+            CellLayoutItem::Math {
+                width,
+                raw_start,
+                raw_chars,
+                ..
+            } => (*width, *raw_start, *raw_chars),
+            CellLayoutItem::Text {
+                width,
+                raw_start,
+                chars,
+                ..
+            } => (*width, *raw_start, *chars),
+        };
+        if local_x < x + w + 0.5 {
+            let frac = if w > 0.5 {
+                ((local_x - x) / w).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let offset = (frac * chars as f32).round() as usize;
+            return (raw_start + offset.min(chars)).min(raw.chars().count());
+        }
+        x += w;
+        last_end = raw_start + chars;
+    }
+    last_end.min(raw.chars().count())
+}
 
 /// Build an egui `LayoutJob` that renders inline markdown formatting
 /// (bold, italic, strikethrough, inline code) from raw markdown text.
@@ -925,6 +1458,45 @@ mod tests {
     // ─────────────────────────────────────────────────────────────────────────
     // Code Block Tests
     // ─────────────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn test_parse_cell_spans_math_and_text() {
+        let spans = parse_cell_spans(r"Area $x^2$ and $$\frac{a}{b}$$ end");
+        assert_eq!(spans.len(), 5);
+        assert_eq!(spans[0].kind, CellSpanKind::Text);
+        assert_eq!(spans[1].raw_start, 5);
+        assert_eq!(spans[1].raw_end, 10);
+        assert_eq!(
+            spans[1].kind,
+            CellSpanKind::Math {
+                latex: "x^2".to_string(),
+                display: false
+            }
+        );
+        assert_eq!(
+            spans[3].kind,
+            CellSpanKind::Math {
+                latex: r"\frac{a}{b}".to_string(),
+                display: true
+            }
+        );
+    }
+
+    #[test]
+    fn test_parse_cell_spans_handles_unclosed_and_escaped() {
+        assert!(parse_cell_spans("plain text")
+            .iter()
+            .all(|s| s.kind == CellSpanKind::Text));
+        assert!(!cell_contains_math(r"price \$5"));
+        assert!(!cell_contains_math("unclosed $x"));
+        assert!(cell_contains_math("$x$"));
+        let spans = parse_cell_spans("$a$ b $c$");
+        let math_count = spans
+            .iter()
+            .filter(|s| matches!(s.kind, CellSpanKind::Math { .. }))
+            .count();
+        assert_eq!(math_count, 2);
+    }
 
     #[test]
     fn test_map_displayed_to_raw_skips_inline_html_tags() {
