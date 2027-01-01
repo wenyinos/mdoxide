@@ -2,6 +2,34 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.9.9] - 2027-01-01
+
+### 修复
+
+- **P0 中文编辑闪退**：V（渲染）模式编辑中文段落后点击空白或切换块时，`block_source_slice` 可能使用渲染前的旧字节偏移切已被块提交改写的 `self.content`，触发 UTF-8 char boundary panic；Release 的 `panic = "abort"` 又会让整个进程直接退出。现在 `block_source_slice` 统一钳制偏移并用 `str::get` 安全切片，编辑器在帧首保存 `frame_source` 快照供选区、搜索高亮和高度缓存切片共用，帧内检测到内容提交时清空过期选区视图。
+- **跨块复制无效**：`egui-winit` 对 `Ctrl/Cmd+C` 只产生 `egui::Event::Copy` 并提前返回，原 `Key::C` 分支是死代码；改为在存在跨块选区时消费 `Event::Copy` 并复制，避免抢占普通 `TextEdit` 的原生复制。
+- **表格公式丢失**：`serialize_inline_node` 增加 `Math` 分支，保留 `$...$` / `$$...$$` 定界符，表格单元格公式重新进入测量与渲染分支。
+- **预览转义错误**：`parse_inline_markdown` 增加 CommonMark 反斜杠转义处理，闭合定界符查找跳过转义字符，`map_displayed_to_raw` 同步跳过 `\` + 标点对，修复 `\*不是斜体\*` 显示为 `\` + 斜体 + `\` 的问题。
+- **特殊标签页英文标题**：`SpecialTabKind::title()` 改走 i18n，新增 5 种语言的 `welcome.title` 键。
+- **CLI 空白标签残留**：打开 CLI 文件前统一清理空未命名占位标签；若所有路径打开失败则保留一个空白标签。
+- **Linux 内存日志恒为 0**：读取 `/proc/self/status` 的 `VmRSS` / `VmData` 并安全回退。
+
+### 变更
+
+- **跨块选区与行内标记折叠暂设为实验性默认关闭**：当前选区几何基于源码字符比例，无法贴合渲染字形；行内标记折叠尚未保留粗体/斜体/链接样式。v0.9.9 恢复标准 `TextEdit` layouter，待 Galley 几何与 comrak AST 富样式重写完成后再默认开启。
+- **Release 恢复 unwind**：移除 `[profile.release]` 的 `panic = "abort"`，让 Mermaid/字体加载处的 `catch_unwind` 和崩溃恢复重新有效。
+
+### 工程与文档
+
+- 修复 6 个源文件中的 CP437 乱码注释/日志文本（`ΓöÇ`、`ΓòÉ`、`ΓåÆ` 等）。
+- README 明确 HTML 导出仅 Flowchart 内嵌 SVG；`docs/building.md` 说明 CI 通过 `CARGO_PROFILE_RELEASE_STRIP=symbols` 剥离、本地默认不 strip。
+- `zbus` 升级到 5.19.3，修复 `RUSTSEC-2026-0752`（D-Bus 死锁，medium）。
+
+### 测试
+
+- 新增 `block_source_slice` UTF-8 非边界/越界回归测试、`egui::Event::Copy` 无头测试、真实 Markdown → `TableData::from_node` → 公式 span 链路测试、预览转义测试、CLI 标签清理测试和 Linux RSS 测试。
+- 全量测试与 Clippy 由 GitHub Actions Linux/Windows 流水线执行。
+
 ## [0.9.8] - 2026-12-31
 
 ### 移除

@@ -10,7 +10,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Status
 
-**v0.9.8 released.** Adds cross-block drag selection in the Rendered view, inline-marker folding in formatted paragraph editing, math rendering inside headings and table cells, removal of the unfinished LSP client, refreshed dependencies with `cargo audit` in CI, and a `-D warnings` Clippy gate with the baseline cleared. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
+**v0.9.9 released.** Stabilizes the rendered editor: fixes a UTF-8 panic when editing Chinese blocks, restores `Ctrl/Cmd+C` cross-block copy and table-cell math rendering, disables the unfinished cross-block selection and inline-marker folding by default, and adds localization, CLI tab-cleanup and Linux memory diagnostics fixes. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
 
 ## What works today
 
