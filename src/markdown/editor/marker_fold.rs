@@ -9,7 +9,7 @@
 //! stay untouched); the layouter paints hidden markers with a transparent
 //! near-zero-size `TextFormat` so they consume virtually no width.
 
-use eframe::egui::{self, Color32, FontFamily, FontId, Ui};
+use eframe::egui::{self, Color32, FontFamily, FontId};
 
 /// Character range of a paired inline span's delimiters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,13 +229,6 @@ pub fn folded_inline_layout_job(
     }
     emit_normal(&mut job, pos, n);
     job
-}
-
-/// Read the primary caret char index for `widget_id` from egui persisted state.
-pub fn current_cursor_char(ui: &Ui, widget_id: egui::Id) -> Option<usize> {
-    egui::text_edit::TextEditState::load(ui.ctx(), widget_id)
-        .and_then(|state| state.cursor.char_range())
-        .map(|range| range.primary.index)
 }
 
 #[cfg(test)]

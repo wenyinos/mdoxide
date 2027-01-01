@@ -288,7 +288,7 @@ mod tests {
         let ctx = eframe::egui::Context::default();
         let mut raw = eframe::egui::RawInput::default();
         raw.events.push(eframe::egui::Event::Copy);
-        let output = ctx.run(raw, |ctx| {
+        let output = ctx.run_ui(raw, |ctx| {
             let has_selection = true;
             let copy_requested = ctx.input_mut(|i| {
                 let found = i

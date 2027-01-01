@@ -212,7 +212,7 @@ pub(super) fn render_session_formatted_edit_text(
     font_size: f32,
     font_family: egui::FontFamily,
     text_color: egui::Color32,
-    leading: f32,
+    _leading: f32,
     editor_font: &EditorFont,
     strip_newlines: bool,
 ) -> (bool, Option<(usize, usize)>) {
@@ -221,23 +221,6 @@ pub(super) fn render_session_formatted_edit_text(
     let ctx = ui.ctx().clone();
     let mut commit_block = |block: BlockRef, state: &rendered_session::BlockEditState| {
         commit_session_block(&ctx, block, state, source, edit_state);
-    };
-
-    let font_family_clone = font_family.clone();
-    let cursor_id = widget_id;
-    let mut layouter = move |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
-        let text = buf.as_str();
-        let cursor = current_cursor_char(ui, cursor_id);
-        let job = folded_inline_layout_job(
-            text,
-            cursor,
-            font_size,
-            font_family_clone.clone(),
-            text_color,
-            wrap_width,
-            leading,
-        );
-        ui.fonts_mut(|f| f.layout_job(job))
     };
 
     let mut output = {
@@ -256,7 +239,6 @@ pub(super) fn render_session_formatted_edit_text(
             .margin(egui::vec2(0.0, 0.0))
             .desired_width(ui.available_width())
             .desired_rows(1)
-            .layouter(&mut layouter)
             .show(ui)
     };
 

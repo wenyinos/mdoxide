@@ -710,6 +710,20 @@ pub(crate) fn map_displayed_to_raw(displayed_idx: usize, raw_text: &str) -> usiz
     while raw_pos < chars.len() {
         let remaining: String = chars[raw_pos..].iter().collect();
 
+        // A backslash-escaped ASCII punctuation character renders as one visible
+        // character, while occupying two raw characters.
+        if chars[raw_pos] == '\\'
+            && raw_pos + 1 < chars.len()
+            && chars[raw_pos + 1].is_ascii_punctuation()
+        {
+            if displayed_pos >= displayed_idx {
+                return raw_pos + 1;
+            }
+            raw_pos += 2;
+            displayed_pos += 1;
+            continue;
+        }
+
         if chars[raw_pos] == '<' {
             if let Some((consumed, is_break)) = inline_html_tag(&remaining) {
                 if is_break {
@@ -984,6 +998,40 @@ fn parse_inline_markdown(
     let mut plain_start = 0;
 
     while i < len {
+        // CommonMark backslash escapes: `\*` displays a literal `*` and must not
+        // participate in delimiter matching.
+        if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1].is_ascii_punctuation() {
+            flush_plain(
+                text,
+                plain_start,
+                i,
+                job,
+                bold,
+                italic,
+                strike,
+                font_size,
+                editor_font,
+                text_color,
+            );
+            let family = get_rendered_styled_font_family(bold, italic, editor_font);
+            let mut fmt = egui::text::TextFormat {
+                font_id: FontId::new(font_size, family),
+                color: text_color,
+                line_height: Some(font_size * crate::markdown::RENDERED_LINE_HEIGHT_FACTOR),
+                ..Default::default()
+            };
+            if italic {
+                fmt.italics = true;
+            }
+            if strike {
+                fmt.strikethrough = egui::Stroke::new(1.0, text_color);
+            }
+            job.append(&text[i + 1..i + 2], 0.0, fmt);
+            i += 2;
+            plain_start = i;
+            continue;
+        }
+
         if bytes[i] == b'<' {
             if let Some((consumed, is_break)) = inline_html_tag(&text[i..]) {
                 flush_plain(
@@ -1294,18 +1342,42 @@ fn flush_plain(
     job.append(slice, 0.0, fmt);
 }
 
+/// True when the byte at `index` is preceded by an odd number of backslashes.
+fn is_escaped(text: &str, index: usize) -> bool {
+    let bytes = text.as_bytes();
+    let mut backslashes = 0;
+    let mut i = index;
+    while i > 0 && bytes[i - 1] == b'\\' {
+        backslashes += 1;
+        i -= 1;
+    }
+    backslashes % 2 == 1
+}
+
 /// Find the position of a closing delimiter in `text`, returning the byte offset
 /// of the start of the delimiter (i.e., the length of content before it).
 fn find_closing_delimiter(text: &str, delimiter: &str) -> Option<usize> {
-    text.find(delimiter)
+    let bytes = text.as_bytes();
+    let needle = delimiter.as_bytes();
+    if needle.is_empty() {
+        return None;
+    }
+    let mut i = 0;
+    while i + needle.len() <= bytes.len() {
+        if &bytes[i..i + needle.len()] == needle && !is_escaped(text, i) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
-/// Find a closing single `*` that is not part of `**`.
+/// Find a closing single `*` that is not part of `**` and is not escaped.
 fn find_closing_single_star(text: &str) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'*' {
+        if bytes[i] == b'*' && !is_escaped(text, i) {
             if i + 1 < bytes.len() && bytes[i + 1] == b'*' {
                 i += 2; // skip **
             } else {
@@ -1513,6 +1585,33 @@ mod tests {
         // <br> occupies one displayed character.
         assert_eq!(map_displayed_to_raw(1, "a<br>b"), 1);
         assert_eq!(map_displayed_to_raw(2, "a<br>b"), 5);
+    }
+
+    #[test]
+    fn preview_backslash_escapes_are_literal() {
+        let font = EditorFont::default();
+        let job = build_inline_markdown_layout_job(
+            r"\*不是斜体\*",
+            14.0,
+            &font,
+            Color32::WHITE,
+            Color32::BLUE,
+            Color32::DARK_GRAY,
+            500.0,
+        );
+        assert_eq!(job.text, "*不是斜体*");
+        assert!(!job.sections.iter().any(|section| section.format.italics));
+
+        let unclosed = build_inline_markdown_layout_job(
+            r"\*hello",
+            14.0,
+            &font,
+            Color32::WHITE,
+            Color32::BLUE,
+            Color32::DARK_GRAY,
+            500.0,
+        );
+        assert_eq!(unclosed.text, "*hello");
     }
 
     #[test]

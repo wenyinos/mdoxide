@@ -137,6 +137,7 @@ mod cleanup;
 mod culling;
 mod image;
 mod inline;
+#[cfg(test)]
 mod marker_fold;
 mod math_block;
 mod selection;
@@ -150,7 +151,6 @@ pub(in crate::markdown::editor) use blocks::*;
 pub(in crate::markdown::editor) use culling::*;
 pub(in crate::markdown::editor) use image::*;
 pub(in crate::markdown::editor) use inline::*;
-pub(in crate::markdown::editor) use marker_fold::*;
 pub(in crate::markdown::editor) use math_block::*;
 pub(in crate::markdown::editor) use selection::*;
 pub(in crate::markdown::editor) use session_bridge::*;
@@ -160,6 +160,11 @@ pub(in crate::markdown::editor) use source_patch::{
     toggle_task_marker_in_line, update_code_block, update_link_in_source, update_source_line,
     update_source_range, update_table_in_source,
 };
+
+/// Cross-block drag selection is experimental for v0.9.9. The current
+/// source-ratio geometry does not match rendered glyphs, so the entry point is
+/// gated off until the galley-based selection rewrite lands.
+const CROSS_BLOCK_SELECTION_ENABLED: bool = false;
 
 /// Information about the currently focused element in rendered mode.
 #[derive(Debug, Clone)]
@@ -1190,8 +1195,9 @@ impl<'a> MarkdownEditor<'a> {
         // with `doc` (the AST parsed from this frame's source), even if a block
         // commit mutates `self.content` mid-frame inside `render_node`.
         let frame_source = self.content.clone();
-        let selection_active_input = selection_state.is_some()
-            || ui.input(|i| i.pointer.primary_down() || i.pointer.primary_pressed());
+        let selection_active_input = CROSS_BLOCK_SELECTION_ENABLED
+            && (selection_state.is_some()
+                || ui.input(|i| i.pointer.primary_down() || i.pointer.primary_pressed()));
         let char_line_offsets = if selection_active_input {
             line_start_char_offsets(&frame_source)
         } else {
@@ -1817,20 +1823,22 @@ impl<'a> MarkdownEditor<'a> {
                 selection = None;
                 press = None;
             }
-            if let Some(pos) = pressed_pos {
-                press = char_at_point(&views, pos).map(|ch| (ch, pos));
-                // A new press invalidates the previous cross-block selection.
-                selection = None;
-            }
-            if let (Some(pos), Some((origin_char, origin_pos))) = (down_pos, press) {
-                let moved = (pos - origin_pos).length() > 6.0;
-                if moved {
-                    if let Some(cur_char) = char_at_point(&views, pos) {
-                        selection = Some(RenderedSelection {
-                            anchor_char: origin_char,
-                            focus_char: cur_char,
-                        });
-                        ui.ctx().request_repaint();
+            if CROSS_BLOCK_SELECTION_ENABLED {
+                if let Some(pos) = pressed_pos {
+                    press = char_at_point(&views, pos).map(|ch| (ch, pos));
+                    // A new press invalidates the previous cross-block selection.
+                    selection = None;
+                }
+                if let (Some(pos), Some((origin_char, origin_pos))) = (down_pos, press) {
+                    let moved = (pos - origin_pos).length() > 6.0;
+                    if moved {
+                        if let Some(cur_char) = char_at_point(&views, pos) {
+                            selection = Some(RenderedSelection {
+                                anchor_char: origin_char,
+                                focus_char: cur_char,
+                            });
+                            ui.ctx().request_repaint();
+                        }
                     }
                 }
             }

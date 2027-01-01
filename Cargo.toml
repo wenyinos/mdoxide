@@ -139,7 +139,6 @@ embed-resource = "2.4"
 [profile.release]
 lto = "thin"          # Link-time optimization (thin is faster, less aggressive)
 codegen-units = 1     # Single codegen unit for better optimization
-panic = "abort"       # No unwinding, smaller binary
 opt-level = 3         # Optimize for speed (not size - "z" can trigger AV heuristics)
 # strip = "symbols"   # DISABLED: Stripping symbols can trigger AV false positives
 
