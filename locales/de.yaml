@@ -790,6 +790,7 @@ ribbon:
 
 # Welcome page (first launch)
 welcome:
+  title: "Willkommen"
   section:
     files: "Dateien"
     appearance: Aussehen

@@ -859,6 +859,7 @@ ribbon:
 
 # Welcome page (first launch)
 welcome:
+  title: "ようこそ"
   subtitle: "エディタを設定して利用を開始しましょう。"
   section:
     appearance: "外観"

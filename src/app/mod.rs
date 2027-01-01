@@ -580,21 +580,9 @@ impl MDOxideApp {
 
         // Open files as tabs
         if !valid_files.is_empty() {
-            // If we have CLI files, don't use the restored session tabs
-            // Clear the default/restored empty tab if we're opening files
-            if self.state.tab_count() == 1 {
-                if let Some(tab) = self.state.active_tab() {
-                    if tab.path.is_none() && tab.content.is_empty() {
-                        // Remove the empty default tab since we're opening specific files
-                        let tab_info = (tab.id, tab.path.clone());
-                        if self.state.close_tab(0) {
-                            // No ctx available here during startup, skip egui cleanup
-                            // (empty tab has no temp data anyway)
-                            self.cleanup_tab_state(tab_info.0, tab_info.1.as_deref(), None);
-                        }
-                    }
-                }
-            }
+            // If we have CLI files, drop empty placeholders left over from
+            // startup/session restore before adding the requested files.
+            self.state.remove_empty_untitled_tabs();
 
             let mut first_opened_tab_idx: Option<usize> = None;
             for file_path in valid_files.iter() {
@@ -612,6 +600,11 @@ impl MDOxideApp {
                         warn!("Failed to open file '{}': {}", file_path.display(), e);
                     }
                 }
+            }
+            // If every CLI path failed to open, keep a usable blank tab instead
+            // of leaving the window with zero tabs.
+            if self.state.tab_count() == 0 {
+                self.state.new_tab();
             }
             // Focus on the first successfully opened file
             if let Some(tab_idx) = first_opened_tab_idx {

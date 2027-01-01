@@ -1015,6 +1015,7 @@ ribbon:
 
 # Welcome page (first launch)
 welcome:
+  title: "Welcome"
   custom_shortcut: "Custom: %{binding}"
   command_palette: "Command Palette"
   quick_access: "Quick access to all commands. Press the shortcut to open a searchable command list."

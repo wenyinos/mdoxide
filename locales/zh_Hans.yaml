@@ -937,6 +937,7 @@ ribbon:
   format_document: 格式化文档（美化打印）
   validate_syntax: 验证语法
 welcome:
+  title: 欢迎
   custom_shortcut: '自定义：%{binding}'
   command_palette: 命令面板
   quick_access: 快速访问所有命令。按下快捷键打开可搜索的命令列表。

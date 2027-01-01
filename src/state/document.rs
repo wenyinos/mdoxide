@@ -39,11 +39,11 @@ pub enum SpecialTabKind {
 
 impl SpecialTabKind {
     /// Get the display title for this special tab kind.
-    pub fn title(&self) -> &'static str {
+    pub fn title(&self) -> String {
         match self {
-            SpecialTabKind::Settings => "Settings",
-            SpecialTabKind::About => "About / Help",
-            SpecialTabKind::Welcome => "Welcome",
+            SpecialTabKind::Settings => t!("settings.title").to_string(),
+            SpecialTabKind::About => t!("about.title").to_string(),
+            SpecialTabKind::Welcome => t!("welcome.title").to_string(),
         }
     }
 

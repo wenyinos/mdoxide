@@ -840,6 +840,7 @@ tooltip:
   about_help: Acerca de / Ayuda (F1)
   new_tab: Lengüeta nueva
 welcome:
+  title: "Bienvenido"
   subtitle: Configure su editor para comenzar.
   section:
     appearance: Apariencia

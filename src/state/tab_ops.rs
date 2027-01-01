@@ -18,8 +18,9 @@ impl AppState {
         self.settings.show_welcome_on_empty_launch && !self.has_open_documents()
     }
 
-    /// Remove default empty untitled placeholders before showing Welcome.
-    fn remove_empty_untitled_tabs(&mut self) {
+    /// Remove default empty untitled placeholders before showing Welcome or
+    /// before opening files passed on the command line.
+    pub(crate) fn remove_empty_untitled_tabs(&mut self) {
         let mut i = 0;
         while i < self.tabs.len() {
             if self.tabs[i].is_empty_untitled() {

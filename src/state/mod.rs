@@ -1728,6 +1728,18 @@ mod tests {
     }
 
     #[test]
+    fn test_remove_empty_untitled_tabs_keeps_non_empty_tabs() {
+        let mut state = AppState::with_settings(Settings::default());
+        state.new_tab();
+        state.tabs[0].set_content("keep me".to_string());
+
+        state.remove_empty_untitled_tabs();
+
+        assert_eq!(state.tab_count(), 1);
+        assert!(!state.tabs[0].is_empty_untitled());
+    }
+
+    #[test]
     fn test_persisted_untitled_label_rejects_special_tab_titles() {
         let settings_with_icon = format!(
             "{} {}",

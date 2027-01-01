@@ -133,9 +133,27 @@ pub fn get_memory_usage_mb() -> (f64, f64) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
 pub fn get_memory_usage_mb() -> (f64, f64) {
-    // On non-Windows, return 0 (could implement /proc/self/status parsing for Linux)
+    fn status_kb(status: &str, key: &str) -> Option<f64> {
+        status.lines().find_map(|line| {
+            let rest = line.strip_prefix(key)?;
+            let kb = rest.split_whitespace().next()?.parse::<f64>().ok()?;
+            Some(kb / 1024.0)
+        })
+    }
+
+    match std::fs::read_to_string("/proc/self/status") {
+        Ok(status) => (
+            status_kb(&status, "VmRSS:").unwrap_or(0.0),
+            status_kb(&status, "VmData:").unwrap_or(0.0),
+        ),
+        Err(_) => (0.0, 0.0),
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+pub fn get_memory_usage_mb() -> (f64, f64) {
     (0.0, 0.0)
 }
 
@@ -360,4 +378,13 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_memory_tests {
+    #[test]
+    fn linux_memory_usage_reports_rss() {
+        let (working_set, _private) = super::get_memory_usage_mb();
+        assert!(working_set > 0.0);
+    }
 }
