@@ -22,7 +22,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 - Typography tuned to MarkText: 15px body text, 1.8× line height in Rendered view and 1.6× in Raw view; table cells wrap and grow to fit their content
 - Bundled Source Han Sans for reliable CJK rendering; fcitx5 IME verified on Wayland (preedit, candidate window, backspace, commit, Esc)
 - CommonMark + GFM via `comrak`; syntax highlighting via `syntect`
-- Native Mermaid rendering (11 diagram types) and Mermaid SVG in HTML export
+- Native Mermaid rendering (11 diagram types) in the editor; HTML export embeds SVG for Flowchart and falls back to code blocks for other diagram types
 - RaTeX math rendering (inline `$...$` and display `$$...$$`, click-to-edit) in the Rendered view and in HTML/PDF exports
 - HTML and PDF export with embedded CJK fonts, tables, code blocks, links, and formula images
 - File tree, workspace mode, find & replace (regex)
@@ -42,7 +42,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 - Math inside table cells and headings renders as formula images in Rendered view; inside a formula cell, other inline markdown (bold/italic/code/links) is shown as plain text
 - PDF v1: Mermaid blocks render as code blocks, images are placeholders, and bidi reordering is not applied
-- Inline-marker folding currently applies to paragraph formatted-block editing in the Rendered view; headings, lists and table cells still edit raw markers
+- Cross-block drag selection and inline-marker folding are experimental and disabled by default in v0.9.9; formatted-block editing uses the standard `TextEdit` layouter until the galley/rich-style rewrite lands
 - macOS is not supported
 
 ## Build

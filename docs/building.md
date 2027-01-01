@@ -50,7 +50,7 @@ cargo fmt                     # 格式化
 
 ## 构建产物与体积
 
-release 构建启用了 LTO、单 codegen unit、符号剥离与 panic=abort，Linux 二进制约 15–20MB。
+release 构建启用 LTO 与单 codegen unit；CI 的 `release.yml` 通过 `CARGO_PROFILE_RELEASE_STRIP=symbols` 在构建阶段剥离符号（本地 `cargo build --release` 默认不 strip，以避免杀毒软件误报），`cargo deb --no-build --no-strip` 不会二次剥离。Linux 包体积以 CI 实际产物为准。
 
 ## 打包
 
