@@ -205,7 +205,7 @@ impl MDOxideApp {
                 tab.content_height = editor_output.content_height;
                 tab.viewport_height = editor_output.viewport_height;
 
-                // Store line mappings for scroll sync (source_line ΓåÆ rendered_y)
+                // Store line mappings for scroll sync (source_line → rendered_y)
                 tab.rendered_line_mappings = editor_output
                     .line_mappings
                     .iter()

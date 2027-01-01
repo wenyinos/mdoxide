@@ -53,8 +53,8 @@ impl MDOxideApp {
 
     /// Toggle view modes for the active tab.
     ///
-    /// For markdown files: cycles Raw ΓåÆ Split ΓåÆ Rendered ΓåÆ Raw
-    /// For structured files (JSON, YAML, TOML): cycles Raw Γåö Rendered (no Split mode)
+    /// For markdown files: cycles Raw → Split → Rendered → Raw
+    /// For structured files (JSON, YAML, TOML): cycles Raw ↔ Rendered (no Split mode)
     ///
     /// When sync scrolling is enabled, this calculates the corresponding scroll
     /// position in the target mode using line-to-position mapping for accuracy.
@@ -131,7 +131,7 @@ impl MDOxideApp {
                             // Store for line-based lookup after render (Rendered mode uses tab field)
                             tab.pending_scroll_to_line = Some(topmost_line);
                             debug!(
-                                "Sync scroll RawΓåÆRendered: scroll={} / line_height={:.1} ΓåÆ line {}",
+                                "Sync scroll Raw→Rendered: scroll={} / line_height={:.1} → line {}",
                                 current_scroll, line_height, topmost_line
                             );
                         }
@@ -149,7 +149,7 @@ impl MDOxideApp {
                                 // source_line is 1-indexed from the mapping.
                                 raw_mode_scroll_to_line = Some(source_line);
                                 debug!(
-                                    "Sync scroll RenderedΓåÆRaw: scroll={} ΓåÆ line {} (will use App-level pending_scroll_to_line)",
+                                    "Sync scroll Rendered→Raw: scroll={} → line {} (will use App-level pending_scroll_to_line)",
                                     current_scroll, source_line
                                 );
                             } else {
@@ -161,7 +161,7 @@ impl MDOxideApp {
                                 };
                                 tab.pending_scroll_ratio = Some(scroll_ratio);
                                 debug!(
-                                    "Sync scroll RenderedΓåÆRaw: no mappings, using ratio={:.3}",
+                                    "Sync scroll Rendered→Raw: no mappings, using ratio={:.3}",
                                     scroll_ratio
                                 );
                             }
