@@ -58,6 +58,13 @@ fn serialize_inline_node(node: &MarkdownNode) -> String {
         MarkdownNodeType::SoftBreak => " ".to_string(),
         MarkdownNodeType::LineBreak => "  \n".to_string(),
         MarkdownNodeType::HtmlInline(html) => html.clone(),
+        MarkdownNodeType::Math { literal, display } => {
+            if *display {
+                format!("$${}$$", literal.trim())
+            } else {
+                format!("${}$", literal.trim())
+            }
+        }
         _ => node.text_content(),
     }
 }
@@ -1506,5 +1513,29 @@ mod tests {
         // <br> occupies one displayed character.
         assert_eq!(map_displayed_to_raw(1, "a<br>b"), 1);
         assert_eq!(map_displayed_to_raw(2, "a<br>b"), 5);
+    }
+
+    #[test]
+    fn table_data_from_real_markdown_preserves_math_delimiters() {
+        use crate::markdown::widgets::table::TableData;
+        let doc = crate::markdown::parser::parse_markdown(
+            "| 公式列 | 混合列 |\n| --- | --- |\n| $E=mc^2$ | $a+b$ **粗体** |\n",
+        )
+        .expect("parse table");
+        let table_node = doc
+            .root
+            .children
+            .iter()
+            .find(|n| matches!(n.node_type, MarkdownNodeType::Table { .. }))
+            .expect("table node");
+        let data = TableData::from_node(table_node);
+        assert_eq!(data.rows.len(), 2);
+        assert_eq!(data.rows[1][0].text, "$E=mc^2$");
+        assert!(cell_contains_math(&data.rows[1][0].text));
+        assert!(cell_contains_math(&data.rows[1][1].text));
+        let spans = parse_cell_spans(&data.rows[1][1].text);
+        assert!(spans
+            .iter()
+            .any(|s| matches!(&s.kind, CellSpanKind::Math { latex, .. } if latex == "a+b")));
     }
 }

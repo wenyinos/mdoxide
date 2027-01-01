@@ -1186,18 +1186,23 @@ impl<'a> MarkdownEditor<'a> {
         });
         let mut selection_views: Vec<BlockSelectionView> = Vec::new();
 
+        // Snapshot source at frame start so all line-based slices stay consistent
+        // with `doc` (the AST parsed from this frame's source), even if a block
+        // commit mutates `self.content` mid-frame inside `render_node`.
+        let frame_source = self.content.clone();
         let selection_active_input = selection_state.is_some()
             || ui.input(|i| i.pointer.primary_down() || i.pointer.primary_pressed());
         let char_line_offsets = if selection_active_input {
-            line_start_char_offsets(self.content)
+            line_start_char_offsets(&frame_source)
         } else {
             Vec::new()
         };
         let char_byte_offsets = if selection_active_input {
-            line_start_byte_offsets(self.content)
+            line_start_byte_offsets(&frame_source)
         } else {
             Vec::new()
         };
+        let frame_line_offsets = line_start_byte_offsets(&frame_source);
         let sel_color = ui.visuals().selection.bg_fill;
         let selection_fill =
             Color32::from_rgba_unmultiplied(sel_color.r(), sel_color.g(), sel_color.b(), 64);
@@ -1255,7 +1260,6 @@ impl<'a> MarkdownEditor<'a> {
                                 let mut updated_measured = cs.block_measured.clone();
                                 let mut new_measures_this_frame: usize = 0;
                                 let mut heights_dirty = false;
-                                let mut line_offsets: Option<Vec<usize>> = None;
                                 let rp_hash =
                                     cache::render_params_hash(content_width, self.font_size);
 
@@ -1304,7 +1308,7 @@ impl<'a> MarkdownEditor<'a> {
                                             egui::pos2(block_left + content_width, y_after),
                                         );
                                         let slice = block_source_slice(
-                                            self.content,
+                                            &frame_source,
                                             &char_byte_offsets,
                                             node.start_line,
                                             node.end_line,
@@ -1334,9 +1338,7 @@ impl<'a> MarkdownEditor<'a> {
 
                                     // Paint search highlight overlays on this block
                                     if let Some(ref highlights) = self.search_highlights {
-                                        let offsets = line_offsets.get_or_insert_with(|| {
-                                            line_start_byte_offsets(self.content)
-                                        });
+                                        let offsets = &frame_line_offsets;
                                         let is_table = matches!(
                                             node.node_type,
                                             MarkdownNodeType::Table { .. }
@@ -1345,7 +1347,7 @@ impl<'a> MarkdownEditor<'a> {
                                             ui,
                                             highlights,
                                             self.current_search_match,
-                                            self.content,
+                                            &frame_source,
                                             offsets,
                                             node.start_line,
                                             node.end_line,
@@ -1359,11 +1361,9 @@ impl<'a> MarkdownEditor<'a> {
                                     }
 
                                     if !updated_measured[i] {
-                                        let offsets = line_offsets.get_or_insert_with(|| {
-                                            line_start_byte_offsets(self.content)
-                                        });
+                                        let offsets = &frame_line_offsets;
                                         let s = block_source_slice(
-                                            self.content,
+                                            &frame_source,
                                             offsets,
                                             node.start_line,
                                             node.end_line,
@@ -1445,7 +1445,7 @@ impl<'a> MarkdownEditor<'a> {
                                 // Build a ViewportCullingState immediately using a mix
                                 // of block-height cache hits, heuristic estimates, and a
                                 // limited number of real renders (budget-capped).
-                                let line_offsets = line_start_byte_offsets(self.content);
+                                let line_offsets = &frame_line_offsets;
                                 let rp_hash =
                                     cache::render_params_hash(content_width, self.font_size);
 
@@ -1463,8 +1463,8 @@ impl<'a> MarkdownEditor<'a> {
                                     }
                                     let cached_h = {
                                         let s = block_source_slice(
-                                            self.content,
-                                            &line_offsets,
+                                            &frame_source,
+                                            line_offsets,
                                             node.start_line,
                                             node.end_line,
                                         );
@@ -1572,7 +1572,7 @@ impl<'a> MarkdownEditor<'a> {
                                                 egui::pos2(block_left + content_width, y_after),
                                             );
                                             let slice = block_source_slice(
-                                                self.content,
+                                                &frame_source,
                                                 &char_byte_offsets,
                                                 node.start_line,
                                                 node.end_line,
@@ -1610,8 +1610,8 @@ impl<'a> MarkdownEditor<'a> {
                                                 ui,
                                                 highlights,
                                                 self.current_search_match,
-                                                self.content,
-                                                &line_offsets,
+                                                &frame_source,
+                                                line_offsets,
                                                 node.start_line,
                                                 node.end_line,
                                                 y_before,
@@ -1627,8 +1627,8 @@ impl<'a> MarkdownEditor<'a> {
                                             new_measures += 1;
                                         }
                                         let s = block_source_slice(
-                                            self.content,
-                                            &line_offsets,
+                                            &frame_source,
+                                            line_offsets,
                                             node.start_line,
                                             node.end_line,
                                         );
@@ -1767,6 +1767,13 @@ impl<'a> MarkdownEditor<'a> {
 
         rendered_session::save_for_epoch(ui, id, source_epoch, rendered_session);
 
+        // If a block commit mutated content mid-frame, views/offsets captured for the
+        // pre-edit AST are stale; drop them for one frame until re-parse catches up.
+        let content_changed_mid_frame = self.content.as_str() != frame_source.as_str();
+        if content_changed_mid_frame {
+            selection_views.clear();
+        }
+
         // ── Cross-block selection interaction ───────────────────────────────
         {
             let rt_id = RenderedTabRuntime::id_for_tab(tab_id);
@@ -1786,8 +1793,10 @@ impl<'a> MarkdownEditor<'a> {
                     .map(|rt| rt.selection_views)
                     .unwrap_or_default()
             });
-            if !selection_views.is_empty() {
+            if !selection_views.is_empty() && !content_changed_mid_frame {
                 views = selection_views;
+            } else if content_changed_mid_frame {
+                views.clear();
             }
             let (pressed_pos, down_pos, released) = ui.input(|i| {
                 (
@@ -1804,6 +1813,10 @@ impl<'a> MarkdownEditor<'a> {
                     i.pointer.primary_released(),
                 )
             });
+            if content_changed_mid_frame {
+                selection = None;
+                press = None;
+            }
             if let Some(pos) = pressed_pos {
                 press = char_at_point(&views, pos).map(|ch| (ch, pos));
                 // A new press invalidates the previous cross-block selection.
@@ -1829,11 +1842,20 @@ impl<'a> MarkdownEditor<'a> {
                     }
                 }
             }
-            // Ctrl/Cmd+C copies the cross-block selection when present.
-            let copy_pressed = ui.input(|i| {
-                i.key_pressed(egui::Key::C) && (i.modifiers.command || i.modifiers.ctrl)
+            // Ctrl/Cmd+C arrives from egui-winit as `egui::Event::Copy` (which returns
+            // early before emitting `Key::C`). Consume it only when a cross-block
+            // selection is active so focused TextEdits keep their native copy path.
+            let has_cross_block_selection = selection.is_some_and(|s| !s.is_empty());
+            let copy_requested = ui.input_mut(|i| {
+                let found = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+                if found && has_cross_block_selection {
+                    i.events.retain(|e| !matches!(e, egui::Event::Copy));
+                    true
+                } else {
+                    false
+                }
             });
-            if copy_pressed {
+            if copy_requested {
                 if let Some(sel) = selection {
                     if !sel.is_empty() {
                         let text = selection_source_slice(self.content, &sel);

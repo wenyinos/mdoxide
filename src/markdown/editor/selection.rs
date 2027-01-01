@@ -282,4 +282,34 @@ mod tests {
         };
         assert_eq!(selection_source_slice(content, &reverse), "beta");
     }
+
+    #[test]
+    fn copy_event_produces_copy_text_command() {
+        let ctx = eframe::egui::Context::default();
+        let mut raw = eframe::egui::RawInput::default();
+        raw.events.push(eframe::egui::Event::Copy);
+        let output = ctx.run(raw, |ctx| {
+            let has_selection = true;
+            let copy_requested = ctx.input_mut(|i| {
+                let found = i
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, eframe::egui::Event::Copy));
+                if found && has_selection {
+                    i.events.retain(|e| !matches!(e, eframe::egui::Event::Copy));
+                    true
+                } else {
+                    false
+                }
+            });
+            if copy_requested {
+                ctx.copy_text("选中内容".to_string());
+            }
+        });
+        assert!(output
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, eframe::egui::OutputCommand::CopyText(s) if s == "选中内容")));
+    }
 }

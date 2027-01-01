@@ -110,9 +110,17 @@ pub(super) fn block_source_slice<'a>(
     let start = offsets
         .get(start_line.saturating_sub(1))
         .copied()
-        .unwrap_or(0);
-    let end = offsets.get(end_line).copied().unwrap_or(content.len());
-    &content[start..end.min(content.len())]
+        .unwrap_or(0)
+        .min(content.len());
+    let end = offsets
+        .get(end_line)
+        .copied()
+        .unwrap_or(content.len())
+        .min(content.len());
+    if start > end {
+        return "";
+    }
+    content.get(start..end).unwrap_or("")
 }
 
 /// Heuristic height for a block that has never been rendered.
@@ -312,4 +320,25 @@ pub(super) fn accumulate_block_offsets(heights: &[f32], hidden: &[bool]) -> (Vec
         }
     }
     (start_y, y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn block_source_slice_never_panics_on_stale_non_char_boundary_offsets() {
+        // "中文。" -> each char is 3 bytes. Stale ASCII-based offsets fall mid-char.
+        let content = "中文内容。第二行\n下一行";
+        let stale_offsets = vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        // Must not panic even though offsets point inside multi-byte UTF-8 chars.
+        let _ = block_source_slice(content, &stale_offsets, 1, 2);
+        let _ = block_source_slice(content, &stale_offsets, 2, 4);
+        assert_eq!(block_source_slice("abc\ndef\n", &[0, 4, 8], 1, 1), "abc\n");
+        assert_eq!(
+            block_source_slice("abc\ndef\n", &[0, 99], 1, 1),
+            "abc\ndef\n"
+        );
+        assert_eq!(block_source_slice("中文", &[0, 1, 6], 1, 1), "");
+    }
 }
