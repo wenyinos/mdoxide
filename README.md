@@ -36,7 +36,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 - Durable atomic writes for config, session and recovery files; previous config kept as backup
 - Crash-recovery snapshots are serialized on a background writer; workspace indexing is debounced and single-worker
 - Code execution capped at 2 MB with process-tree termination; HTML active content is opt-in; terminal layout auto-load is off by default
-- 5 UI languages (`en`, `zh_Hans`, `ja`, `de`, `es`; 990 translation keys, `en`/`zh_Hans` complete)
+- 5 UI languages (`en`, `zh_Hans`, `ja`, `de`, `es`; 991 translation keys, `en`/`zh_Hans` complete)
 
 ## Known limitations
 
