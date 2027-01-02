@@ -330,7 +330,7 @@ mod tests {
         raw.events.push(eframe::egui::Event::Copy);
         let sel = RenderedSelection {
             anchor_char: 0,
-            focus_char: 2,
+            focus_char: 4,
         };
         let output = ctx.run_ui(raw, |ctx| {
             assert!(handle_cross_block_copy(ctx, Some(sel), "选中内容"));
