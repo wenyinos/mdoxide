@@ -10,7 +10,7 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Status
 
-**v0.9.9 released.** Stabilizes the rendered editor: fixes a UTF-8 panic when editing Chinese blocks, restores `Ctrl/Cmd+C` cross-block copy and table-cell math rendering, disables the unfinished cross-block selection and inline-marker folding by default, and adds localization, CLI tab-cleanup and Linux memory diagnostics fixes. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
+**v0.9.10 released.** Follow-up hotfix on top of v0.9.9: fixes escape-aware caret mapping when clicking visible punctuation, cleans empty "Untitled" tabs on single-instance IPC opens, unescapes backslash escapes in link labels and wikilink aliases, reads Linux private memory from `smaps_rollup`, computes per-frame line offsets lazily, and drops the retired marker-folding test module. Release artifacts are built by GitHub Actions for Linux x86_64/aarch64 and Windows x64/ARM64.
 
 ## What works today
 
@@ -40,9 +40,9 @@ The name: **Oxide** (Rust's oxidized-iron identity) + **MD** (Markdown).
 
 ## Known limitations
 
-- Math inside table cells and headings renders as formula images in Rendered view; inside a formula cell, other inline markdown (bold/italic/code/links) is shown as plain text
+- Math inside table cells and headings renders as formula images in Rendered view; inside a formula cell, single-token inline markup (e.g. `**bold**`) still renders, while markup spanning whitespace may fall back to plain text
 - PDF v1: Mermaid blocks render as code blocks, images are placeholders, and bidi reordering is not applied
-- Cross-block drag selection and inline-marker folding are experimental and disabled by default in v0.9.9; formatted-block editing uses the standard `TextEdit` layouter until the galley/rich-style rewrite lands
+- Cross-block drag selection and inline-marker folding are hard-disabled in v0.9.10 (no user-facing toggle yet); formatted-block editing uses the standard `TextEdit` layouter until the galley/rich-style rewrite lands
 - macOS is not supported
 
 ## Build

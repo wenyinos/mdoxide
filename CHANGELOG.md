@@ -2,6 +2,26 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.9.10] - 2027-01-02
+
+### 修复
+
+- **点击已转义的标点时光标映射偏移**：`map_displayed_to_raw` 在转义分支返回 `\` 与标点之间的位置，导致点击可见字面标点后输入会拆坏 `\` + 标点转义对；现改为返回反斜杠所在位置，并补充防拆散转义对单测。
+- **单实例 IPC 打开文件残留空白“未命名”标签**：`InstanceMessage::OpenPaths` 处理路径前未清理空 Untitled 占位标签；现在仅当路径中含文件时清理，若全部打开失败则补一个空白标签，与冷启动 CLI 行为一致。补齐空标签清理断言测试。
+- **链接 label 与 wikilink 别名内的反斜杠转义未反转义**：`[a \* b](url)` 等链接文本此前显示原始反斜杠；新增 `unescape_ascii_punctuation` 仅去掉 `\` + ASCII 标点转义并跳过 label 内 `\]`，同步覆盖 wikilink 别名。
+- **Linux 私有内存统计误用 `VmData`**：改为读取 `/proc/self/smaps_rollup` 的 `Private_Clean + Private_Dirty`，`VmData` 是含共享映射的数据段总量，不再作为 private memory 展示。
+- **大文档每帧无条件扫描全文行偏移**：`frame_line_offsets` 改为按需惰性计算（`OnceCell`），全缓存命中且无搜索高亮时不再每帧遍历全文构建偏移表。
+
+### 变更
+
+- **清理已下线的实验代码**：删除 `src/markdown/editor/marker_fold.rs`（v0.9.9 起不再参与线上渲染的测试专用模块）。
+- **跨块复制处理抽为生产函数**：`handle_cross_block_copy(ctx, selection, content)` 由渲染路径与测试共用，测试不再手抄事件消费逻辑。
+- **文档口径校准**：中英文 README 同步为 v0.9.9/v0.9.10 状态；跨块选区与行内标记折叠明确为“本版暂时硬关闭，无用户开关”；公式单元格限制改为精确描述（单 token 行内标记可渲染，跨空白标记可能按纯文本显示）；中文 README 翻译键数 990 → 991 并限定 Mermaid HTML 导出仅 Flowchart 内嵌 SVG。
+
+### 测试
+
+- 新增 `map_displayed_to_raw_never_splits_escape_pair`、`link_label_backslash_escapes_are_literal`、`test_remove_empty_untitled_tabs_removes_blank_untitled_only`、`copy_event_ignored_without_selection`，并重写 `copy_event_produces_copy_text_command` 直接调用生产函数。
+
 ## [0.9.9] - 2027-01-01
 
 ### 修复
@@ -16,7 +36,7 @@
 
 ### 变更
 
-- **跨块选区与行内标记折叠暂设为实验性默认关闭**：当前选区几何基于源码字符比例，无法贴合渲染字形；行内标记折叠尚未保留粗体/斜体/链接样式。v0.9.9 恢复标准 `TextEdit` layouter，待 Galley 几何与 comrak AST 富样式重写完成后再默认开启。
+- **跨块选区与行内标记折叠暂设为硬关闭**：当前选区几何基于源码字符比例，无法贴合渲染字形；行内标记折叠尚未保留粗体/斜体/链接样式。v0.9.9 恢复标准 `TextEdit` layouter，跨块选区入口以 `CROSS_BLOCK_SELECTION_ENABLED = false` 关闭、暂无用户开关，待 Galley 几何与 comrak AST 富样式重写完成后再开放。
 - **Release 恢复 unwind**：移除 `[profile.release]` 的 `panic = "abort"`，让 Mermaid/字体加载处的 `catch_unwind` 和崩溃恢复重新有效。
 
 ### 工程与文档

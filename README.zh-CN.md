@@ -10,7 +10,7 @@ MDOxide 是对 [MarkText](https://github.com/marktext/marktext) 编辑体验的 
 
 ## 当前状态
 
-**v0.9.8 已发布。** 渲染视图新增跨段拖选与复制，格式化段落编辑态支持行内标记折叠，标题与表格单元格内的公式现可渲染；彻底移除未完成的 LSP 客户端，刷新依赖并在 CI 接入 `cargo audit`，Clippy 基线清零并收紧为 `-D warnings` 门禁。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
+**v0.9.10 已发布。** 在 v0.9.9 热修基础上继续修复：转义标点点击光标映射偏移、单实例 IPC 打开文件残留空白“未命名”标签、链接 label 与 wikilink 别名反转义、Linux 私有内存读 `smaps_rollup`、大文档每帧行偏移改为惰性计算，并清理已下线的标记折叠测试模块。跨块拖选与行内标记折叠在本版暂时硬关闭（无用户开关），格式化块编辑使用标准 `TextEdit` layouter。发布产物由 GitHub Actions 构建，覆盖 Linux x86_64/aarch64 与 Windows x64/ARM64。
 
 ## 已具备的能力
 
@@ -22,7 +22,7 @@ MDOxide 是对 [MarkText](https://github.com/marktext/marktext) 编辑体验的 
 - 排版对齐 MarkText：正文 15px，渲染视图 1.8 倍行距、源码视图 1.6 倍行距；表格单元格自动换行并按内容增高
 - 内置思源黑体，中文渲染不依赖系统字体；fcitx5 IME 已在 Wayland 真机验证（预编辑、候选窗、组合中 Backspace、提交、Esc）
 - CommonMark + GFM（`comrak`），代码高亮（`syntect`）
-- 原生 Mermaid 渲染（11 种图表），HTML 导出内嵌 Mermaid SVG
+- 原生 Mermaid 渲染（11 种图表），HTML 导出仅 Flowchart 内嵌 SVG，其他类型以源码块显示
 - RaTeX 数学公式：渲染视图内渲染（行内 `$...$` 与块级 `$$...$$`，点击可编辑），并嵌入 HTML/PDF 导出
 - HTML 与 PDF 导出：内嵌中文字体，支持表格、代码块、链接与公式图片
 - 文件树、工作区模式、正则查找替换
@@ -36,13 +36,13 @@ MDOxide 是对 [MarkText](https://github.com/marktext/marktext) 编辑体验的 
 - 配置、会话与恢复文件使用耐久原子写；配置保留上一版备份
 - 崩溃恢复由后台单写线程序列化；工作区索引带 400ms 合并且单 worker
 - 代码执行 2 MB 输出上限并终止整个进程树；HTML 活动内容默认关闭；终端布局默认不自动加载
-- 5 种界面语言（`en`、`zh_Hans`、`ja`、`de`、`es`；990 个翻译键，`en`/`zh_Hans` 完整对齐）
+- 5 种界面语言（`en`、`zh_Hans`、`ja`、`de`、`es`；991 个翻译键，`en`/`zh_Hans` 完整对齐）
 
 ## 已知限制
 
-- 表格单元格与标题内的公式在渲染视图中显示为公式图片；含公式的单元格内其他行内 Markdown（粗体/斜体/代码/链接）以纯文本显示
+- 表格单元格与标题内的公式在渲染视图中显示为公式图片；含公式的单元格内单个 token 的行内标记（如 `**粗体**`）仍可渲染，跨空白的标记可能按纯文本显示
 - PDF v1：Mermaid 输出为代码块、图片为占位符、未应用 bidi 重排
-- 行内标记折叠目前仅覆盖渲染视图中的段落格式化块编辑态；标题、列表与表格单元格仍编辑原始标记
+- 跨块拖选与行内标记折叠在 v0.9.10 中暂时硬关闭（尚无用户开关）；格式化块编辑使用标准 `TextEdit` layouter，待 Galley 几何与 comrak AST 富样式重写完成后再开放
 - 不支持 macOS
 
 ## 构建

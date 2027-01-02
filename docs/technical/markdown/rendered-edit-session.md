@@ -173,12 +173,11 @@ Formatted blocks: display click → galley cursor → `PendingActivation` (see `
 
 | Module | Role |
 |--------|------|
-| `src/markdown/editor/selection.rs` | `RenderedSelection` (source char anchor/focus), `BlockSelectionView` (block rect + per-line char geometry), `char_at_point`, `highlight_rect`, `selection_source_slice` |
-| `src/markdown/editor/marker_fold.rs` | `InlineMarkerSpan`, `find_inline_marker_spans`, `folded_inline_layout_job` (test-only in v0.9.9) |
+| `src/markdown/editor/selection.rs` | `RenderedSelection` (source char anchor/focus), `BlockSelectionView` (block rect + per-line char geometry), `char_at_point`, `highlight_rect`, `selection_source_slice`, `handle_cross_block_copy` |
 
-**Cross-block selection (experimental, disabled by default).** During the rendered pass, each block records its rect and per-line char offsets in `RenderedTabRuntime::selection_views`. A drag press maps to a source char offset via `char_at_point`; once the pointer moves past the drag threshold, `RenderedSelection { anchor_char, focus_char }` is stored on the runtime. Highlights are painted per block with `highlight_rect`, and `Ctrl/Cmd+C` consumes `egui::Event::Copy` and copies `selection_source_slice` of the document source. v0.9.9 gates the entry point off because source-ratio geometry does not match rendered glyphs; the Galley-based rewrite is planned for v0.10.
+**Cross-block selection (hard-disabled).** During the rendered pass, each block records its rect and per-line char offsets in `RenderedTabRuntime::selection_views`. A drag press maps to a source char offset via `char_at_point`; once the pointer moves past the drag threshold, `RenderedSelection { anchor_char, focus_char }` is stored on the runtime. Highlights are painted per block with `highlight_rect`, and `Ctrl/Cmd+C` consumes `egui::Event::Copy` and copies `selection_source_slice` of the document source via `handle_cross_block_copy`. v0.9.9 and v0.9.10 gate the entry point off (`CROSS_BLOCK_SELECTION_ENABLED = false`, no user toggle) because source-ratio geometry does not match rendered glyphs; the Galley-based rewrite is planned for v0.10.
 
-**Inline-marker folding (experimental, disabled by default).** v0.9.9 routes formatted-block editing through the standard `TextEdit` layouter, so markers remain visible while editing. The old `marker_fold` layouter is kept as test-only code until the comrak AST rich-style rewrite lands.
+**Inline-marker folding (hard-disabled).** v0.9.9 routes formatted-block editing through the standard `TextEdit` layouter, so markers remain visible while editing. The retired `marker_fold` module was removed in v0.9.10; the feature returns with the comrak AST rich-style rewrite.
 
 ---
 
