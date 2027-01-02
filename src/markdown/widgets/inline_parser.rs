@@ -717,7 +717,10 @@ pub(crate) fn map_displayed_to_raw(displayed_idx: usize, raw_text: &str) -> usiz
             && chars[raw_pos + 1].is_ascii_punctuation()
         {
             if displayed_pos >= displayed_idx {
-                return raw_pos + 1;
+                // Return the position of the backslash, not the escaped
+                // punctuation: typing at the caret must never split the
+                // `\` + punctuation pair.
+                return raw_pos;
             }
             raw_pos += 2;
             displayed_pos += 1;
@@ -909,7 +912,7 @@ fn parse_markdown_link_span(s: &str) -> Option<(&str, usize)> {
         return None;
     }
     let rest = &s[1..];
-    let close_bracket = rest.find(']')?;
+    let close_bracket = find_unescaped_closing_bracket(rest)?;
     if !rest[close_bracket..].starts_with("](") {
         return None;
     }
@@ -930,6 +933,46 @@ fn parse_markdown_link_span(s: &str) -> Option<(&str, usize)> {
         }
     }
     None
+}
+
+/// Find the byte index of the first `]` not preceded by an odd number of
+/// backslashes.
+fn find_unescaped_closing_bracket(s: &str) -> Option<usize> {
+    let mut chars = s.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '\\' {
+            // Skip the escaped character, if any.
+            chars.next();
+            continue;
+        }
+        if ch == ']' {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Remove CommonMark backslash escapes before ASCII punctuation, e.g.
+/// `a \* b` -> `a * b`. Backslashes before non-punctuation are kept.
+fn unescape_ascii_punctuation(s: &str) -> String {
+    if !s.contains('\\') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(&next) = chars.peek() {
+                if next.is_ascii_punctuation() {
+                    out.push(next);
+                    chars.next();
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// Parse `[[target]]` / `[[target|display]]`; returns visible text and bytes consumed.
@@ -961,6 +1004,7 @@ fn append_link_span(
     if text.is_empty() {
         return;
     }
+    let text = unescape_ascii_punctuation(text);
     let family = get_rendered_styled_font_family(bold, italic, editor_font);
     let mut fmt = egui::text::TextFormat {
         font_id: FontId::new(font_size, family),
@@ -975,7 +1019,7 @@ fn append_link_span(
     if strike {
         fmt.strikethrough = egui::Stroke::new(1.0, link_color);
     }
-    job.append(text, 0.0, fmt);
+    job.append(&text, 0.0, fmt);
 }
 
 /// Recursively parse inline markdown and append formatted sections to a LayoutJob.
@@ -1588,6 +1632,21 @@ mod tests {
     }
 
     #[test]
+    fn map_displayed_to_raw_never_splits_escape_pair() {
+        let raw = r"\*不是斜体\*";
+        // Visible characters are `* 不 是 斜 体 *` (6 chars, 8 raw chars).
+        // A caret at the left edge of each visible `*` must land before the
+        // backslash, never between `\` and the escaped punctuation.
+        assert_eq!(map_displayed_to_raw(0, raw), 0);
+        assert_eq!(map_displayed_to_raw(5, raw), 6);
+        // Carets between visible characters map past the whole escape pair.
+        assert_eq!(map_displayed_to_raw(1, raw), 2);
+        assert_eq!(map_displayed_to_raw(2, raw), 3);
+        // End of text maps to end of raw.
+        assert_eq!(map_displayed_to_raw(6, raw), 8);
+    }
+
+    #[test]
     fn preview_backslash_escapes_are_literal() {
         let font = EditorFont::default();
         let job = build_inline_markdown_layout_job(
@@ -1612,6 +1671,21 @@ mod tests {
             500.0,
         );
         assert_eq!(unclosed.text, "*hello");
+    }
+
+    #[test]
+    fn link_label_backslash_escapes_are_literal() {
+        let font = EditorFont::default();
+        let job = build_inline_markdown_layout_job(
+            r"[a \* b](https://example.com)",
+            14.0,
+            &font,
+            Color32::WHITE,
+            Color32::BLUE,
+            Color32::DARK_GRAY,
+            500.0,
+        );
+        assert_eq!(job.text, "a * b");
     }
 
     #[test]

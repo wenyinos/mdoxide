@@ -143,13 +143,23 @@ pub fn get_memory_usage_mb() -> (f64, f64) {
         })
     }
 
-    match std::fs::read_to_string("/proc/self/status") {
-        Ok(status) => (
-            status_kb(&status, "VmRSS:").unwrap_or(0.0),
-            status_kb(&status, "VmData:").unwrap_or(0.0),
-        ),
-        Err(_) => (0.0, 0.0),
-    }
+    let rss_mb = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| status_kb(&status, "VmRSS:"))
+        .unwrap_or(0.0);
+
+    // Private memory = Private_Clean + Private_Dirty from smaps_rollup.
+    // VmData in /proc/self/status is the whole data segment and includes
+    // shared mappings, so it is not a private-memory figure.
+    let private_mb = std::fs::read_to_string("/proc/self/smaps_rollup")
+        .ok()
+        .map(|rollup| {
+            status_kb(&rollup, "Private_Clean:").unwrap_or(0.0)
+                + status_kb(&rollup, "Private_Dirty:").unwrap_or(0.0)
+        })
+        .unwrap_or(0.0);
+
+    (rss_mb, private_mb)
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]

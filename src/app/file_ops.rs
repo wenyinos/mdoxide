@@ -1319,6 +1319,13 @@ impl MDOxideApp {
 
         let time = self.get_app_time();
         let mut opened = 0;
+        // Drop empty "Untitled" placeholders before opening files from a
+        // secondary instance — but only when at least one file is coming, so a
+        // workspace-only invocation does not discard the user's blank notes.
+        let has_file_path = paths.iter().any(|p| p.is_file());
+        if has_file_path {
+            self.state.remove_empty_untitled_tabs();
+        }
 
         for path in paths {
             if path.is_dir() {
@@ -1389,6 +1396,10 @@ impl MDOxideApp {
                     path.display()
                 );
             }
+        }
+
+        if has_file_path && self.state.tab_count() == 0 {
+            self.state.new_tab();
         }
 
         if opened > 0 {

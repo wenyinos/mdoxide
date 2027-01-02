@@ -202,6 +202,46 @@ pub fn selection_source_slice(content: &str, selection: &RenderedSelection) -> S
         .collect()
 }
 
+/// Handle cross-block copy for the rendered editor.
+///
+/// `egui-winit` maps `Ctrl/Cmd+C` to `egui::Event::Copy` and returns early
+/// before emitting `Key::C`, so the copy gesture must be read from
+/// `Event::Copy`. The event is consumed only when a non-empty cross-block
+/// selection exists; otherwise focused `TextEdit`s keep their native copy path.
+/// When consumed, the selected source text is placed on the clipboard and the
+/// function returns `true`.
+pub(crate) fn handle_cross_block_copy(
+    ctx: &eframe::egui::Context,
+    selection: Option<RenderedSelection>,
+    content: &str,
+) -> bool {
+    let has_cross_block_selection = selection.is_some_and(|s| !s.is_empty());
+    let copy_requested = ctx.input_mut(|i| {
+        let found = i
+            .events
+            .iter()
+            .any(|e| matches!(e, eframe::egui::Event::Copy));
+        if found && has_cross_block_selection {
+            i.events.retain(|e| !matches!(e, eframe::egui::Event::Copy));
+            true
+        } else {
+            false
+        }
+    });
+    if !copy_requested {
+        return false;
+    }
+    let Some(sel) = selection else {
+        return false;
+    };
+    let text = selection_source_slice(content, &sel);
+    if text.is_empty() {
+        return false;
+    }
+    ctx.copy_text(text);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,28 +328,38 @@ mod tests {
         let ctx = eframe::egui::Context::default();
         let mut raw = eframe::egui::RawInput::default();
         raw.events.push(eframe::egui::Event::Copy);
+        let sel = RenderedSelection {
+            anchor_char: 0,
+            focus_char: 2,
+        };
         let output = ctx.run_ui(raw, |ctx| {
-            let has_selection = true;
-            let copy_requested = ctx.input_mut(|i| {
-                let found = i
-                    .events
-                    .iter()
-                    .any(|e| matches!(e, eframe::egui::Event::Copy));
-                if found && has_selection {
-                    i.events.retain(|e| !matches!(e, eframe::egui::Event::Copy));
-                    true
-                } else {
-                    false
-                }
-            });
-            if copy_requested {
-                ctx.copy_text("选中内容".to_string());
-            }
+            assert!(handle_cross_block_copy(ctx, Some(sel), "选中内容"));
         });
         assert!(output
             .platform_output
             .commands
             .iter()
             .any(|c| matches!(c, eframe::egui::OutputCommand::CopyText(s) if s == "选中内容")));
+    }
+
+    #[test]
+    fn copy_event_ignored_without_selection() {
+        let ctx = eframe::egui::Context::default();
+        let mut raw = eframe::egui::RawInput::default();
+        raw.events.push(eframe::egui::Event::Copy);
+        let output = ctx.run_ui(raw, |ctx| {
+            assert!(!handle_cross_block_copy(ctx, None, "abc"));
+            assert!(!handle_cross_block_copy(
+                ctx,
+                Some(RenderedSelection::default()),
+                "abc"
+            ));
+        });
+        // No selection: the Copy event is left for focused TextEdits.
+        assert!(!output
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, eframe::egui::OutputCommand::CopyText(_))));
     }
 }

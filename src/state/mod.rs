@@ -1740,6 +1740,27 @@ mod tests {
     }
 
     #[test]
+    fn test_remove_empty_untitled_tabs_removes_blank_untitled_only() {
+        // Default state starts with one empty Untitled placeholder.
+        let mut state = AppState::with_settings(Settings::default());
+        assert_eq!(state.tab_count(), 1);
+        assert!(state.tabs[0].is_empty_untitled());
+
+        state.remove_empty_untitled_tabs();
+        assert_eq!(state.tab_count(), 0);
+
+        // With one blank + one non-empty document, only the blank is removed.
+        let mut state = AppState::with_settings(Settings::default());
+        state.new_tab(); // adds a second blank untitled tab (index 1, active)
+        state.tabs[0].set_content("keep me".to_string());
+        assert_eq!(state.tab_count(), 2);
+
+        state.remove_empty_untitled_tabs();
+        assert_eq!(state.tab_count(), 1);
+        assert_eq!(state.tabs[0].content, "keep me");
+    }
+
+    #[test]
     fn test_persisted_untitled_label_rejects_special_tab_titles() {
         let settings_with_icon = format!(
             "{} {}",

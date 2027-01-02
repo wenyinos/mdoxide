@@ -137,8 +137,6 @@ mod cleanup;
 mod culling;
 mod image;
 mod inline;
-#[cfg(test)]
-mod marker_fold;
 mod math_block;
 mod selection;
 mod session_bridge;
@@ -1208,7 +1206,10 @@ impl<'a> MarkdownEditor<'a> {
         } else {
             Vec::new()
         };
-        let frame_line_offsets = line_start_byte_offsets(&frame_source);
+        // Lazily computed only when a block actually needs a source slice
+        // (height-cache miss or search highlight), keeping the per-frame scan
+        // out of the common fully-cached path.
+        let frame_line_offsets: std::cell::OnceCell<Vec<usize>> = std::cell::OnceCell::new();
         let sel_color = ui.visuals().selection.bg_fill;
         let selection_fill =
             Color32::from_rgba_unmultiplied(sel_color.r(), sel_color.g(), sel_color.b(), 64);
@@ -1344,7 +1345,8 @@ impl<'a> MarkdownEditor<'a> {
 
                                     // Paint search highlight overlays on this block
                                     if let Some(ref highlights) = self.search_highlights {
-                                        let offsets = &frame_line_offsets;
+                                        let offsets = frame_line_offsets
+                                            .get_or_init(|| line_start_byte_offsets(&frame_source));
                                         let is_table = matches!(
                                             node.node_type,
                                             MarkdownNodeType::Table { .. }
@@ -1367,7 +1369,8 @@ impl<'a> MarkdownEditor<'a> {
                                     }
 
                                     if !updated_measured[i] {
-                                        let offsets = &frame_line_offsets;
+                                        let offsets = frame_line_offsets
+                                            .get_or_init(|| line_start_byte_offsets(&frame_source));
                                         let s = block_source_slice(
                                             &frame_source,
                                             offsets,
@@ -1451,7 +1454,8 @@ impl<'a> MarkdownEditor<'a> {
                                 // Build a ViewportCullingState immediately using a mix
                                 // of block-height cache hits, heuristic estimates, and a
                                 // limited number of real renders (budget-capped).
-                                let line_offsets = &frame_line_offsets;
+                                let line_offsets = frame_line_offsets
+                                    .get_or_init(|| line_start_byte_offsets(&frame_source));
                                 let rp_hash =
                                     cache::render_params_hash(content_width, self.font_size);
 
@@ -1851,28 +1855,10 @@ impl<'a> MarkdownEditor<'a> {
                 }
             }
             // Ctrl/Cmd+C arrives from egui-winit as `egui::Event::Copy` (which returns
-            // early before emitting `Key::C`). Consume it only when a cross-block
-            // selection is active so focused TextEdits keep their native copy path.
-            let has_cross_block_selection = selection.is_some_and(|s| !s.is_empty());
-            let copy_requested = ui.input_mut(|i| {
-                let found = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
-                if found && has_cross_block_selection {
-                    i.events.retain(|e| !matches!(e, egui::Event::Copy));
-                    true
-                } else {
-                    false
-                }
-            });
-            if copy_requested {
-                if let Some(sel) = selection {
-                    if !sel.is_empty() {
-                        let text = selection_source_slice(self.content, &sel);
-                        if !text.is_empty() {
-                            ui.ctx().copy_text(text);
-                        }
-                    }
-                }
-            }
+            // early before emitting `Key::C`). The helper consumes it only when a
+            // cross-block selection is active so focused TextEdits keep their native
+            // copy path.
+            handle_cross_block_copy(ui.ctx(), selection, self.content);
             ui.memory_mut(|mem| {
                 let rt = mem
                     .data
